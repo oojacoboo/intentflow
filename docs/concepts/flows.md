@@ -11,9 +11,22 @@ A Flow brings three things together:
 - **What can happen**: a state machine, with the events that a user may send in each state.
 - **What it looks like**: a React component.
 
-The first two are the definition, which the server and the client share. The component belongs to the client.
-The parts that only the server needs (how people ask for the intent, where the data comes from, what the events
-do) are registered on the server.
+The first two are the definition. A **registration** adds how people ask for the intent, where the data comes from and
+what the events do. That is as much as it takes to run a Flow, with or without a component.
+
+## Where a Flow Lives
+
+An open Flow lives in the client that shows it: a web page, an app, or the card in a chat with an MCP server. The client
+runs the state machine and holds the data. No server keeps a Flow, so choosing a size asks nobody.
+
+The registration is a part of the client too, and **what is in a page's bundle can be read by anyone**: the
+definitions, the example requests, and any price written into them. No secret and no database belongs in a hydrator or
+a handler. They call your API, which decides what is allowed. [Your API](../guides/your-api.md) says what it has to
+check.
+
+So a definition file imports what may be in a bundle: `@intentflow/core`, `xstate`, `zod`, and other definitions and
+schemas. It does not import the registration of its Flow, because the view for an MCP host bundles the definitions
+without it.
 
 ## A Definition
 
@@ -90,52 +103,77 @@ export type CancelOrderFlow = typeof cancelOrderFlow
 | `meta.category` | Groups Flows in the registry |
 | `meta.displayMode` | `inline` (the default), `modal`, `sheet` or `fullscreen`. See [Rendering](rendering.md#display-modes) |
 | `meta.dismissable` | Whether the user can close it before it is finished. `true` by default |
+| `meta.collapseOn` | What makes it collapse to a line in a conversation: `same-flow` (the default), `any-flow` or `never`. See [below](#when-a-flow-collapses) |
 | `entities` | What a caller may supply: a model, an MCP host, the client or another Flow. None by default |
-| `schema` | The props. Only your server makes them |
-| `events` | The events a client may send, each with a schema for its payload, or `null` for none |
-| `internalEvents` | Events that only the server raises, with their payloads |
+| `schema` | The props. Your hydrator makes them |
+| `events` | The events a user may send, each with a schema for its payload, or `null` for none |
+| `internalEvents` | Events that only the Flow's own handlers raise, with their payloads |
 | `machine` | An XState 5 machine, made with `setup(...).createMachine(...)` or `createMachine(...)` |
 | `permissions` | Who may use it: `auth`, `roles`, `scopes`, `features`. See [Registry](registry.md#permissions) |
-| `version` | Sent along in each snapshot. For your information only |
+| `version` | Goes along in each snapshot. For your information only |
 
 `EventUnion` turns the maps of schemas into the types of the machine's events, so that they are written down
 once. From the definition you also get `FlowProps`, `FlowEntities`, `FlowEvent`, `FlowContext` and
 `FlowStateValue`, for example `FlowProps<CancelOrderFlow>`.
+
+## When a Flow Collapses
+
+Inline Flows stay in the conversation, so an older one can take up room long after the user has moved on.
+`meta.collapseOn` says when it is out of the way:
+
+| Value | It collapses when | For |
+| --- | --- | --- |
+| `same-flow` | a newer Flow of the same intent opens. This holds for a Flow that says nothing | Most Flows: a second order collapses the first |
+| `any-flow` | any newer Flow opens | What is only of use in the moment, such as a list to pick from |
+| `never` | it does not | What the user keeps looking at, such as a tracker |
+
+```ts
+import { defineFlow } from '@intentflow/core'
+import { createMachine } from 'xstate'
+import * as z from 'zod'
+
+const trackOrderFlow = defineFlow({
+  intentId: 'order.track',
+  meta: { title: 'Track Order', description: 'Show where an order is', collapseOn: 'never' },
+  schema: z.object({ status: z.string() }),
+  machine: createMachine({ initial: 'viewing', states: { viewing: {} } }),
+})
+```
+
+It is one setting for the whole Flow, and no state changes it. Only inline Flows collapse, and only where the
+application [draws a line for them](rendering.md#collapsing-older-flows). Nothing ends.
+
+Collapsing is about the whole Flow: a newer one of the same intent, whatever is in it. To remove the old card of the
+same *thing*, such as the same order, give the hydrator an `instanceKey`; see
+[More Than One Flow at a Time](state-and-events.md#more-than-one-flow-at-a-time).
 
 ## Entities Are Not Props
 
 The user says "cancel my order". They have not said which one, what is in it, or what they get back. So the
 entities of this Flow are one optional `orderId`, and its props are a complete order.
 
-Your **hydrator** makes the second from the first, on the server, with data that no caller can supply. In the
-coffee shop, the part of `flows/order/cancel/server.ts` that does it is:
+Your **hydrator** makes the second from the first, with an answer of your API. In the coffee shop, the part of
+`flows/order/cancel/registration.ts` that does it is:
 
-<!-- sample file flows/session.ts
-export * from 'repo/examples/coffee-shop/flows/session.ts'
--->
-
-<!-- sample file flows/order/find-order.ts
-export * from 'repo/examples/coffee-shop/flows/order/find-order.ts'
--->
-
-<!-- sample file shop/shop.ts
-export * from 'repo/examples/coffee-shop/shop/shop.ts'
+<!-- sample file shop/client.ts
+export * from 'repo/examples/coffee-shop/shop/client.ts'
 -->
 
 <!-- sample setup
-import { cancellationRefusal, type Shop } from './shop/shop.ts'
-import { findOrder } from './flows/order/find-order.ts'
+import { cancellationRefusal } from './shop/order.ts'
+import type { ShopApi } from './shop/client.ts'
 import { cancelOrderFlow } from './flows/order/cancel/definition.ts'
-declare const shop: Shop
+declare const api: ShopApi
 -->
 
 ```ts
-import { defineHydrator, HydrationError } from '@intentflow/server'
+import { defineHydrator, HydrationError } from '@intentflow/core/runtime'
 
 const hydrator = defineHydrator({
   flow: cancelOrderFlow,
-  hydrate({ entities, session }) {
-    const order = findOrder(shop, session, entities.orderId)
+  async hydrate({ entities: { orderId }, signal }) {
+    const order = await api.findOrder(orderId, { signal })
+    if (!order) throw new HydrationError('You have no such order.')
     const refusal = cancellationRefusal(order)
     if (refusal) throw new HydrationError(refusal, { suggest: 'order.track' })
     return { order }
@@ -144,8 +182,14 @@ const hydrator = defineHydrator({
 ```
 
 A `HydrationError` is a reason that the user can be told, such as "Order 1001 is ready for pickup, so it can
-no longer be cancelled." With `suggest`, a user who asked in words is offered that Flow instead. Without a
+no longer be cancelled." With `suggest`, someone who asked in words is offered that Flow instead, and after a press the error names it in
+`recovery`. Anything else that a hydrator throws
+is shown as "Cancel Order could not be opened. Please try again.", and `onError` of the client gets the cause. Without a
 hydrator, the entities are the props.
+
+**Put nothing into the props that differs each time without a reason**, such as the time of now. Over MCP, a Flow is made
+again from its input for each call, and the user agrees to what they were shown. If the props are different the next
+moment, they are asked again and again.
 
 ## The State Machine
 
@@ -170,7 +214,7 @@ const machine = setup({
 })
 ```
 
-It decides what is allowed, and nothing else. The server keeps it as JSON between two requests and no actor
+It decides what is possible on the screen, and nothing else. The client keeps it as JSON between two events and no actor
 runs, so there is no `invoke`, no `after` and no spawned actor. Work belongs in a
 [handler](state-and-events.md#handlers), which answers with an event. Of the actions, `assign`
 has an effect, and so do `raise` without a delay and an `enqueueActions` made of these two. A delayed `raise`
@@ -181,7 +225,7 @@ names its child Flow in its `meta`; see [State and Events](state-and-events.md#c
 
 Two things to know about the context:
 
-- **The client sees all of it**, and so does an MCP host's model. Keep secrets out.
+- **The user can read all of it**, and so can a model that is asked, unless `includeFlowData` is `false`. Keep secrets out.
 - **It must be JSON.** Use an ISO string for a date. A `Date`, `Map`, `Set`, `NaN` or class instance is
   refused with an error that names the field.
 
@@ -197,6 +241,7 @@ checks that:
 - every event is handled by some state, with a target or an action
 - no event is both a client event and an internal one, and no client event is named `done` or starts with
   `done.`
+- `meta.displayMode` and `meta.collapseOn` hold one of their values
 - the machine has no `invoke` and no `after`
 - the `output` of a final state is not lost, which happens when the root of the machine has no `output` too
 
@@ -206,17 +251,18 @@ The registry then checks how the Flows fit together; see [Registry](registry.md#
 
 1. **Match.** A message is matched to the intent, and its entities are read. A client, an MCP host or another
    Flow can also ask for it by name.
-2. **Hydrate.** The server checks the permissions and the entities, and calls your hydrator. The result is
+2. **Hydrate.** The client checks the permissions and the entities, and calls your hydrator. The result is
    checked against `schema`.
-3. **Start.** The machine starts, the instance is stored, and a snapshot goes to the client.
-4. **Render.** The client renders the component for the `intentId`.
-5. **Interact.** Each event the user sends is checked, applied to the machine, stored and answered with a new
-   snapshot. If the event has a handler, that runs next, and its result is one more snapshot.
+3. **Start.** The machine starts, and the Flow stands at the end of the conversation.
+4. **Render.** Your page renders the component for the `intentId`.
+5. **Interact.** Each event the user sends is checked and applied to the machine at once. If the event has a handler,
+   that runs next, and what it answers is one more change.
 6. **Finish.** In a final state the instance is `done`. It stays on the screen, with its output and perhaps a
-   [follow-up](state-and-events.md#follow-ups), until it is dismissed or expires.
+   [follow-up](state-and-events.md#follow-ups), until it is dismissed.
 
 An instance also ends as `dismissed` when the user closes it, when another one takes its place, or when its
-parent Flow closes. After 30 minutes without a change it expires; `instanceTtlMs` changes that.
+parent Flow closes. Nothing expires. When the page closes, its Flows are gone, unless the client has a
+[`storage`](state-and-events.md#after-a-reload).
 
 ## Kinds of Flows
 
@@ -229,8 +275,8 @@ The framework knows one kind. In practice they follow a few patterns:
 | **Confirmation**: asks yes or no | `confirming` → `cancelling` → `cancelled`, or `kept` | `order.cancel` |
 | **Wizard**: several steps, perhaps with branches | a state for each step, then as an action | `menu.browse`: the list, then the size and quantity of one item |
 
-An action needs a state between the button and the result. A snapshot goes out as soon as the machine has
-accepted the event, before the handler runs, and with `CONFIRM: 'confirmed'` the user would be told that the
+An action needs a state between the button and the result. The screen changes as soon as the machine has
+accepted the event, before the handler has its answer, and with `CONFIRM: 'confirmed'` the user would be told that the
 order is placed while the payment is still running.
 
 ## Files
@@ -239,13 +285,13 @@ In the example, each Flow has a folder:
 
 ```text
 flows/order/cancel/
-├── definition.ts   what goes in, and what can happen; shared by server and client
-├── server.ts       the intent, the hydrator and the handlers
-├── component.tsx   what the user sees in each state
-└── index.ts        the definition and the component, for the client
+├── definition.ts     what goes in, and what can happen
+├── registration.ts   the intent, the hydrator and the handlers, over your API
+├── component.tsx     what the user sees in each state
+└── index.ts          the definition and the component
 ```
 
-This is a convention, and nothing looks for these files. Keep the server part out of what the client imports,
-or your prices and queries end up in the browser bundle.
+This is a convention, and nothing looks for these files. `index.ts` leaves out the registration, because the view for an
+MCP host needs only the definition and the component: there, the MCP server has the registration.
 
 [Building Flows](../guides/building-flows.md) writes one from start to finish.

@@ -221,10 +221,10 @@ entry by the package's `react-native` export condition, which Metro reads by def
 0.79. A web build never loads it, and `react-native` is an optional peer dependency.
 
 <!-- sample setup
-import { type createAgUiClient, type createClientRegistry, type FlowErrorFallbackProps, FlowHost, IntentFlowProvider } from '@intentflow/react'
+import { type ClientRegistry, type FlowClient, type FlowErrorFallbackProps, FlowHost, IntentFlowProvider } from '@intentflow/react'
 import type { ComponentType } from 'react'
-declare const client: ReturnType<typeof createAgUiClient>
-declare const registry: ReturnType<typeof createClientRegistry>
+declare const client: FlowClient
+declare const registry: ClientRegistry
 declare const OrderFailed: ComponentType<FlowErrorFallbackProps>
 declare const NotSupported: ComponentType
 -->
@@ -303,10 +303,14 @@ In the container, with React Native 0.88.2 and React 19.3.1: the type checks, th
 on React Native's own JavaScript with the native side replaced (`vitest-native`, set to iOS). The suite
 covers each primitive, the theme, the overlays, and one component that is also tested on the web.
 
-This entry has not run on a device, in a simulator or an emulator, on iOS or on Android, nor has Metro
-bundled it. An earlier prototype of the same design ran in the iOS simulator; this code did not. Layout,
-fonts, the safe area, the keyboard, VoiceOver and TalkBack are therefore untested: what this page says about
-them comes from React Native's source and from tests of what is handed to the native side.
+The [coffee shop in React Native](https://github.com/oojacoboo/intentflow/blob/main/examples/coffee-shop-native/README.md)
+uses the overlays, `OverlayHost`, the theme and `Link`, and `Card`, `Text`, `YStack`, `Button` and `Spinner` in its fallbacks.
+Its tests run them the same way, and Metro bundles it for iOS and Android.
+
+The coffee shop's sheet ran in the iPhone simulator on December 26, 2026, and its modal ran there the day before, with an
+earlier version. This entry has not run on a device, in an emulator, or on Android. The keyboard, VoiceOver and TalkBack
+are therefore untested, and so are layout, fonts and the safe area outside that simulator: what this page says about them
+comes from React Native's source and from tests of what is handed to the native side.
 
 ### Known Gaps
 

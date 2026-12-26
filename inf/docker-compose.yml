@@ -14,6 +14,7 @@ x-node: &node
     - ui-node-modules:/intentflow/packages/ui/node_modules
     - mcp-node-modules:/intentflow/packages/mcp/node_modules
     - coffee-shop-node-modules:/intentflow/examples/coffee-shop/node_modules
+    - coffee-shop-native-node-modules:/intentflow/examples/coffee-shop-native/node_modules
     - site-node-modules:/intentflow/site/node_modules
 
 x-app: &app
@@ -21,7 +22,7 @@ x-app: &app
   pull_policy: never
   working_dir: /intentflow/examples/coffee-shop
   # Healthy once the port answers, whatever the status
-  healthcheck:
+  healthcheck: &healthcheck
     test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:" + process.env.PORT)']
     interval: 10s
     timeout: 5s
@@ -97,9 +98,36 @@ services:
     environment:
       - PORT=4103
 
+  # Metro, which bundles the React Native app for the simulator; see bin/start-native
+  native:
+    # For its own volume beside the shared ones
+    extends:
+      service: node
+    <<: *app
+    build: !reset null
+    profiles: !override [native]
+    working_dir: /intentflow/examples/coffee-shop-native
+    command: pnpm run dev
+    volumes:
+      # Expo's settings, with the id under which Expo Go files the app's data. Only this service has it, because
+      # start-native builds the image first: from an older one, without the folder, the volume would belong to root
+      - expo-home:/home/node/.expo
+    ports:
+      # The same inside, as Metro tells the app its own port
+      - 127.0.0.1:${METRO_PORT:-4104}:${METRO_PORT:-4104}
+    # Without the CI of `node`, with which Metro would not watch the files
+    environment: !override
+      - PORT=${METRO_PORT:-4104}
+      - EXPO_PUBLIC_SHOP_URL=${EXPO_PUBLIC_SHOP_URL:-http://localhost:${AGENT_PORT:-4101}}
+    healthcheck:
+      <<: *healthcheck
+      # Without the path Metro makes the app's manifest each time, with a line in the log
+      test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:" + process.env.PORT + "/status")']
+
 volumes:
   agent-cli:
   agent-home:
+  expo-home:
   pnpm-store:
   root-node-modules:
   core-node-modules:
@@ -108,4 +136,5 @@ volumes:
   ui-node-modules:
   mcp-node-modules:
   coffee-shop-node-modules:
+  coffee-shop-native-node-modules:
   site-node-modules:

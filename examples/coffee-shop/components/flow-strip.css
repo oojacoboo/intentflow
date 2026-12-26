@@ -1,0 +1,59 @@
+.flow-strip {
+  position: relative;
+  max-width: 28rem;
+}
+
+.flow-strip button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--print-blue);
+  background: var(--cup-white);
+  border: var(--printed-line);
+  border-radius: var(--corner);
+  font-family: var(--printed-font);
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flow-strip button:hover {
+  background: var(--print-blue-tint);
+}
+
+.flow-strip button:focus-visible {
+  outline: 3px solid var(--print-blue);
+  outline-offset: 2px;
+}
+
+.flow-strip .check-mark {
+  flex: none;
+  width: 28px;
+}
+
+.flow-strip-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.flow-strip-title {
+  display: block;
+  font-size: 1rem;
+  font-weight: 800;
+  overflow-wrap: break-word;
+}
+
+.flow-strip-line {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 500;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}

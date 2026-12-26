@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import type { FlowContext } from '@intentflow/core'
 import { createTestClient, FlowTestProvider, type TestHandlers } from '@intentflow/react/testing'
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
+import type { ItemId } from '../../../shop/menu.ts'
 import { draftLine, type DraftLine } from '../../../shop/order.ts'
 import { PlaceOrder } from './component.tsx'
 import { placeOrderFlow, type PlaceOrderFlow } from './definition.ts'
@@ -10,9 +12,20 @@ import { placeOrderFlow, type PlaceOrderFlow } from './definition.ts'
 const receipt = {
   orderId: '1001',
   customerFirstName: 'Alex',
-  total: 525,
+  lines: [
+    {
+      itemId: 'latte',
+      name: 'Latte',
+      size: 'large',
+      quantity: 1,
+      extras: ['honey', 'oat-milk'],
+      amount: 600,
+    },
+  ],
+  total: 600,
+  paidWith: 'Visa ending 4242',
   readyAt: '2026-05-04T08:01:30.000Z',
-}
+} as const satisfies FlowContext<PlaceOrderFlow>['receipt']
 
 function openOrder({
   lines = [draftLine('latte')],
@@ -21,6 +34,7 @@ function openOrder({
 }: { lines?: DraftLine[]; notice?: string | null; handlers?: TestHandlers<PlaceOrderFlow> } = {}) {
   const client = createTestClient({
     flow: placeOrderFlow,
+    session: { userId: 'alex' },
     props: {
       lines,
       notice,
@@ -31,7 +45,6 @@ function openOrder({
       pickupPlace: '12 Market Street',
     },
     handlers,
-    predict: true,
   })
   render(
     <FlowTestProvider client={client}>
@@ -41,7 +54,7 @@ function openOrder({
   return client
 }
 
-const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
+const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 
 test('the total follows the size and the quantity', async () => {
   openOrder()
@@ -97,7 +110,7 @@ test('an empty order can only be added to', async () => {
   expect(client.getState().flows[0]?.state).toBe('choosingItem')
   await client.raise({
     type: 'done.selected',
-    output: { itemId: 'muffin', size: 'regular', quantity: 1 },
+    output: { itemId: 'muffin', size: 'regular', quantity: 1, extras: [] },
   })
   await client.raise({ type: 'ITEM_ADDED', line: draftLine('muffin') })
   expect(await screen.findByText('Blueberry Muffin')).toBeDefined()
@@ -133,22 +146,51 @@ test('the button keeps focus from paying to tracking', async () => {
   await userEvent.keyboard('{Enter}')
   expect(payments).toBe(1)
   // The order stays as it was under the finger, and takes no change
-  for (const name of ['Discard', 'Add Item', 'Large Latte', 'One More Latte', 'Visa']) {
+  for (const name of [
+    'Discard',
+    'Add Item',
+    'Large Latte',
+    'One More Latte',
+    'Latte Extras: None',
+    'Visa',
+  ]) {
     expect(button(name).disabled).toBe(true)
   }
   finishPayment?.()
   expect(await screen.findByRole('heading', { name: 'Order 1001 Was Placed' })).toBeDefined()
   expect(screen.getByText('Alex')).toBeDefined()
   expect(
-    screen.getByText(/Paid with Visa. Pickup was set for .* at 12 Market Street/),
+    screen.getByText(/Paid with Visa ending 4242\. Pickup was set for .* at 12 Market Street/),
   ).toBeDefined()
   expect(await screen.findByRole('button', { name: 'Track Order' })).toBe(document.activeElement)
+})
+
+const declined = {
+  type: 'FAILURE',
+  message: 'Mastercard was declined.',
+  paymentMethodId: 'bad',
+} as const
+
+test('the card that was declined is marked, not the one that is chosen now', async () => {
+  openOrder({ handlers: { CONFIRM: () => ({ event: declined }) } })
+  await userEvent.click(button('Place Order: $4.75'))
+  expect(await screen.findByRole('alert')).toBeDefined()
+  expect(within(button('Mastercard')).getByText('Declined')).toBeDefined()
+  expect(within(button('Visa')).queryByText('Declined')).toBeNull()
+})
+
+test('no card is marked when the shop refused the order for another reason', async () => {
+  const message = 'We make at most 10 of one item.'
+  openOrder({ handlers: { CONFIRM: () => ({ event: { type: 'FAILURE', message } }) } })
+  await userEvent.click(button('Place Order: $4.75'))
+  expect(await screen.findByRole('alert')).toBeDefined()
+  expect(screen.queryByText('Declined')).toBeNull()
 })
 
 test('a declined card is explained, and another one can be chosen', async () => {
   openOrder({
     handlers: {
-      CONFIRM: () => ({ event: { type: 'FAILURE', message: 'Mastercard was declined.' } }),
+      CONFIRM: () => ({ event: declined }),
       RETRY: () => ({ event: { type: 'SUCCESS', ...receipt } }),
     },
   })
@@ -168,8 +210,9 @@ test('a declined card is explained, and another one can be chosen', async () => 
 
 test('a second payment under way shows the short lines, and no card as declined', async () => {
   openOrder({
+    lines: [draftLine('latte', 'medium', 1, ['honey'])],
     handlers: {
-      CONFIRM: () => ({ event: { type: 'FAILURE', message: 'Mastercard was declined.' } }),
+      CONFIRM: () => ({ event: declined }),
       RETRY: () => new Promise(() => {}),
     },
   })
@@ -177,7 +220,7 @@ test('a second payment under way shows the short lines, and no card as declined'
   await userEvent.click(button('Place Order: $4.75'))
   await userEvent.click(await screen.findByRole('button', { name: 'Try Again: $4.75' }))
   expect(button('Placing Order')).toBeDefined()
-  expect(screen.getByText('× Latte, medium')).toBeDefined()
+  expect(screen.getByRole('listitem').textContent).toBe('1×\u00a0Latte, mediumwith honey$4.75')
   expect(screen.queryByRole('button', { name: 'Large Latte' })).toBeNull()
   expect(screen.queryByText('Declined')).toBeNull()
   expect(screen.queryByRole('alert')).toBeNull()
@@ -196,10 +239,108 @@ test('a payment that breaks off shows the error and the order as it was', async 
   expect(button('Place Order: $4.75').disabled).toBe(false)
 })
 
-test('what the order leaves out is told until the order changes', async () => {
-  const notice = 'I could not find “frappe” on the menu.'
+test('what there is to know about the order is told until the order changes', async () => {
+  const notice = 'We make at most 10 of one item at a time.'
   openOrder({ notice })
   expect(screen.getByText(notice)).toBeDefined()
   await userEvent.click(button('Large Latte'))
   expect(screen.queryByText(notice)).toBeNull()
+})
+
+test('the receipt says what the shop took and charged, not what the card had', async () => {
+  const notice = 'Your first try had already gone through, so this is the order as it was then.'
+  openOrder({
+    lines: [draftLine('mocha')],
+    handlers: { CONFIRM: () => ({ event: { type: 'SUCCESS', ...receipt, notice } }) },
+  })
+  await userEvent.click(button('Mastercard'))
+  await userEvent.click(button('Place Order: $5.25'))
+  expect(await screen.findByText(notice)).toBeDefined()
+  expect(screen.getByText(/^Paid with Visa ending 4242\./)).toBeDefined()
+  expect(screen.getByRole('listitem').textContent).toBe(
+    '1×\u00a0Latte, largewith honey and oat milk$6.00',
+  )
+  expect(screen.getByText('Total').parentElement?.textContent).toBe('Total$6.00')
+})
+
+const openBars = () => screen.queryAllByRole('button', { expanded: true }).map(nameOf)
+const nameOf = (element: HTMLElement) => element.getAttribute('aria-label')
+const extrasBar = (name: string) => button(new RegExp(`^${name} Extras: `))
+const isOpen = (name: string) => extrasBar(name).getAttribute('aria-expanded') === 'true'
+
+describe('extras', () => {
+  test('they go into a drink and out of it, and into the price', async () => {
+    openOrder()
+    expect(isOpen('Latte')).toBe(false)
+    expect(screen.queryByRole('button', { name: /^Oat Milk/ })).toBeNull()
+    await userEvent.click(button('Latte Extras: None'))
+    expect(isOpen('Latte')).toBe(true)
+    expect(button('Oat Milk, $0.75 more').textContent).toBe('Oat Milk+$0.75')
+    expect(button('Honey, free').textContent).toBe('Honey')
+
+    await userEvent.click(button('Oat Milk, $0.75 more'))
+    await userEvent.click(button('Honey, free'))
+    // In the order of the menu, whatever came first
+    expect(extrasBar('Latte').getAttribute('aria-label')).toBe('Latte Extras: Honey, Oat Milk')
+    expect(within(extrasBar('Latte')).getByText('Honey, Oat Milk').className).toBe('handwriting')
+    expect(button('Oat Milk, $0.75 more').getAttribute('aria-pressed')).toBe('true')
+    expect(button('Place Order: $5.50')).toBeDefined()
+
+    await userEvent.click(button('Oat Milk, $0.75 more'))
+    expect(button('Latte Extras: Honey')).toBeDefined()
+    expect(button('Place Order: $4.75')).toBeDefined()
+  })
+
+  test('one line has them open at a time, and each changes its own', async () => {
+    openOrder({ lines: [draftLine('latte'), draftLine('mocha'), draftLine('croissant')] })
+    expect(screen.queryByRole('button', { name: /^Butter Croissant Extras/ })).toBeNull()
+    await userEvent.click(extrasBar('Latte'))
+    await userEvent.click(extrasBar('Mocha'))
+    expect([isOpen('Latte'), isOpen('Mocha')]).toEqual([false, true])
+    await userEvent.click(button('Sugar, free'))
+    expect(button('Mocha Extras: Sugar')).toBeDefined()
+    expect(button('Latte Extras: None')).toBeDefined()
+
+    // The mocha is the first line now, and its extras stay open
+    await userEvent.click(button('Remove Latte'))
+    expect(isOpen('Mocha')).toBe(true)
+    await userEvent.click(extrasBar('Mocha'))
+    expect(isOpen('Mocha')).toBe(false)
+  })
+
+  test('what is open stays with its line when words take another one out', async () => {
+    const client = openOrder({
+      lines: [draftLine('latte'), draftLine('mocha'), draftLine('chai'), draftLine('matcha')],
+    })
+    const remove = (item: ItemId) =>
+      act(() => client.send(client.instanceId, { type: 'REMOVE_ITEM', item }))
+    await userEvent.click(extrasBar('Masala Chai'))
+    // Below it, and above it
+    await remove('matcha')
+    expect(openBars()).toEqual(['Masala Chai Extras: None'])
+    await remove('latte')
+    expect(openBars()).toEqual(['Masala Chai Extras: None'])
+    // The line itself: the one that takes its place stays closed
+    await userEvent.click(extrasBar('Mocha'))
+    await remove('mocha')
+    expect(openBars()).toEqual([])
+  })
+
+  test('a double press on the bar opens it, and does not close it again', async () => {
+    openOrder()
+    await userEvent.dblClick(extrasBar('Latte'))
+    expect(isOpen('Latte')).toBe(true)
+  })
+})
+
+test('while the menu is open only Add Item keeps focus, and opens no second one', async () => {
+  const client = openOrder()
+  await userEvent.click(button('Add Item'))
+  expect(client.getState().flows[0]?.state).toBe('choosingItem')
+  expect(button('Place Order: $4.75').disabled).toBe(true)
+  expect(button('Large Latte').disabled).toBe(true)
+  expect(document.activeElement).toBe(button('Add Item'))
+  const before = client.getState()
+  await userEvent.click(button('Add Item'))
+  expect(client.getState()).toEqual(before)
 })

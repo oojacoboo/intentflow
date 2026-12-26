@@ -7,10 +7,10 @@ run   := inf/bin/run
 
 # package=<name> narrows a recipe to packages/<name>, examples/<name> or site
 ifdef package
-path    := $(or $(wildcard packages/$(package) examples/$(package)),$(filter site,$(package)),$(error No package named "$(package)"; use core, server, react, ui, mcp, coffee-shop or site))
+path    := $(or $(wildcard packages/$(package) examples/$(package)),$(filter site,$(package)),$(error No package named "$(package)"; use core, server, react, ui, mcp, coffee-shop, coffee-shop-native or site))
 filter-package := --fail-if-no-match --filter @intentflow/$(package)
-# A package can have a second Vitest project, such as ui-native
-project := --project '$(package)' --project '$(package)-*'
+# The tests of ui for React Native are a Vitest project of their own
+project := --project '$(package)' $(if $(filter ui,$(package)),--project ui-native)
 else
 path    := .
 filter-package := --recursive
@@ -35,7 +35,8 @@ help:
 ## IntentFlow: make targets for the packages, the example app and the website. Run `make help` to list targets.
 ##
 ## Everything runs in Docker. Where a target takes [package=], it is one of:
-## core, server, react, ui, mcp, coffee-shop, site. Without it the target covers the whole workspace.
+## core, server, react, ui, mcp, coffee-shop, coffee-shop-native, site. Without it the target covers the
+## whole workspace.
 ##
 
 
@@ -73,19 +74,25 @@ install-vendors:                   ## Install dependencies into the container vo
 .PHONY: start
 start:                             ## Start the example the way `make configure` set it, and print how to use it
                                    ## │  In the browser: the shop's web page on 4100, and the server
-                                   ## │  In your own agent: the server only, which has the agent endpoint on 4101 and MCP on 4102
+                                   ## │  In your own agent: the server only, with the shop's API on 4101 and MCP on 4102
                                    ## │  Ports are set in .env; see .env.dist
 	@$(MAKE) -C ./inf start
 
 
 .PHONY: stop
-stop:                              ## Stop the example app and the website
+stop:                              ## Stop the example apps and the website
 	@$(MAKE) -C ./inf stop
+
+
+.PHONY: start-native
+start-native:                      ## Start Metro for the coffee shop in React Native, and print how to open it in Expo Go
+                                   ## │  On port 4104, set in .env. The shop's server comes from `make start`
+	@inf/bin/start-native
 
 
 .PHONY: tail-log
 tail-log:                          ## Follow the example app's logs
-                                   ## │  Usage: make tail-log [service=server|web|site] [lines=100] [follow=no]
+                                   ## │  Usage: make tail-log [service=server|web|site|native] [lines=100] [follow=no]
 	@service="$(service)" lines="$(lines)" follow="$(follow)" inf/bin/tail-log
 
 
@@ -99,7 +106,7 @@ shell:                             ## Open a shell in a container
 ##
 
 .PHONY: build
-build:                             ## Build the packages and the example app into dist; the website has `make build-site`
+build:                             ## Build the packages and the example apps into dist; the website has `make build-site`
                                    ## │  Takes turns with the other recipes that build
                                    ## │  Usage: make build [package=core]
 	@$(run) flock /pnpm-store/build.lock pnpm $(filter-package) run build

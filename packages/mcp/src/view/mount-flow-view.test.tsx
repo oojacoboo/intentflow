@@ -1,403 +1,744 @@
 // @vitest-environment jsdom
-import { FlowError } from '@intentflow/core'
+import { FlowError, type FlowSnapshot } from '@intentflow/core'
+import { waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { createGate } from '../coffee.test.fixture.ts'
+import { RUN_TOOL } from '../ui-protocol.ts'
+import type { FlowViewStripProps } from '../view.ts'
 import {
-  createClientRegistry,
-  useFlow,
-  useFlowDispatch,
-  useFlowError,
-  useFlowProps,
-  useFlowState,
-  useIntentFlow,
-  useRenderContext,
-  type FlowHostContainerProps,
-} from '@intentflow/react'
-import type { CallToolResult } from '@modelcontextprotocol/client'
-import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps'
-import { screen, waitFor } from '@testing-library/react'
-import { userEvent } from '@testing-library/user-event'
-import type { ReactNode } from 'react'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import {
-  ada,
-  createCoffeeShop,
-  createGate,
-  viewHtml,
-  type menuFlow,
-  type orderFlow,
-  type trackFlow,
-} from '../coffee.test.fixture.ts'
-import {
-  call,
-  connectHttp,
-  sessionFromToken,
-  snapshotOf,
-  viewTokensOf,
-} from '../connect.test.fixture.ts'
-import { createMcpServer } from '../index.ts'
-import { mountFlowView, type FlowView } from '../view.ts'
-import { createHost, stubResizeObserver } from './host.test.fixture.ts'
+  aMoment,
+  preparePage,
+  removeCards,
+  startConversation,
+  type Card,
+  type DrawOptions,
+} from './cards.test.fixture.tsx'
 
-function Order() {
-  const { drinks, quantity } = useFlowProps<typeof orderFlow>()
-  const { matches, context } = useFlowState<typeof orderFlow>()
-  const dispatch = useFlowDispatch<typeof orderFlow>()
-  const { followUp, invokeFollowUp, dismiss } = useFlow()
-  const { prompt } = useIntentFlow()
-  const { platform } = useRenderContext()
-  const error = useFlowError()
-  if (matches('placed')) {
-    return (
-      <>
-        <h2>Order {context.orderId}</h2>
-        <button onClick={() => void dismiss()}>Close</button>
-        <button onClick={() => void invokeFollowUp()}>{followUp?.label}</button>
-      </>
-    )
-  }
-  return (
-    <section aria-label={`Order on ${platform}`}>
-      <p>
-        {quantity} x {drinks.join(', ')}
-      </p>
-      {error && <p role="alert">{error.message}</p>}
-      <button onClick={() => void dispatch('ADD_ITEM')}>Add Item</button>
-      <button onClick={() => void dispatch({ type: 'SET_QUANTITY', quantity: quantity + 1 })}>
-        More
-      </button>
-      <button onClick={() => void dispatch('CONFIRM')}>Confirm</button>
-      <button onClick={() => void dismiss()}>Close</button>
-      <button onClick={() => void prompt('What is a mocha?')}>Ask</button>
-    </section>
-  )
-}
+beforeEach(preparePage)
+afterEach(removeCards)
 
-function Menu() {
-  const { drinks } = useFlowProps<typeof menuFlow>()
-  const dispatch = useFlowDispatch<typeof menuFlow>()
-  return drinks.map((drink) => (
-    <button key={drink} onClick={() => void dispatch({ type: 'SELECT', drink })}>
-      Take {drink}
-    </button>
-  ))
-}
+/** All that views left in the browser, by key */
+const storedTexts = () => Object.fromEntries(Object.entries(localStorage)) as Record<string, string>
 
-function Track() {
-  return <p>Your order is {useFlowProps<typeof trackFlow>().progress}</p>
-}
+const alertOf = async ({ ui }: Card) => (await ui.findByRole('alert')).textContent
+const noticeOf = async ({ ui }: Card) => (await ui.findByRole('status')).textContent
 
-const registry = createClientRegistry({
-  'order.place': Order,
-  'menu.browse': Menu,
-  'order.track': Track,
-})
-
-let view: FlowView | undefined
-
-beforeEach(() => {
-  stubResizeObserver()
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false)
-  document.body.innerHTML = '<div id="root"></div>'
-})
-
-afterEach(() => {
-  view?.unmount()
-  view = undefined
-  document.documentElement.removeAttribute('style')
-  document.body.removeAttribute('style')
-  vi.unstubAllGlobals()
-})
-
-/** Opens a Flow with a tool call and shows its result, as a host does */
-async function openView(
-  options: {
-    result?: (opened: CallToolResult) => CallToolResult
-    context?: McpUiHostContext
-    container?: (props: FlowHostContainerProps) => ReactNode
-    now?: () => number
-  } = {},
-) {
-  const shop = createCoffeeShop({ now: options.now })
-  const mcp = createMcpServer({
-    flows: shop.flows,
-    name: 'shop',
-    version: '1.0.0',
-    resolveSession: sessionFromToken,
-    view: { html: viewHtml },
-    confirm: 'trust-host',
+describe('a press', () => {
+  test('without a handler makes no call', async () => {
+    const { show } = await startConversation()
+    const { ui, press, host } = await show()
+    expect(await ui.findByRole('region', { name: 'Order on mcp' })).toBeTruthy()
+    await press('Note')
+    expect(await ui.findByText('Note: !')).toBeTruthy()
+    await press('Note')
+    expect(await ui.findByText('Note: !!')).toBeTruthy()
+    await press('Close')
+    expect(await ui.findByText('This has ended.')).toBeTruthy()
+    expect(host.calls).toEqual([])
   })
-  const client = await connectHttp(mcp, { session: ada })
-  const opened = await call(client, 'order_place', { drink: 'latte', quantity: 2 })
-  const modelContext: string[] = []
-  const host = await createHost({ client, context: options.context, modelContext })
-  view = mountFlowView({
-    registry,
-    container: options.container,
-    transport: host.transport,
-  })
-  await host.show(options.result?.(opened) ?? opened)
-  return { ...shop, client, host, opened, modelContext, user: userEvent.setup() }
-}
 
-/** The user comes back to the page */
-function returnToPage(): void {
-  document.dispatchEvent(new Event('visibilitychange'))
-}
-
-test('shows the Flow of the tool result and applies what the user does', async () => {
-  const { user, charges, modelContext } = await openView()
-  expect(await screen.findByRole('region', { name: 'Order on mcp' })).toBeTruthy()
-  expect(screen.getByText('2 x <b>latte</b>')).toBeTruthy()
-
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  expect(await screen.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
-  expect(charges).toHaveLength(1)
-  // The model learns of it without being asked
-  await waitFor(() => expect(modelContext.at(-1)).toContain('Status: finished'))
-  expect(modelContext.join()).not.toContain('viewTokens')
-
-  await user.click(screen.getByRole('button', { name: 'Track It' }))
-  expect(await screen.findByText('Your order is brewing')).toBeTruthy()
-})
-
-test('shows a child Flow, and what its end did to the parent', async () => {
-  const { user } = await openView()
-  await user.click(await screen.findByRole('button', { name: 'Add Item' }))
-  await user.click(await screen.findByRole('button', { name: 'Take mocha' }))
-  expect(await screen.findByText('2 x <b>latte</b>, mocha')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Take mocha' })).toBeNull()
-})
-
-test('shows why something failed, and lets the user try again', async () => {
-  const { user, failures, charges } = await openView()
-  failures.push(new FlowError('MUTATION_FAILED', 'Your card was declined'))
-  await user.click(await screen.findByRole('button', { name: 'Confirm' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('Your card was declined')
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  expect(await screen.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
-  expect(charges).toHaveLength(1)
-})
-
-test('a click counts for the order that the view shows, not for what the model made of it', async () => {
-  const { client, opened, charges, user } = await openView()
-  // After this click the view has also finished asking how the order stands
-  await user.click(await screen.findByRole('button', { name: 'More' }))
-  await screen.findByText('3 x <b>latte</b>')
-  const { instanceId } = snapshotOf(opened)
-  const more = { instanceId, event: 'SET_QUANTITY', payload: { quantity: 9 } }
-  await call(client, 'flow_send_event', more)
-  expect(screen.getByText('3 x <b>latte</b>')).toBeTruthy()
-
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  await screen.findByText('9 x <b>latte</b>')
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    'This changed in the meantime. Please check it and try again.',
-  )
-  expect(charges).toEqual([])
-
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  await screen.findByRole('heading', { name: /^Order / })
-  expect(charges).toHaveLength(1)
-})
-
-test('two clicks right after each other both count', async () => {
-  const { client, opened, charges } = await openView()
-  await screen.findByText('2 x <b>latte</b>')
-  screen.getByRole('button', { name: 'More' }).click()
-  screen.getByRole('button', { name: 'Confirm' }).click()
-  await screen.findByRole('heading', { name: /^Order / })
-  expect(charges).toHaveLength(1)
-  const { instanceId } = snapshotOf(opened)
-  const ordered = snapshotOf(await call(client, 'flow_get', { instanceId }))
-  expect(ordered.props).toMatchObject({ quantity: 3 })
-})
-
-test('pays once when the answer to a click is lost', async () => {
-  const { user, client, charges } = await openView()
-  const confirm = await screen.findByRole('button', { name: 'Confirm' })
-  const request = client.request.bind(client)
-  const lost: unknown[] = []
-  vi.spyOn(client, 'request').mockImplementation(async (...input: Parameters<typeof request>) => {
-    const answer = await request(...input)
-    if (lost.length === 0 && charges.length > 0) {
-      lost.push(answer)
-      throw new Error('socket hang up')
-    }
-    return answer
-  })
-  await user.click(confirm)
-  expect(await screen.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
-  expect(lost).toHaveLength(1)
-  expect(charges).toHaveLength(1)
-})
-
-test('takes a Flow away that was closed, here or elsewhere', async () => {
-  const { user, client, opened } = await openView()
-  await screen.findByRole('button', { name: 'Confirm' })
-  const instanceId = snapshotOf(opened).instanceId
-  await call(client, 'flow_ui_event', {
-    viewTokens: Object.values(viewTokensOf(opened)),
-    message: { type: 'dismiss', eventId: 'elsewhere', instanceId },
-  })
-  expect(screen.getByRole('button', { name: 'Confirm' })).toBeTruthy()
-  returnToPage()
-  expect((await screen.findByRole('status')).textContent).toBe('This has ended.')
-
-  view?.unmount()
-  document.body.innerHTML = '<div id="root"></div>'
-  await openView()
-  await user.click(await screen.findByRole('button', { name: 'Close' }))
-  expect((await screen.findByRole('status')).textContent).toBe('This has ended.')
-})
-
-test('keeps the receipt of a finished Flow that the server has forgotten, until the user closes it', async () => {
-  const clock = { time: Date.now() }
-  const { user } = await openView({ now: () => clock.time })
-  await user.click(await screen.findByRole('button', { name: 'Confirm' }))
-  await screen.findByRole('heading', { name: 'Order A1' })
-  await user.click(screen.getByRole('button', { name: 'Track It' }))
-  await screen.findByText('Your order is brewing')
-
-  clock.time += 31 * 60 * 1000
-  returnToPage()
-  // The one that was still open is gone
-  await waitFor(() => expect(screen.queryByText('Your order is brewing')).toBeNull())
-  expect(screen.getByRole('heading', { name: 'Order A1' })).toBeTruthy()
-
-  await user.click(screen.getByRole('button', { name: 'Close' }))
-  expect((await screen.findByRole('status')).textContent).toBe('This has ended.')
-  expect(screen.queryByRole('alert')).toBeNull()
-  returnToPage()
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(screen.queryByRole('heading', { name: 'Order A1' })).toBeNull()
-})
-
-test('takes a press on the order while the choice from its menu is still on its way', async () => {
-  const { user, client } = await openView()
-  await user.click(await screen.findByRole('button', { name: 'Add Item' }))
-  const menu = await screen.findByRole('button', { name: 'Take mocha' })
-  const isOnItsWay = createGate()
-  const request = client.request.bind(client)
-  vi.spyOn(client, 'request').mockImplementationOnce(async (...given: unknown[]) => {
-    await isOnItsWay.opened
-    return Reflect.apply(request, undefined, given)
-  })
-  await user.click(menu)
-  await user.click(screen.getByRole('button', { name: 'Confirm' }))
-  isOnItsWay.open()
-  await screen.findByRole('heading', { name: 'Order A1' })
-  expect(screen.queryByRole('alert')).toBeNull()
-})
-
-test('proves only what each request is about, however many Flows it has shown', async () => {
-  const { user, client, opened } = await openView()
-  const request = vi.spyOn(client, 'request')
-  const tokensSent = () =>
-    request.mock.calls.flatMap(([{ params }]) => {
-      const { arguments: input } = (params ?? {}) as {
-        arguments?: { viewTokens: string[]; message: { type: string } }
-      }
-      return input ? [[input.message.type, input.viewTokens.length]] : []
+  test('with one makes one', async () => {
+    const { show, charges } = await startConversation()
+    const card = await show()
+    await card.press('Confirm')
+    expect(await card.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(card.host.calls).toHaveLength(1)
+    expect(card.host.calls[0]).toMatchObject({
+      name: RUN_TOOL,
+      arguments: {
+        viewToken: expect.any(String),
+        type: 'handle',
+        intentId: 'order.place',
+        instanceId: card.instanceId,
+        event: { type: 'CONFIRM' },
+      },
     })
-  for (const _ of [1, 2, 3]) {
-    // oxlint-disable-next-line no-await-in-loop -- one after another, as a user does it
-    await user.click(await screen.findByRole('button', { name: 'Add Item' }))
-    // oxlint-disable-next-line no-await-in-loop
-    await user.click(await screen.findByRole('button', { name: 'Take mocha' }))
-    // The order offers the same button while the menu is open, so wait until the choice has been taken
-    // oxlint-disable-next-line no-await-in-loop
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Take mocha' })).toBeNull())
-  }
-  await screen.findByText('2 x <b>latte</b>, mocha, mocha, mocha')
-  returnToPage()
-  await waitFor(() => expect(tokensSent().at(-1)).toEqual(['sync', 1]))
-  expect(tokensSent().filter(([type]) => type === 'event')).toEqual(
-    Array.from({ length: 6 }, () => ['event', 1]),
-  )
-  expect(Object.keys(viewTokensOf(opened))).toHaveLength(1)
-})
-
-test('shows how the Flow stands now when a conversation is opened again', async () => {
-  const { client, opened } = await openView()
-  await screen.findByRole('button', { name: 'Confirm' })
-  await call(client, 'flow_send_event', {
-    instanceId: snapshotOf(opened).instanceId,
-    event: 'CONFIRM',
+    expect(charges).toHaveLength(1)
   })
-  view?.unmount()
-  document.body.innerHTML = '<div id="root"></div>'
 
-  const again = await createHost({ client })
-  view = mountFlowView({ registry, transport: again.transport })
-  await again.show(opened)
-  expect(await screen.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+  test('is shown at once, while its handler runs', async () => {
+    const { show } = await startConversation()
+    const { ui, press, host } = await show()
+    const answer = createGate()
+    host.answerCalls(async (call, pass) => {
+      await answer.opened
+      return pass(call)
+    })
+    await press('Confirm')
+    expect(await ui.findByText('Paying')).toBeTruthy()
+    answer.open()
+    expect(await ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+  })
+
+  test('in the card of an order whose answer was lost finds that order', async () => {
+    const { send, draw, orders, stock, charges } = await startConversation({
+      confirm: 'trust-host',
+      handlerTimeoutMs: 50,
+    })
+    const lost = createGate()
+    stock.afterOrder = () => lost.opened
+    const result = await send('CONFIRM')
+    expect(orders.size).toBe(1)
+    stock.afterOrder = undefined
+    const card = await draw(result)
+    expect(await alertOf(card)).toBe(
+      'This was interrupted, and we could not see whether it went through. Press again to find out.',
+    )
+    await card.press('Confirm')
+    expect(await card.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(charges[1]).toBe(charges[0])
+    expect(orders.size).toBe(1)
+  })
+
+  test('that follows another right away counts too', async () => {
+    const { show, charges } = await startConversation()
+    const { ui, press, host } = await show()
+    await ui.findByRole('button', { name: 'More' })
+    ui.getByRole('button', { name: 'More' }).click()
+    await press('Confirm')
+    await ui.findByRole('heading', { name: 'Order A1' })
+    expect(host.calls.map((call) => call.arguments?.event)).toEqual([
+      { type: 'SET_QUANTITY', quantity: 3 },
+      { type: 'CONFIRM' },
+    ])
+    expect(host.calls[1]?.arguments?.props).toMatchObject({ quantity: 3 })
+    expect(charges).toHaveLength(1)
+  })
 })
 
-test('says what a host without the tokens cannot do', async () => {
-  const { user, charges } = await openView({ result: ({ _meta, ...opened }) => opened })
-  await user.click(await screen.findByRole('button', { name: 'Confirm' }))
-  expect((await screen.findByRole('alert')).textContent).toBe(
-    'This can only be used from the Flow itself.',
-  )
-  expect(charges).toEqual([])
+describe('a call that goes wrong', () => {
+  test('a lost call puts the Flow back and the next press has the same key', async () => {
+    const { show, charges, orders } = await startConversation()
+    const card = await show()
+    card.host.answerCalls(async (call, pass) => {
+      await pass(call)
+      throw new Error('socket hang up')
+    })
+    await card.press('Confirm')
+    expect(await alertOf(card)).toBe('The service cannot be reached. Please try again.')
+    card.host.answerCalls((call, pass) => pass(call))
+    await card.press('Confirm')
+    expect(await card.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(charges).toHaveLength(2)
+    expect(charges[1]).toBe(charges[0])
+    expect(orders.size).toBe(1)
+  })
+
+  test.each([
+    ['refuses', { isError: true, content: [{ type: 'text' as const, text: 'Not allowed' }] }],
+    ['answers in its own form', { content: [], structuredContent: { ok: true } }],
+  ])('a host that %s has the effect of a lost connection', async (_what, answer) => {
+    const { show, charges } = await startConversation()
+    const card = await show()
+    card.host.answerCalls(async () => answer)
+    await card.press('Confirm')
+    expect(await alertOf(card)).toBe('The service cannot be reached. Please try again.')
+    expect(charges).toEqual([])
+  })
+
+  test('shows why a handler failed, and lets the user try again', async () => {
+    const { show, failures, charges } = await startConversation()
+    const card = await show()
+    failures.push(new FlowError('MUTATION_FAILED', 'Your card was declined'))
+    await card.press('Confirm')
+    expect(await alertOf(card)).toBe('Your card was declined')
+    await card.press('Confirm')
+    expect(await card.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(charges).toHaveLength(1)
+  })
+
+  test('an error with a code of a newer server is shown all the same', async () => {
+    const { show } = await startConversation()
+    const card = await show()
+    const message = 'Come back tomorrow.'
+    const error = { code: 'TOO_NEW', message, recoverable: true, category: 'external' }
+    card.host.answerCalls(async () => ({ content: [], structuredContent: { error } }))
+    await card.press('Confirm')
+    expect(await alertOf(card)).toBe(message)
+  })
+
+  test('a card from before a restart says what to do', async () => {
+    const { open } = await startConversation()
+    const result = await open()
+    const { draw, charges } = await startConversation()
+    const card = await draw(result)
+    await card.press('Confirm')
+    expect(await alertOf(card)).toBe(
+      'This can only be done from an open card. If you see one, ask for it again in the chat.',
+    )
+    expect(charges).toEqual([])
+  })
+})
+
+describe('Flows within a view', () => {
+  test('shows a child Flow, and what its end did to the parent', async () => {
+    const { show } = await startConversation()
+    const { ui, press, host } = await show()
+    await press('Add Item')
+    await press('Take mocha')
+    expect(await ui.findByText('2 x <b>latte</b>, mocha for 4.5')).toBeTruthy()
+    expect(ui.queryByRole('button', { name: 'Take mocha' })).toBeNull()
+    // One to open the menu, one for the handler of its end
+    expect(host.calls.map((call) => call.arguments?.type)).toEqual(['hydrate', 'handle'])
+  })
+
+  test('opens a follow-up beside the receipt, inline', async () => {
+    const { show } = await startConversation()
+    const { ui, press } = await show(
+      'order_place',
+      {},
+      {
+        container: ({ displayMode, accessibilityLabel, children }) => (
+          <article aria-label={`${accessibilityLabel}, ${displayMode}`}>{children}</article>
+        ),
+      },
+    )
+    expect(await ui.findByRole('article', { name: 'Place Order, inline' })).toBeTruthy()
+    await press('Confirm')
+    await press('Track It')
+    expect(await ui.findByText('Your order is brewing')).toBeTruthy()
+    // It is fullscreen on a page
+    await press('Order Another')
+    await waitFor(() =>
+      expect(ui.getAllByRole('article', { name: 'Place Order, inline' })).toHaveLength(2),
+    )
+  })
+
+  test('has the time of the server', async () => {
+    const { show } = await startConversation()
+    const { ui, press, host } = await show()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2001-01-01T00:00:00Z'))
+    host.answerCalls(async (call, pass) => {
+      const answer = await pass(call)
+      const { result } = answer.structuredContent as { result: object }
+      const openedAt = '2030-01-01T00:00:00.000Z'
+      return { ...answer, structuredContent: { result: { ...result, openedAt } } }
+    })
+    await press('Order Another')
+    expect(await ui.findByText('1 x <b>mocha</b> for 4.5')).toBeTruthy()
+    vi.restoreAllMocks()
+    const stored = Object.entries(storedTexts()).find(([key]) => key.includes('neighbours'))
+    expect(JSON.parse(String(stored?.[1]))).toMatchObject([
+      { openedAt: expect.stringMatching(/^20[^3]/) },
+      { openedAt: '2030-01-01T00:00:00.000Z' },
+    ])
+  })
 })
 
 test('hands a prompt to the conversation of the host', async () => {
-  const { user, host } = await openView()
-  await user.click(await screen.findByRole('button', { name: 'Ask' }))
+  const { show } = await startConversation()
+  const card = await show()
+  await card.press('Ask')
   await waitFor(() =>
-    expect(host.messages).toEqual([
+    expect(card.host.messages).toEqual([
       { role: 'user', content: [{ type: 'text', text: 'What is a mocha?' }] },
     ]),
   )
-
-  host.refuseMessages()
-  await user.click(screen.getByRole('button', { name: 'Ask' }))
-  expect((await screen.findByRole('alert')).textContent).toBe('The message was not sent.')
+  card.host.refuseMessages()
+  await card.press('Ask')
+  expect(await alertOf(card)).toBe('The message was not sent.')
 })
 
-test('presents Flows in the container it was given', async () => {
-  await openView({
-    container: ({ displayMode, accessibilityLabel, children }) => (
-      <article aria-label={`${accessibilityLabel}, ${displayMode}`}>{children}</article>
-    ),
+describe('a view that only shows', () => {
+  test('without `_meta` the view only shows', async () => {
+    const { open, draw, charges } = await startConversation()
+    const { _meta, ...result } = await open()
+    const { ui, press, host } = await draw(result)
+    const confirm = await ui.findByRole<HTMLButtonElement>('button', { name: 'Confirm' })
+    expect(confirm.disabled).toBe(true)
+    // Also for a component that does not ask whether it can
+    await press('Note')
+    await press('More')
+    await press('Close')
+    await press('Order Another')
+    await aMoment()
+    expect(ui.getByText('2 x <b>latte</b> for 4.5')).toBeTruthy()
+    expect(ui.queryByText('Note: !')).toBeNull()
+    expect(host.calls).toEqual([])
+    expect(charges).toEqual([])
+    // What it says in the chat needs no Flow
+    await press('Ask')
+    await waitFor(() => expect(host.messages).toHaveLength(1))
   })
-  expect(await screen.findByRole('article', { name: 'Place Order, inline' })).toBeTruthy()
-})
 
-test('shows the message of a tool error, and a cancelled call', async () => {
-  const { host } = await openView({
-    result: () => ({
-      isError: true,
-      content: [{ type: 'text', text: '**Decaf is sold out**' }],
-      structuredContent: {
-        code: 'HYDRATION_FAILED',
-        message: 'Decaf is sold out',
-        category: 'user',
-      },
-    }),
+  test('a host that says readOnly gets no buttons', async () => {
+    const { open, draw } = await startConversation()
+    const result = await open()
+    const first = await draw(result, { viewState: { maxBytes: 100_000 } })
+    await first.press('Note')
+    await waitFor(() => expect(first.host.states).toHaveLength(1))
+    first.remove()
+
+    const keptState = first.host.states[0] as Record<string, unknown>
+    const viewState = { maxBytes: 100_000, readOnly: true }
+    const { ui, press, host } = await draw(result, { viewState, keptState })
+    // As the user left it
+    expect(await ui.findByText('Note: !')).toBeTruthy()
+    expect(ui.getByRole<HTMLButtonElement>('button', { name: 'Confirm' }).disabled).toBe(true)
+    await press('Note')
+    await aMoment()
+    expect(ui.getByText('Note: !')).toBeTruthy()
+    expect(host.states).toEqual([])
+    expect(host.calls).toEqual([])
   })
-  expect(await screen.findByRole('alert')).toBeTruthy()
-  await host.bridge.sendToolCancelled({ reason: 'The user stopped it' })
-  expect(await screen.findByText('This was cancelled.')).toBeTruthy()
 })
 
-test('does not break on a result it cannot read', async () => {
-  const report = vi.spyOn(console, 'error').mockImplementation(() => {})
-  await openView({ result: () => ({ content: [], structuredContent: { version: 99 } }) })
-  expect((await screen.findByRole('alert')).textContent).toBe('This could not be shown.')
-  expect(report).toHaveBeenCalled()
+/** Draws a card, has the user choose and order in it, and draws it again */
+async function orderAndDrawAgain(
+  options: DrawOptions,
+  next: (first: Card) => DrawOptions = () => options,
+) {
+  const conversation = await startConversation()
+  const result = await conversation.open()
+  const first = await conversation.draw(result, options)
+  await first.press('Note')
+  await aMoment()
+  first.remove()
+  const second = await conversation.draw(result, next(first))
+  return { ...conversation, result, first, second }
+}
+
+describe('drawn again it shows what the user chose', () => {
+  test('with view state', async () => {
+    const viewState = { maxBytes: 100_000 }
+    const kept = ({ host }: Card) => ({
+      viewState,
+      keptState: host.states.at(-1) as Record<string, unknown>,
+    })
+    const { second, result, draw } = await orderAndDrawAgain({ viewState }, kept)
+    expect(await second.ui.findByText('Note: !')).toBeTruthy()
+    // The host keeps it, so the browser has no copy
+    expect(JSON.stringify(storedTexts())).not.toContain('records')
+    await second.press('Confirm')
+    await second.ui.findByRole('heading', { name: 'Order A1' })
+    // At once: the host takes the view away before the half second is over
+    await second.host.bridge.teardownResource({})
+    const third = await draw(result, kept(second))
+    expect(await third.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+  })
+
+  test('with `localStorage`', async () => {
+    const { second, result, draw } = await orderAndDrawAgain({})
+    expect(await second.ui.findByText('Note: !')).toBeTruthy()
+    await second.press('Confirm')
+    await second.ui.findByRole('heading', { name: 'Order A1' })
+    second.remove()
+    const third = await draw(result)
+    expect(await third.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    await third.press('Close')
+    expect(await noticeOf(third)).toBe('This has ended.')
+    third.remove()
+    expect(await noticeOf(await draw(result))).toBe('This has ended.')
+  })
+
+  test('with neither it is as it was opened, and a press gets the first answer again', async () => {
+    vi.stubGlobal('localStorage', undefined)
+    const { second, result, draw, orders, charges } = await orderAndDrawAgain({})
+    expect(await second.ui.findByRole('button', { name: 'Confirm' })).toBeTruthy()
+    expect(second.ui.queryByText('Note: !')).toBeNull()
+    await second.press('Confirm')
+    await second.ui.findByRole('heading', { name: 'Order A1' })
+    second.remove()
+    const third = await draw(result)
+    await third.press('Confirm')
+    expect(await third.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(charges[1]).toBe(charges[0])
+    expect(orders.size).toBe(1)
+  })
+
+  test('and a press that was under way can be made again with the same key', async () => {
+    const { open, draw, charges, orders } = await startConversation()
+    const result = await open()
+    const first = await draw(result)
+    first.host.answerCalls(async (call, pass) => {
+      await pass(call)
+      return new Promise(() => {})
+    })
+    await first.press('Confirm')
+    await first.ui.findByText('Paying')
+    await aMoment()
+    first.remove()
+    const second = await draw(result)
+    expect(await alertOf(second)).toBe(
+      'This was interrupted, and we could not see whether it went through. Press again to find out.',
+    )
+    await second.press('Confirm')
+    expect(await second.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(charges[1]).toBe(charges[0])
+    expect(orders.size).toBe(1)
+  })
+})
+
+test('no view keeps the token', async () => {
+  const { open, draw } = await startConversation()
+  const result = await open()
+  const viewState = { maxBytes: 100_000 }
+  const cards = [await draw(result), await draw(result, { viewState })]
+  for (const card of cards) {
+    // oxlint-disable-next-line no-await-in-loop -- one card after the other
+    await card.press('Confirm')
+    // oxlint-disable-next-line no-await-in-loop
+    await card.ui.findByRole('heading', { name: 'Order A1' })
+  }
+  await waitFor(() => expect(cards[1]?.host.states).not.toEqual([]))
+  await aMoment()
+  const token = String(cards[0]?.host.calls[0]?.arguments?.viewToken)
+  expect(token.length).toBeGreaterThan(20)
+  const kept = JSON.stringify([storedTexts(), cards.map(({ host }) => host.states)])
+  expect(kept).toContain('records')
+  expect(kept).not.toContain(token)
+  expect(JSON.stringify(cards.map(({ host }) => host.modelContext))).not.toContain(token)
+})
+
+describe('what the model learns', () => {
+  test('tells the model once for several quick changes, and nothing after it closed', async () => {
+    const { show, draw, open } = await startConversation()
+    const card = await show()
+    const { modelContext } = card.host
+    await card.press('Note')
+    await card.press('Note')
+    await card.press('Note')
+    await waitFor(() => expect(modelContext).toHaveLength(1))
+    expect(modelContext[0]).toContain('## Place Order')
+    expect(modelContext[0]).toContain('"note": "!!!"')
+    expect(modelContext[0]).toContain(card.instanceId)
+
+    // A change that the newer card takes the place of before it was told
+    await card.press('Note')
+    await draw(await open('order_place', { replaces: card.instanceId }))
+    expect(await noticeOf(card)).toBe('There is a newer one below.')
+    await aMoment()
+    expect(modelContext).toHaveLength(1)
+  })
+
+  test('tells it what the user ordered and closed, and what went wrong', async () => {
+    const { show, failures } = await startConversation()
+    const { press, host, ui } = await show()
+    failures.push(new FlowError('MUTATION_FAILED', 'Your card was declined'))
+    await press('Confirm')
+    await waitFor(() => expect(host.modelContext.at(-1)).toContain('Your card was declined'))
+    await press('Confirm')
+    await ui.findByRole('heading', { name: 'Order A1' })
+    await waitFor(() => expect(host.modelContext.at(-1)).toContain('Status: finished'))
+    await press('Close')
+    await waitFor(() => expect(host.modelContext.at(-1)).toContain('Status: closed'))
+  })
+
+  test('says nothing when it is only drawn, or the host does not take it', async () => {
+    const { open, draw, show } = await startConversation()
+    const result = await open()
+    const first = await draw(result)
+    await first.press('Note')
+    await waitFor(() => expect(first.host.modelContext).toHaveLength(1))
+    first.remove()
+    const again = await draw(result)
+    await again.ui.findByText('Note: !')
+    const deaf = await show('order_place', {}, { takesModelContext: false })
+    await deaf.press('Note')
+    await aMoment()
+    expect(again.host.modelContext).toEqual([])
+    expect(deaf.host.modelContext).toEqual([])
+  })
+})
+
+function Strip({ snapshot, isCollapsed, onToggle }: FlowViewStripProps) {
+  return (
+    <button
+      aria-label={`Strip of ${snapshot.title}`}
+      aria-expanded={!isCollapsed}
+      onClick={onToggle}
+    />
+  )
+}
+
+/** As the user sees the first Flow of a card */
+function looksOf({ ui, element }: Card): string {
+  const [strip] = ui.queryAllByRole('button', { name: /^Strip of/, hidden: true })
+  if (!strip) return element.querySelector('section, p, h2, button') ? 'open' : 'gone'
+  return strip.getAttribute('aria-expanded') === 'true' ? 'open with a strip' : 'collapsed'
+}
+
+const refuse = () => {
+  throw new DOMException('The sandbox has none', 'SecurityError')
+}
+
+describe('the cards of one conversation', () => {
+  const withStrip = { strip: Strip }
+
+  test('a newer Flow that replaces this one closes it', async () => {
+    const { show } = await startConversation()
+    const first = await show()
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    const second = await show('order_place', { quantity: 3, replaces: first.instanceId })
+    expect(await noticeOf(first)).toBe('There is a newer one below.')
+    expect(first.ui.queryByRole('button')).toBeNull()
+    expect(await second.ui.findByText('3 x <b>latte</b> for 4.5')).toBeTruthy()
+    expect(second.ui.queryByRole('status')).toBeNull()
+  })
+
+  test('it stays closed when it is drawn again, also after the newer one is gone', async () => {
+    const { open, draw, show } = await startConversation()
+    const result = await open()
+    const first = await draw(result)
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    const second = await show('order_place', { replaces: first.instanceId })
+    await noticeOf(first)
+    await aMoment()
+    first.remove()
+    await second.press('Close')
+    const again = await draw(result)
+    expect(await noticeOf(again)).toBe('This has ended.')
+    expect(again.ui.queryByRole('button')).toBeNull()
+  })
+
+  test('a receipt does not close', async () => {
+    const { show } = await startConversation()
+    const first = await show()
+    await first.press('Confirm')
+    await first.ui.findByRole('heading', { name: 'Order A1' })
+    const second = await show('order_place', { replaces: first.instanceId })
+    await second.ui.findByRole('button', { name: 'Confirm' })
+    await aMoment()
+    expect(first.ui.getByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    expect(first.ui.queryByRole('status')).toBeNull()
+  })
+
+  test('one whose handler is at work shows how it ended', async () => {
+    const { show } = await startConversation()
+    const first = await show()
+    const answer = createGate()
+    first.host.answerCalls(async (call, pass) => {
+      await answer.opened
+      return pass(call)
+    })
+    await first.press('Confirm')
+    await first.ui.findByText('Paying')
+    await show('order_place', { replaces: first.instanceId })
+    await aMoment()
+    expect(first.ui.getByText('Paying')).toBeTruthy()
+    answer.open()
+    expect(await first.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+  })
+
+  test('and closes when its handler failed, because it is still open then', async () => {
+    const { show, failures } = await startConversation()
+    const first = await show()
+    const answer = createGate()
+    first.host.answerCalls(async (call, pass) => {
+      await answer.opened
+      return pass(call)
+    })
+    failures.push(new Error('No route to the API'))
+    await first.press('Confirm')
+    await first.ui.findByText('Paying')
+    const second = await show('order_place', { replaces: first.instanceId })
+    await second.ui.findByRole('button', { name: 'Confirm' })
+    await aMoment()
+    expect(first.ui.getByText('Paying')).toBeTruthy()
+    answer.open()
+    expect(await noticeOf(first)).toBe('There is a newer one below.')
+    expect(first.ui.queryByRole('button')).toBeNull()
+  })
+
+  test('the older order opens again, with its strip, when the newer one is closed in its card', async () => {
+    const { show } = await startConversation()
+    const first = await show('order_place', {}, withStrip)
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    const second = await show('order_place', { drink: 'mocha' }, withStrip)
+    await waitFor(() => expect(looksOf(first)).toBe('collapsed'))
+    await second.press('Close')
+    await waitFor(() => expect(looksOf(first)).toBe('open with a strip'))
+  })
+
+  test('another one of the same Flow collapses it, and one of another intent does not', async () => {
+    const { show } = await startConversation()
+    const first = await show('order_place', {}, withStrip)
+    await show('order_track', {}, withStrip)
+    await aMoment()
+    expect(looksOf(first)).toBe('open')
+    const second = await show('order_place', { drink: 'mocha' }, withStrip)
+    await waitFor(() => expect(looksOf(first)).toBe('collapsed'))
+    expect(looksOf(second)).toBe('open')
+    // The Flow is still there, and a press on its strip opens it
+    await first.press('Strip of Place Order')
+    await waitFor(() => expect(looksOf(first)).toBe('open with a strip'))
+    expect(first.ui.getByText('2 x <b>latte</b> for 4.5')).toBeTruthy()
+  })
+
+  test('one that collapses on any Flow does so for every newer one', async () => {
+    const { show } = await startConversation()
+    const menu = await show('menu_browse', {}, withStrip)
+    await menu.ui.findByRole('button', { name: 'Take mocha' })
+    const track = await show('order_track', {}, withStrip)
+    await waitFor(() => expect(looksOf(menu)).toBe('collapsed'))
+    await track.ui.findByText('Your order is brewing')
+    expect(looksOf(track)).toBe('open')
+  })
+
+  test('nothing collapses without a strip', async () => {
+    const { show } = await startConversation()
+    const first = await show()
+    await show('order_place', { drink: 'mocha' })
+    await first.press('Order Another')
+    await waitFor(() => expect(first.ui.getAllByRole('region')).toHaveLength(2))
+    for (const order of first.ui.getAllByRole('region'))
+      expect(order.closest('[hidden]')).toBeNull()
+  })
+
+  test('a view that is drawn late does not count as newer', async () => {
+    const { open, draw } = await startConversation()
+    const older = await open()
+    const newer = await draw(await open('order_place', { drink: 'mocha' }), withStrip)
+    await newer.ui.findByRole('button', { name: 'Confirm' })
+    const late = await draw(older, withStrip)
+    await waitFor(() => expect(looksOf(late)).toBe('collapsed'))
+    await aMoment()
+    expect(looksOf(newer)).toBe('open')
+  })
+
+  test('a card that is named in replaces closes, whatever the clocks say', async () => {
+    const { open, draw } = await startConversation()
+    // From a process whose clock is ahead
+    const future = await open()
+    const { _meta: meta } = future
+    const view = meta?.['ing.intentflow/view'] as { records: { openedAt: string }[] }
+    const record = view.records[0]!
+    record.openedAt = '2090-01-01T00:00:00.000Z'
+    const first = await draw(future)
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    await draw(await open('order_place', { replaces: first.instanceId }))
+    expect(await noticeOf(first)).toBe('There is a newer one below.')
+  })
+
+  test('a card that was not drawn when it was replaced closes when it is', async () => {
+    const { open, draw, show } = await startConversation()
+    const older = await open()
+    const { instanceId } = older.structuredContent as unknown as FlowSnapshot
+    const newer = await show('order_place', { replaces: instanceId })
+    await newer.ui.findByRole('button', { name: 'Confirm' })
+    expect(await noticeOf(await draw(older))).toBe('There is a newer one below.')
+  })
+
+  test('the cards of another conversation or another server do not count', async () => {
+    const { open, draw } = await startConversation()
+    const inChat = (chat: string) => open('order_place', {}, { 'openai/session': chat })
+    const first = await draw(await inChat('one'), withStrip)
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    await draw(await inChat('two'), withStrip)
+    const other = await startConversation({ name: 'another shop' })
+    await other.draw(await other.open('order_place', {}, { 'openai/session': 'one' }), withStrip)
+    await aMoment()
+    expect(looksOf(first)).toBe('open')
+    await draw(await inChat('one'), withStrip)
+    await waitFor(() => expect(looksOf(first)).toBe('collapsed'))
+  })
+
+  test('without a channel a card that is drawn later knows, and without storage one that is there', async () => {
+    const { open, draw } = await startConversation()
+    const orders = [await open(), await open()] as const
+    vi.stubGlobal('BroadcastChannel', undefined)
+    const newer = await draw(orders[1], withStrip)
+    await newer.ui.findByRole('button', { name: 'Confirm' })
+    const older = await draw(orders[0], withStrip)
+    await waitFor(() => expect(looksOf(older)).toBe('collapsed'))
+    vi.unstubAllGlobals()
+    removeCards()
+
+    preparePage()
+    vi.stubGlobal('localStorage', undefined)
+    const first = await draw(orders[0], withStrip)
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    await draw(orders[1], withStrip)
+    await waitFor(() => expect(looksOf(first)).toBe('collapsed'))
+  })
+
+  test('without storage and without a channel nothing breaks', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(refuse)
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse)
+    vi.stubGlobal('BroadcastChannel', refuse)
+    const { show } = await startConversation()
+    const first = await show('order_place', {}, withStrip)
+    await first.ui.findByRole('button', { name: 'Confirm' })
+    const second = await show('order_place', { replaces: first.instanceId }, withStrip)
+    await second.press('Note')
+    await aMoment()
+    expect(looksOf(first)).toBe('open')
+    await first.press('Confirm')
+    expect(await first.ui.findByRole('heading', { name: 'Order A1' })).toBeTruthy()
+    // Two Flows of one view need neither
+    await first.press('Order Another')
+    await waitFor(() => expect(looksOf(first)).toBe('collapsed'))
+    vi.restoreAllMocks()
+  })
+})
+
+const failure = (error: object, _meta?: Record<string, unknown>) => ({
+  isError: true,
+  content: [{ type: 'text' as const, text: 'Refused' }],
+  structuredContent: { recoverable: true, category: 'validation', ...error },
+  ...(_meta && { _meta }),
+})
+
+describe('a result that shows no Flow', () => {
+  test('shows the message of an error that is for the user, and a cancelled call', async () => {
+    const { show } = await startConversation()
+    const card = await show('order_place', { drink: 'decaf' })
+    expect(await alertOf(card)).toBe('Decaf is sold out')
+    await card.host.bridge.sendToolCancelled({ reason: 'The user stopped it' })
+    expect(await card.ui.findByText('This was cancelled.')).toBeTruthy()
+  })
+
+  test('shows the user nothing that is written for the model', async () => {
+    const { client, draw, open } = await startConversation()
+    const results = [
+      await open('order_place', { unmatched: ['honey'] }),
+      await open('order_place', { drink: 'tea' }),
+      await client.callTool({ name: 'order_place', arguments: { drink: 'latte' } }),
+      await open('flow_send_event', {
+        tool: 'order_place',
+        input: { drink: 'latte' },
+        events: [{ event: 'NO' }],
+      }),
+      // Where the host drops the `_meta`
+      failure({ code: 'NEEDS_CLARIFICATION', message: 'Nothing was opened.' }),
+      failure({ code: 'INVALID_ENTITIES', message: 'Nothing was done.' }),
+    ]
+    for (const result of results) {
+      expect(result.isError).toBe(true)
+      // oxlint-disable-next-line no-await-in-loop -- one card after the other
+      const { ui, element } = await draw(result)
+      // oxlint-disable-next-line no-await-in-loop
+      await waitFor(() => expect(ui.queryByText('Loading')).toBeNull())
+      expect(element.textContent).toBe('')
+    }
+  })
+
+  test('does not break on a result it cannot read, or a Flow it does not know', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { open, draw } = await startConversation()
+    const unreadable = { content: [], structuredContent: { version: 99 } }
+    expect(await alertOf(await draw(unreadable))).toBe('This could not be shown.')
+    expect(await alertOf(await draw(await open(), { flows: [] }))).toBe('This could not be shown.')
+    expect(report).toHaveBeenCalledTimes(2)
+    report.mockRestore()
+  })
 })
 
 test('looks like its host, also when that changes', async () => {
-  const { host } = await openView({
-    context: {
-      theme: 'dark',
-      styles: { variables: { '--color-text-primary': 'rgb(1, 2, 3)' } as never },
-      containerDimensions: { maxHeight: 600, width: 400 },
-      safeAreaInsets: { top: 1, right: 2, bottom: 3, left: 4 },
+  const { show } = await startConversation()
+  const { host, ui } = await show(
+    'order_place',
+    {},
+    {
+      context: {
+        theme: 'dark',
+        styles: { variables: { '--color-text-primary': 'rgb(1, 2, 3)' } as never },
+        containerDimensions: { maxHeight: 600, width: 400 },
+        safeAreaInsets: { top: 1, right: 2, bottom: 3, left: 4 },
+      },
     },
-  })
-  await screen.findByRole('button', { name: 'Confirm' })
+  )
+  await ui.findByRole('button', { name: 'Confirm' })
   const { documentElement: page, body } = document
   expect(page.dataset.theme).toBe('dark')
   expect(page.style.getPropertyValue('--color-text-primary')).toBe('rgb(1, 2, 3)')
@@ -410,8 +751,9 @@ test('looks like its host, also when that changes', async () => {
 })
 
 test('leaves the page when the host closes the view', async () => {
-  const { host } = await openView()
-  await screen.findByRole('button', { name: 'Confirm' })
+  const { show } = await startConversation()
+  const { host, ui, element } = await show()
+  await ui.findByRole('button', { name: 'Confirm' })
   await host.bridge.teardownResource({})
-  await waitFor(() => expect(document.getElementById('root')?.childElementCount).toBe(0))
+  await waitFor(() => expect(element.childElementCount).toBe(0))
 })

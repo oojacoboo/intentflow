@@ -48,6 +48,43 @@ test.describe('with the keyboard', () => {
     await expect(order.getByRole('button', { name: 'Place Order: $16.25' })).toBeVisible()
   })
 
+  test('extras go into a drink, and focus stays on what was pressed', async ({ shop, page }) => {
+    await shop.say('Order a latte')
+    const order = shop.flow('Place Order')
+    const extras = order.getByRole('button', { name: /^Latte Extras/ })
+    await extras.press('Enter')
+    await expect(extras).toHaveAttribute('aria-expanded', 'true')
+    await page.keyboard.press('Tab')
+    const honey = order.getByRole('button', { name: 'Honey, free' })
+    await expect(honey).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(honey).toHaveAttribute('aria-pressed', 'true')
+    await expect(honey).toBeFocused()
+    await expect(extras).toHaveAccessibleName('Latte Extras: Honey')
+  })
+
+  test('a strip opens and closes its order, and says which', async ({ shop, page }) => {
+    await shop.order()
+    await shop.say('Order a mocha')
+    const strip = shop.conversation.getByRole('button', { name: /^Order \d+ Was Placed/ })
+    const inside = shop.conversation.getByRole('button', { name: 'Track Order' })
+    await expect(strip).toHaveAttribute('aria-expanded', 'false')
+    await strip.press('Enter')
+    await expect(strip).toHaveAttribute('aria-expanded', 'true')
+    await expect(strip).toBeFocused()
+    await expect(inside).toBeVisible()
+    await page.waitForTimeout(doublePress)
+    await page.keyboard.press('Enter')
+    await expect(strip).toHaveAttribute('aria-expanded', 'false')
+    await expect(inside).toBeHidden()
+  })
+
+  test('an answer to a question says more than its label where there is more', async ({ shop }) => {
+    await shop.say('a large latte and a frappe')
+    const answer = shop.conversation.getByRole('list', { name: 'Choices' }).getByRole('button')
+    await expect(answer.first()).toHaveAccessibleDescription(/./)
+  })
+
   test('focus stays on the tracked order when it is cancelled', async ({ shop, page }) => {
     const tracking = await shop.track(await shop.order())
     await tracking.getByRole('button', { name: 'Cancel Order' }).press('Enter')
@@ -85,6 +122,14 @@ test.describe('in the colors of the system', () => {
         path: picture(`system-colors/${colorScheme}-order`),
       })
 
+      await order.getByRole('button', { name: 'Latte Extras: None' }).click()
+      await order.getByRole('button', { name: 'Honey, free' }).click()
+      await expect(order.locator('.extra-options')).toHaveCSS('border-top-width', '1px')
+      expect(await colorOf(page, '.extra-option .printed-box path', 'stroke')).toBe(text)
+      await page.screenshot({
+        path: picture(`system-colors/${colorScheme}-extras`),
+      })
+
       await order.getByRole('button', { name: 'Add Item' }).click()
       await expect(shop.overlay('Menu')).toBeVisible()
       await page.screenshot({
@@ -98,6 +143,16 @@ test.describe('in the colors of the system', () => {
       await expect(item.locator('.white-box')).toHaveCSS('border-top-width', '1px')
       await page.screenshot({
         path: picture(`system-colors/${colorScheme}-item`),
+      })
+      await page.keyboard.press('Escape')
+      await order.getByRole('button', { name: /^Place Order/ }).click()
+      await expect(order.getByRole('button', { name: 'Track Order' })).toBeVisible()
+      await shop.say('Order a mocha')
+      const strip = shop.strip(/^Order \d+ Was Placed/)
+      await expect(strip).toBeVisible()
+      expect(await colorOf(page, '.flow-strip .check-mark path', 'stroke')).toBe(text)
+      await page.screenshot({
+        path: picture(`system-colors/${colorScheme}-strip`),
       })
     })
   }

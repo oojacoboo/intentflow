@@ -9,6 +9,7 @@ const order: Record<string, string[]> = {
   concepts: ['intents', 'flows', 'state-and-events', 'registry', 'rendering'],
   guides: [
     'building-flows',
+    'your-api',
     'ai-orchestration',
     'agents',
     'mcp-integration',
@@ -16,7 +17,7 @@ const order: Record<string, string[]> = {
     'react-native-and-native-apps',
     'deployment',
   ],
-  protocol: ['overview', 'messages', 'transport', 'errors'],
+  protocol: ['overview', 'transport', 'errors'],
   reference: ['packages', 'deferred'],
 }
 const folders = ['concepts', 'guides', 'protocol', 'reference']

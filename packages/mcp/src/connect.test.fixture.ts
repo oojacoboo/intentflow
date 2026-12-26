@@ -11,13 +11,11 @@ import {
 import { EXTENSION_ID, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import type { FlowMcpServerFactory } from './mcp-server.ts'
-import { VIEW_TOKENS_META_KEY } from './ui-protocol.ts'
+import { RUN_TOOL, VIEW_META_KEY, type RunAnswer, type ViewMeta } from './ui-protocol.ts'
 
 export interface ConnectOptions {
   /** Who the access token belongs to; read by `sessionFromToken` */
   session?: Session
-  /** The thread the access token is for; read by `threadFromToken` */
-  thread?: string
   /** How the user answers a confirmation. Without it the host cannot ask */
   answer?: (request: ElicitRequest['params']) => ElicitResult | Promise<ElicitResult>
   /** Hears every answer of the server as the host receives it */
@@ -53,7 +51,7 @@ export async function connectHttp(
     token: 'token',
     clientId: 'host',
     scopes: [],
-    extra: { session: options.session ?? {}, thread: options.thread },
+    extra: { session: options.session ?? {} },
   }
   const client = createClient(options, mode)
   await client.connect(
@@ -87,16 +85,23 @@ export async function connectInMemory(
 export const sessionFromToken = ({ authInfo }: { authInfo?: { extra?: object } }): Session =>
   (authInfo?.extra as { session?: Session } | undefined)?.session ?? {}
 
-/** The `resolveThread` that goes with `connectHttp` */
-export const threadFromToken = ({ authInfo }: { authInfo?: { extra?: object } }) =>
-  (authInfo?.extra as { thread?: string } | undefined)?.thread
+/** What a model sends that is sure of its call, unless the input says something else */
+export const withSureReading = (name: string, input: object): Record<string, unknown> =>
+  name === RUN_TOOL
+    ? { ...input }
+    : { unmatched: [], ...input, confidence: 'confidence' in input ? input.confidence : 1 }
 
 export function call(
   client: Client,
   name: string,
   input: Record<string, unknown> = {},
+  _meta?: Record<string, unknown>,
 ): Promise<CallToolResult> {
-  return client.callTool({ name, arguments: input })
+  return client.callTool({
+    name,
+    arguments: withSureReading(name, input),
+    ...(_meta && { _meta }),
+  })
 }
 
 export function textOf({ content }: CallToolResult): string {
@@ -107,6 +112,13 @@ export function snapshotOf({ structuredContent }: CallToolResult): FlowSnapshot 
   return structuredContent as unknown as FlowSnapshot
 }
 
-export function viewTokensOf({ _meta }: CallToolResult): Record<string, string> {
-  return (_meta?.[VIEW_TOKENS_META_KEY] ?? {}) as Record<string, string>
+/** What the result gives the view and hides from the model */
+export function viewOf({ _meta }: CallToolResult): ViewMeta | undefined {
+  return _meta?.[VIEW_META_KEY] as ViewMeta | undefined
+}
+
+/** What the view gets back from `flow_ui_run` */
+export function runAnswerOf({ structuredContent }: CallToolResult) {
+  return structuredContent as unknown as Extract<RunAnswer, { result: unknown }> &
+    Extract<RunAnswer, { error: unknown }>
 }

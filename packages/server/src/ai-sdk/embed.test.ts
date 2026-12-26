@@ -1,8 +1,8 @@
+import { embeddingMatcher } from '@intentflow/core/runtime'
 import { MockEmbeddingModelV4 } from 'ai/test'
 import { expect, test } from 'vitest'
 import { aiSdkEmbed } from '../ai-sdk.ts'
-import { embeddingMatcher } from '../index.ts'
-import { createShopServer } from '../testing/fixtures.ts'
+import { createShopRegistry } from '../testing/fixtures.ts'
 
 const vocabulary = ['order', 'latte', 'menu', 'where', 'track']
 const vectorOf = (text: string) =>
@@ -44,7 +44,7 @@ test('passes the abort signal on, and rejects when the model fails', async () =>
 })
 
 test('drives embeddingMatcher, which refuses vectors of different dimensions', async () => {
-  const { registry } = createShopServer()
+  const { registry } = createShopRegistry()
   const input = {
     text: 'where is my order',
     messages: [],

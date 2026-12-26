@@ -123,6 +123,17 @@
   stroke-linejoin: round;
 }
 
+.plus-minus {
+  flex: none;
+  display: block;
+}
+
+.plus-minus path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mark-drawing {
     animation: none;

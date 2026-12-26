@@ -4,7 +4,7 @@ export type ErrorCategory = 'validation' | 'state' | 'permission' | 'external' |
 
 interface ErrorTraits {
   category: ErrorCategory
-  /** HTTP status for the places that answer outside an event stream */
+  /** For an HTTP endpoint that answers with this error */
   status: number
   /** Whether the user can do something about it, unless the thrower says otherwise */
   recoverable: boolean
@@ -13,14 +13,15 @@ interface ErrorTraits {
 const errorTraits = {
   INVALID_MESSAGE: { category: 'validation', status: 400, recoverable: false },
   INVALID_ENTITIES: { category: 'validation', status: 400, recoverable: true },
-  // Props come from the server's own hydrator, so bad ones are a server fault
+  // Props come from the application's own hydrator, so bad ones are a fault of the application
   INVALID_PROPS: { category: 'validation', status: 500, recoverable: false },
   INVALID_EVENT: { category: 'validation', status: 400, recoverable: false },
   INVALID_PAYLOAD: { category: 'validation', status: 400, recoverable: true },
   INVALID_TRANSITION: { category: 'validation', status: 409, recoverable: true },
+  // Its message is for the model that made the request; what a person does never gets it
+  NEEDS_CLARIFICATION: { category: 'validation', status: 409, recoverable: true },
   FLOW_NOT_FOUND: { category: 'state', status: 404, recoverable: false },
   INSTANCE_NOT_FOUND: { category: 'state', status: 404, recoverable: false },
-  INSTANCE_EXPIRED: { category: 'state', status: 410, recoverable: false },
   STATE_CONFLICT: { category: 'state', status: 409, recoverable: true },
   AUTH_REQUIRED: { category: 'permission', status: 401, recoverable: true },
   PERMISSION_DENIED: { category: 'permission', status: 403, recoverable: false },
@@ -45,11 +46,10 @@ export interface FlowErrorOptions {
   recoverable?: boolean
   /** Seconds */
   retryAfter?: number
-  /** Must be JSON-safe. Only `details.issues` leaves the server outside debug mode */
+  /** Must be JSON-safe. A payload has only `details.issues` */
   details?: Record<string, unknown>
   recovery?: RecoveryAction[]
   instanceId?: string
-  eventId?: string
   cause?: unknown
 }
 
@@ -63,7 +63,6 @@ export class FlowError extends Error {
   readonly details?: Record<string, unknown>
   readonly recovery?: RecoveryAction[]
   readonly instanceId?: string
-  readonly eventId?: string
 
   constructor(code: ErrorCode, message: string, options: FlowErrorOptions = {}) {
     super(message, 'cause' in options ? { cause: options.cause } : undefined)
@@ -74,7 +73,6 @@ export class FlowError extends Error {
     this.details = options.details
     this.recovery = options.recovery
     this.instanceId = options.instanceId
-    this.eventId = options.eventId
   }
 
   /** Returns a FlowError as it is; anything else becomes INTERNAL_ERROR with the original as its cause */
@@ -85,41 +83,21 @@ export class FlowError extends Error {
     })
   }
 
-  /** The wire form. Details and the cause are included only in debug mode, validation issues always */
-  toPayload({ debug = false }: { debug?: boolean } = {}): FlowErrorPayload {
+  /** The error as plain JSON, without its cause. Of its details it has the validation issues only */
+  toPayload(): FlowErrorPayload {
     const payload: FlowErrorPayload = {
       code: this.code,
       category: this.category,
       message: this.message,
       recoverable: this.recoverable,
     }
-    const details = this.#publicDetails(debug)
     if (this.instanceId !== undefined) payload.instanceId = this.instanceId
-    if (this.eventId !== undefined) payload.eventId = this.eventId
-    if (Object.keys(details).length > 0) payload.details = details
+    if (this.details && 'issues' in this.details) {
+      payload.details = { issues: this.details['issues'] }
+    }
     if (this.retryAfter !== undefined) payload.retryAfter = this.retryAfter
     if (this.recovery !== undefined) payload.recovery = this.recovery
     return payload
-  }
-
-  #publicDetails(debug: boolean): Record<string, unknown> {
-    if (debug) {
-      return {
-        ...this.details,
-        ...(this.cause !== undefined && { cause: describeCause(this.cause) }),
-      }
-    }
-    return this.details && 'issues' in this.details ? { issues: this.details.issues } : {}
-  }
-}
-
-function describeCause(cause: unknown): string {
-  if (cause instanceof Error) return `${cause.name}: ${cause.message}`
-  if (typeof cause === 'string') return cause
-  try {
-    return JSON.stringify(cause) ?? typeof cause
-  } catch {
-    return typeof cause
   }
 }
 

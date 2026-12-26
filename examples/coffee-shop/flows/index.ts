@@ -4,7 +4,7 @@ import { CancelOrder, cancelOrderFlow } from './order/cancel/index.ts'
 import { PlaceOrder, placeOrderFlow } from './order/place/index.ts'
 import { TrackOrder, trackOrderFlow } from './order/track/index.ts'
 
-/** The definitions, with which the client predicts the result of an event */
+/** The definitions, for whoever draws a Flow that runs elsewhere */
 export const definitions = [browseMenuFlow, placeOrderFlow, trackOrderFlow, cancelOrderFlow]
 
 /** The component of each Flow */

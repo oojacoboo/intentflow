@@ -1,46 +1,71 @@
 # Transport
 
-One endpoint, one `POST` for each thing the user does, and a stream of events in the answer to that same
-request. This is AG-UI's HTTP binding with server-sent events, and the only transport IntentFlow has.
+There is one request that has a form of ours: the page asks an endpoint that asks a model. It is a `POST` with a stream of
+events in the answer, as [AG-UI](https://docs.ag-ui.com) 1.0 defines them. Without a model there is no such request, and a
+press on a button never makes one.
 
-On the server it is one function from `Request` to `Response`:
+`agUiAgent` of `@intentflow/react` sends it, and `createAgentHandler` of `@intentflow/server` answers it. You need this page
+to read the traffic, to answer with a server in another language, or to use an AG-UI agent that you already have. How to set
+the two up is in [Agents](../guides/agents.md).
 
-<!-- sample file registry.ts
-export { createCoffeeShopFlows } from 'repo/examples/coffee-shop/server/registry.ts'
--->
-
-```ts
-import { createAgentHandler } from '@intentflow/server'
-import { Hono } from 'hono'
-import { createCoffeeShopFlows } from './registry.ts'
-
-const agent = createAgentHandler(createCoffeeShopFlows())
-export const app = new Hono().all('/agent', (context) => agent(context.req.raw))
-```
-
-What the bodies hold is in [Messages](messages.md). This page is about how they travel.
+**One request goes on until the model calls a tool of the page, or nothing more.** The model writes something, and calls
+tools. Those of the server run there. A call of one of the page's tools ends the run. The page carries it out, and sends the result with the next request, until the model calls nothing more. So the
+endpoint has nothing to remember.
 
 ## The Request
+
+"Order a large latte" on the coffee shop's page starts with this. The list of tools is cut to one, and its schema is
+shortened:
 
 ```http
 POST /agent HTTP/1.1
 Content-Type: application/json
 Accept: text/event-stream
 
-{"threadId":"thread-1","runId":"run-1","messages":[{"id":"message-1","role":"user","content":"Order a large latte"}]}
+{
+  "threadId": "thread-1",
+  "runId": "run-1",
+  "protocolVersion": "1.0",
+  "messages": [{ "id": "said-0", "role": "user", "content": "Order a large latte" }],
+  "tools": [
+    {
+      "name": "order_place",
+      "description": "Place Order: Order drinks and pastries for pickup, and pay for them",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "unmatched": { "type": "array", "items": { "type": "string" } },
+          "lines": { "type": "array", "items": { "type": "object" } },
+          "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+        },
+        "required": ["unmatched", "confidence"]
+      }
+    }
+  ],
+  "context": [{ "description": "flows", "value": "[]" }],
+  "state": {},
+  "forwardedProps": {}
+}
 ```
 
-- The path is up to your server. There is only the one: no address for events, for state or for polling.
+| Field | What the page puts in it |
+|---|---|
+| `messages` | Up to 100 earlier messages, the new one, and what was called and answered for it so far |
+| `tools` | What the user can do now: a tool for each Flow, and those that send an event, close a Flow or ask something |
+| `context` | One entry named `flows`: the open Flows and the last finished ones, as JSON in a text for the model |
+| `threadId`, `runId` | Made up by the client, because AG-UI wants them. They protect nothing, and nothing is kept under them |
+| `state`, `forwardedProps` | Empty. IntentFlow uses neither |
+
+- The path is up to your server.
 - `Content-Type` must be `application/json`. Anything else gets a 415.
-- `Accept` is good manners. The server does not look at it, and always answers with server-sent events.
-- Who the user is comes from your own cookie or `Authorization` header, which the server's `resolveSession`
-  reads for each request. IntentFlow defines no header of its own.
-- The endpoint does not redirect. Configure the final URL, and have the client refuse a redirect, so that the
-  user's credentials do not go somewhere else.
+- Who the user is comes from your own cookie or `Authorization` header, which `resolveSession` reads for each request. The
+  `headers` of `agUiAgent` add one.
+- The endpoint does not redirect. The page refuses a redirect, so that the user's credentials do not go somewhere else.
+- **Everything in the body was written by the client.** The endpoint refuses messages of the system or the developer, and
+  gives the rest to the model as what it is: something the user could have changed. That does no harm, because the model
+  can do nothing at the endpoint but use your own tools.
 
 ## The Answer
-
-A request that is accepted gets status 200 and a stream:
 
 ```http
 HTTP/1.1 200 OK
@@ -50,210 +75,139 @@ X-Accel-Buffering: no
 ```
 
 - Each event is one line, `data: ` and a JSON object, followed by an empty line. Lines end in `\n`.
-- The kind of event is the `type` in the JSON. There are no `event:`, `id:` or `retry:` lines.
-- A line that starts with `:` is a comment. The server sends `: keep-alive` when there was nothing to say for
+- A line that starts with `:` is a comment. The endpoint sends `: keep-alive` when there was nothing to say for
   15 seconds, so that proxies leave the connection open. Skip it.
-- The first event is `RUN_STARTED`. The last is `RUN_FINISHED` or `RUN_ERROR`, and then the server closes the
+- The first event is `RUN_STARTED`. The last is `RUN_FINISHED` or `RUN_ERROR`, and then the endpoint closes the
   stream.
 
-This is what it looks like when a payment takes a while, here with a server that sends a comment every 300
-milliseconds. The snapshots are left out:
+The answer to the request above. The model writes a sentence and calls `order_place`:
 
 ```text
-data: {"type":"RUN_STARTED","threadId":"k","runId":"run-42","protocolVersion":"1.0"}
+data: {"type":"RUN_STARTED","threadId":"thread-1","runId":"run-1","protocolVersion":"1.0"}
 
-data: {"type":"STEP_STARTED","stepName":"handle"}
+data: {"type":"TEXT_MESSAGE_START","messageId":"run-1-message-1","role":"assistant"}
 
-: keep-alive
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"run-1-message-1","delta":"One large latte, "}
 
-: keep-alive
+data: {"type":"TEXT_MESSAGE_CONTENT","messageId":"run-1-message-1","delta":"coming up."}
 
-data: {"type":"STEP_FINISHED","stepName":"handle"}
+data: {"type":"TEXT_MESSAGE_END","messageId":"run-1-message-1"}
 
-data: {"type":"RUN_FINISHED","threadId":"k","runId":"run-42","outcome":{"type":"success"}}
+data: {"type":"TOOL_CALL_START","toolCallId":"run-1-call-2","toolCallName":"order_place","parentMessageId":"run-1-message-1"}
+
+data: {"type":"TOOL_CALL_ARGS","toolCallId":"run-1-call-2","delta":"{\"unmatched\":[],\"lines\":[{\"item\":\"latte\",\"size\":\"large\"}],\"confidence\":0.95}"}
+
+data: {"type":"TOOL_CALL_END","toolCallId":"run-1-call-2"}
+
+data: {"type":"RUN_FINISHED","threadId":"thread-1","runId":"run-1","outcome":{"type":"success","pendingToolCallIds":["run-1-call-2"]}}
 ```
 
-`RUN_FINISHED` has an `outcome`. It is `{"type":"success"}` also when the run brought an `intentflow.error`: the
-run went through, and the error is about what the user asked for. `{"type":"cancelled"}` stands for a run that
-was cancelled before it was through, which is what a caller of `runAgent` gets that aborts its signal. Over HTTP
-hardly anybody sees it, because the client that cancelled is gone.
+`pendingToolCallIds` names the calls that are left to the page. The page opens the Flow, with what your API says, and shows
+it. Then it asks again. The call and its result are among the messages now; the result is shortened here, and has the Flow as
+it stands:
 
-Set the client's timeouts for a stream and not for a short answer. A server handler may take 60 seconds
-(`handlerTimeoutMs`), and nothing but comments comes in the meantime. An answer from an [agent](../guides/agents.md) may
-take 5 minutes in all (`agentTimeoutMs`), with text and tool calls on the way.
+```http
+POST /agent HTTP/1.1
+Content-Type: application/json
 
-## Refusals Before the Stream
+{
+  "threadId": "thread-1",
+  "runId": "run-2",
+  "messages": [
+    { "id": "said-0", "role": "user", "content": "Order a large latte" },
+    {
+      "id": "run-1-message-1",
+      "role": "assistant",
+      "content": "One large latte, coming up.",
+      "toolCalls": [
+        {
+          "id": "run-1-call-2",
+          "type": "function",
+          "function": {
+            "name": "order_place",
+            "arguments": "{\"unmatched\":[],\"lines\":[{\"item\":\"latte\",\"size\":\"large\"}],\"confidence\":0.95}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "result-run-1-call-2",
+      "role": "tool",
+      "toolCallId": "run-1-call-2",
+      "content": "{\"flow\":{\"title\":\"Place Order\",\"tool\":\"order_place\",\"status\":\"open\",\"state\":\"reviewing\"}}"
+    }
+  ],
+  "tools": [],
+  "context": []
+}
+```
 
-A request the server cannot take gets another status, and a body of `application/json` with an
-[error payload](errors.md) in place of the stream. Nothing has happened then.
+This time the model only writes, `RUN_FINISHED` names no call, and the answer is complete.
 
-| Status             | When                                                                                          | `code`                 |
-| ------------------ | --------------------------------------------------------------------------------------------- | ---------------------- |
-| 400                | The body is not JSON, not a `RunAgentInput`, or has an invalid client message, or invalid revisions or event ids with a prompt; or it asks for nothing | `INVALID_MESSAGE` |
-| 401, 403, 429, 503 | The application's `resolveSession` threw that `FlowError`                                     | The one it threw       |
-| 405                | The method is not `POST`. The answer has `Allow: POST`                                        | `INVALID_MESSAGE`      |
-| 415                | The `Content-Type` is not `application/json`                                                  | `INVALID_MESSAGE`      |
-| 500                | `resolveSession` failed in another way                                                        | `INTERNAL_ERROR`       |
+Two more kinds of events can come:
 
-A client message without an `eventId`, for example, gets a 400 with this body:
+- **A tool of the endpoint's own**, such as one that finds the usual order, has its result in the same stream, as
+  `TOOL_CALL_RESULT` with the `toolCallId` and the result as JSON in `content`. The page shows the call and does nothing
+  with it.
+- **`REASONING_ENCRYPTED_VALUE`** carries what a provider wants back with the next step, such as its signed reasoning. The
+  page sends it along with the call it belongs to, as `encryptedValue`, and shows it nowhere.
+
+`{"type":"cancelled"}` as the `outcome` stands for a run that nobody waited for any more.
+
+## When It Fails
+
+A request that the endpoint cannot take gets another status, and a body of `application/json` with an
+[error payload](errors.md) in place of the stream:
+
+| Status | When | `code` |
+|---|---|---|
+| 400 | The body is not JSON, not a `RunAgentInput`, or has a conversation that no model can be given | `INVALID_MESSAGE` |
+| 401, 403, 429, 503 | Your `resolveSession` threw that `FlowError` | The one it threw |
+| 405 | The method is not `POST`. The answer has `Allow: POST` | `INVALID_MESSAGE` |
+| 413 | The body has more than `maximumInputLength` characters | `INVALID_MESSAGE` |
+| 415 | The `Content-Type` is not `application/json` | `INVALID_MESSAGE` |
+| 500 | `resolveSession` failed in another way | `INTERNAL_ERROR` |
+
+A message with the role `system`, for example, gets a 400 with this body:
 
 ```json
 {
   "code": "INVALID_MESSAGE",
   "category": "validation",
-  "message": "forwardedProps.intentflow is not valid.",
-  "recoverable": false,
-  "details": {
-    "issues": [
-      {
-        "path": "eventId",
-        "code": "invalid_type",
-        "message": "Invalid input: expected string, received undefined"
-      }
-    ]
-  }
+  "message": "A message may not have the role \"system\" here.",
+  "recoverable": false
 }
 ```
 
-A proxy or a body limit in front of the endpoint has answers of its own, such as a 413 without such a payload.
-A client must expect a body it cannot read. `@intentflow/react` then reports `SERVICE_UNAVAILABLE`.
+When something breaks after the stream has begun, it ends with an event:
 
-## One Click at a Time
-
-Send what the user does in the Flows one request after the other: each `event`, `dismiss`, `invoke` and `sync` when the
-last one has its answer. The server would take several at once, and applies what concerns one instance, its parents and
-its children one after another. But the user chose the second act on what the first one showed. When the first fails, do
-not send the ones that wait for it: "Confirm" must not go out when the payment method chosen before it was refused.
-
-A prompt is different, because an agent can take minutes to answer it. Its run may stay open while the clicks go
-out beside it, and the buttons keep working. Send the prompt itself when the clicks before it are answered, or name them in
-[`intentflowPendingEventIds`](messages.md#what-the-user-had-on-the-screen).
-
-Because of that, a click can meet a Flow that the agent has just changed. The `expectedRevision` of the
-[client message](messages.md#event) settles it: the click is refused, and the user sees the Flow as it is.
-`@intentflow/react` does all of this.
-
-The server never speaks first. Between two runs nothing arrives, so a Flow that shows something that changes by
-itself, such as an order's progress, needs an event that the client or the user sends. In the coffee shop that is
-`REFRESH`.
-
-## Broken Connections
-
-A stream that ends without `RUN_FINISHED` or `RUN_ERROR` was cut off, and the client cannot know how far the
-server came. AG-UI cannot resume a stream. The rules on the server make it safe to ask again:
-
-- Work that has started is finished and saved, whether or not somebody reads the stream. Work that has not
-  started when the connection closes never does.
-- An `eventId` is applied once. A repeated one is answered with the current snapshot, and with the original error
-  if the event had failed. If the handler is still at work, the answer comes when it is finished.
-
-So after a lost connection:
-
-| The request was      | Do this                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------ |
-| `event`, `dismiss`   | Send the same message with the **same `eventId`** and a new `runId`                              |
-| `invoke`             | The same. It returns the instance the first request opened, if it did                            |
-| `sync`               | Send it again                                                                                    |
-| A prompt             | Do not repeat it by yourself: it could open a second Flow. Send a `sync` to show what came of it, and let the user ask again |
-
-`@intentflow/react` is more careful with events. It sends a `sync` first, and repeats an event only if the
-snapshot shows that it had arrived. One that never arrived is reported to the user and not sent late.
-
-What the server remembers, and what it does not:
-
-- An `eventId` counts for one instance, or for `invoke`, for one Flow in one thread. The server remembers the last
-  50 of each instance, for as long as the instance lives.
-- A request that was refused, with `INVALID_TRANSITION` for example, is not remembered. Sent again, it is judged
-  again.
-- When the user tries once more after a failure, that is a new act and needs a **new `eventId`**. With the old one,
-  the server only repeats the old error.
-- With several server processes, the stored revision still lets only one of them take an event. But a repeat that
-  reaches another process while the handler is at work is answered at once, with the state it waits in and not with
-  the result, and a repeated `invoke` can open a second instance there. More than one process has never been tested;
-  see [Deployment](../guides/deployment.md).
-- A process that stops in the middle of a handler leaves the instance in the state it waited in, until it is dismissed
-  or expires. The repeated event does not start the handler again. Whether the payment went through, only the payment
-  provider knows, which is one reason why handlers get an `idempotencyKey` to pass on.
-
-## Reloads and Sync
-
-A client that starts with a `threadId` it had before sends a `sync`. The answer has the snapshot of each instance
-of that thread that is not dismissed or expired and that this user may see, oldest first. Finished Flows are among
-them, and the child Flows of others.
-
-```text
-data: {"type":"RUN_STARTED","threadId":"thread-8","runId":"run-44","protocolVersion":"1.0"}
-
-data: {"type":"ACTIVITY_SNAPSHOT","messageId":"a723fff8-e63c-4c30-99d4-56845158361f","activityType":"intentflow.flow","content":{"v":1,"instanceId":"a723fff8-e63c-4c30-99d4-56845158361f","intentId":"order.cancel","title":"Cancel Order","revision":1,"status":"active","state":"confirming","context":{"refusal":null},"tags":[],"events":["CONFIRM","KEEP"],"props":{"order":{"id":"1002","status":"received","customerFirstName":"Alex","lines":[{"itemId":"mocha","name":"Mocha","size":"medium","quantity":1,"amount":525}],"total":525,"paidWith":"Visa ending 4242","readyAt":"2026-12-25T06:05:41.135Z","pickupPlace":"Friendly Face, 12 Market Street"}},"displayMode":"modal","dismissable":true,"ackEventIds":["event-27"],"updatedAt":"2026-12-25T06:04:12.303Z"},"replace":true}
-
-data: {"type":"RUN_FINISHED","threadId":"thread-8","runId":"run-44","outcome":{"type":"success"}}
+```json
+{
+  "type": "RUN_ERROR",
+  "message": "This took too long. Please try again.",
+  "code": "TIMEOUT"
+}
 ```
 
-- The `threadId` must be the same, and the user too. For another user, the answer is empty.
-- If a handler is at work, the run stays open until it has finished, and the new snapshot follows. A user who
-  reloads during a payment sees how it ended. This works for handlers in the process that answers the `sync`.
-  With several processes, ask again while an instance stays in a waiting state.
-- An instance that is not in the answer is gone. Remove it, but only when the run finished and no
-  `intentflow.error` came.
-- Messages do not come back. A client that wants to show the conversation after a reload stores it.
+What the user reads is under [Who Shows an Error](errors.md#who-shows-an-error).
 
-After a deployment, an instance whose Flow or state no longer exists is left out of the answer and reported to the
-server's log. An event for it gets `FLOW_NOT_FOUND` or `STATE_CONFLICT`, and it can still be dismissed.
+**A connection that breaks off is not repeated.** AG-UI cannot resume a stream. The Flows that opened before stay as they are,
+the user reads that it did not work, and writes again. Nothing is done twice, since the page alone carries out the calls.
 
-## Cancelling
-
-Closing the connection cancels a run. That is a weak promise: a handler that has started runs to its end, and its
-result is saved. An agent starts nothing new. A Flow that should be undone needs an event for it. After a cancelled run,
-send a `sync`. This is how a Stop button works, `stop()` in `@intentflow/react`.
+**Stop closes the connection.** The endpoint then stops the model through the `signal`. A handler that the page has started
+still finishes.
 
 ## Browsers on Another Origin
 
-A page on another origin than the endpoint needs CORS, which is off until you turn it on:
-
-<!-- sample setup
-import type { FlowServer } from '@intentflow/server'
-declare const flows: FlowServer
--->
-
-```ts
-import { createAgentHandler } from '@intentflow/server'
-
-export const handler = createAgentHandler(flows, {
-  cors: {
-    origin: ['https://shop.example.com'],
-    // Besides content-type
-    headers: ['authorization'],
-    // For cookies. Needs named origins, not "*"
-    credentials: true,
-  },
-})
-```
-
-The handler then answers `OPTIONS` with a 204, so route that method to it as well, as `all` does above. Native apps need none of this.
-
-## Without HTTP
-
-- `runAgent(flows, input, session)` from `@intentflow/server` takes a `RunAgentInput` and yields the same events, for
-  a transport of your own.
-- `createLocalAgent(flows)` runs the server in the same process as the client, for tests and for a page that brings its
-  Flow server along. See [Without HTTP](../../packages/server/README.md#without-http) in the README of the server.
-- `flows.watch({ threadId, session, signal })` gives every change of a Flow in a thread, whoever caused it, so an
-  endpoint of your own can push what another connection did. It knows only its own process.
-- `createFlowClient(transport)` from `@intentflow/react` is the client without AG-UI. A transport is one function
-  that carries a client message or a prompt and passes on what comes back: snapshots, text, tool calls, errors and
-  questions.
-
-## MCP
-
-An MCP host is not a client of this endpoint. `@intentflow/mcp` serves the same Flows as tools: opening one is a
-tool call whose arguments are the entities, and the result has the snapshot as `structuredContent`. A tool error has
-an [error payload](errors.md) there. There is no stream, so a result holds the last snapshot of a call and not the
-ones on the way. The page that shows a Flow inside the host sends [client messages](messages.md#client-messages)
-through a tool that hosts hide from the model, and gets `{ "snapshots": [...], "errors": [...] }`. See
-[MCP Integration](../guides/mcp-integration.md).
+A page on another origin than the endpoint needs CORS, which is off until you turn it on with the option `cors`;
+[Deployment](../guides/deployment.md#another-origin) has a sample. The endpoint then answers `OPTIONS` with a 204, so route
+that method to it as well. Native apps need none of this.
 
 ## What There Is Not
 
-There is no WebSocket transport, no push from the server between runs, no resuming of a stream and no binary
-encoding. AG-UI defines a protobuf binding; IntentFlow does not offer it, whatever the `Accept` header says.
+There is no WebSocket transport, no push from a server into the page, no resuming of a stream and no binary
+encoding. AG-UI defines a protobuf binding; the endpoint does not offer it, whatever the `Accept` header says.
 [Deferred](../reference/deferred.md) lists what else version 0.1 leaves out.
+
+News from your own API, such as an order that is ready, comes to the page in your own way; see [News From
+Outside](../concepts/state-and-events.md#news-from-outside).

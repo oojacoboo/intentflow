@@ -1,38 +1,53 @@
-import type { ClarifyOption, FlowErrorPayload } from '@intentflow/core'
-import { FlowRenderer, useIntentFlow, type FlowClient } from '@intentflow/react'
-import { Fragment, useEffect, useRef, type ReactNode } from 'react'
+import type { ClarifyOption, FlowErrorPayload, FlowSnapshot } from '@intentflow/core'
+import { FlowRenderer, useCollapsedFlows, useIntentFlow } from '@intentflow/react'
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from 'react'
 import { Button } from '../components/button.tsx'
 import { Handwriting } from '../components/handwriting.tsx'
 import { HandDrawnFrame } from '../components/marks.tsx'
 import { Problem } from '../components/problem.tsx'
-import { useAnswers } from './answers.ts'
+import { SummaryStrip } from '../flows/shared/flow-frame.tsx'
+import { placeAsides, type Aside, type AsideStore } from './answers.ts'
+import { forgetChoice, keepChoice, readChoices } from './collapse-choices.ts'
 import { links } from './links.ts'
 
 /** In pixels */
 const nearTheEnd = 40
 
 export interface ConversationProps {
-  client: FlowClient
-  /** The ids of the messages after which the visitor stopped the answer */
-  stoppedAt: ReadonlySet<string>
+  asides: readonly Aside[]
+  onChoose: AsideStore['choose']
   /** What comes after the conversation and scrolls with it */
   children?: ReactNode
 }
 
-/** What was said, with each inline Flow where it appeared */
-export function Conversation({ client, stoppedAt, children }: ConversationProps) {
+/** What was said, with each inline Flow where it appeared or where words have moved it */
+export function Conversation({ asides, onChoose, children }: ConversationProps) {
   const { flows, messages, clarification, errors, status, isAnswering } = useIntentFlow()
   const scrollerRef = useRef<HTMLDivElement>(null)
   const lastFlowRef = useRef<HTMLElement>(null)
   const error = errors['']
-  const answers = useAnswers(client)
+  const [initial] = useState(readChoices)
+  const { isCollapsed, hasStrip, toggle } = useCollapsedFlows({
+    initial,
+    onToggle: keepChoice,
+    onForget: forgetChoice,
+  })
   const last = messages.at(-1)
   /** What the last message of the visitor opened */
   const newestFlow = messages
     .slice(messages.findLastIndex(({ role }) => role === 'user') + 1)
     .findLast(({ role }) => role === 'flow')
-  const lastAnswer = last && answers.get(last.id)
-  const isStopped = last !== undefined && stoppedAt.has(last.id)
+  const placed = placeAsides(asides, messages)
+  const lastAsideId = last && placed.get(last.id)?.at(-1)?.id
   const seen = useRef(new Set<unknown>())
   const isAtEnd = useRef(true)
 
@@ -43,12 +58,7 @@ export function Conversation({ client, stoppedAt, children }: ConversationProps)
     }
     const isNew = (added: unknown) => added !== undefined && !seen.current.has(added)
     // Only what is added below counts, not a Flow further up that changes
-    const news = [
-      clarification,
-      error,
-      lastAnswer && `${last?.id}: ${lastAnswer}`,
-      isStopped ? `${last.id} was stopped` : undefined,
-    ]
+    const news = [clarification, error, lastAsideId]
     const hasNews = news.some(isNew)
     const hasMessage = isNew(last?.id)
     for (const added of [last?.id, ...news]) seen.current.add(added)
@@ -65,7 +75,7 @@ export function Conversation({ client, stoppedAt, children }: ConversationProps)
     if (isTall) flow.scrollIntoView()
     // Known here before the scroll event, which can come after the next piece of the answer
     isAtEnd.current = !isTall
-  }, [last, lastAnswer, clarification, error, isStopped])
+  }, [last, lastAsideId, clarification, error, lastFlowRef, seen])
 
   // A press at the end of a long Flow can be refused at its top
   useEffect(() => {
@@ -75,7 +85,7 @@ export function Conversation({ client, stoppedAt, children }: ConversationProps)
       const flow = document.getElementById(instanceId)
       flow?.querySelector('[role=alert]')?.scrollIntoView({ block: 'nearest' })
     }
-  }, [errors])
+  }, [errors, seen])
 
   return (
     <div
@@ -94,29 +104,38 @@ export function Conversation({ client, stoppedAt, children }: ConversationProps)
       >
         <Welcome />
         {messages.map((message) => {
-          const answer = answers.get(message.id)
+          const flow =
+            message.role === 'flow'
+              ? flows.find(({ instanceId }) => instanceId === message.instanceId)
+              : undefined
           return (
-            <Fragment key={message.id}>
-              {message.role === 'flow' ? (
-                <article
+            // A Flow that moves gets a new message, and stays mounted as it is the same instance
+            <Fragment key={message.role === 'flow' ? message.instanceId : message.id}>
+              {message.role !== 'flow' && <Message from={message.role} text={message.text} />}
+              {flow && (
+                <InlineFlow
                   ref={message === newestFlow ? lastFlowRef : undefined}
-                  id={message.instanceId}
-                  className="inline-flow"
-                  aria-label={
-                    flows.find(({ instanceId }) => instanceId === message.instanceId)?.title
-                  }
-                >
-                  <FlowRenderer instanceId={message.instanceId} />
-                </article>
-              ) : (
-                <Message from={message.role} text={message.text} />
+                  flow={flow}
+                  isCollapsed={isCollapsed(flow.instanceId)}
+                  hasStrip={hasStrip(flow.instanceId)}
+                  onToggle={() => toggle(flow.instanceId)}
+                />
               )}
-              {answer !== undefined && <Message from="assistant" text={answer} />}
-              {stoppedAt.has(message.id) && <p className="stopped">You stopped the answer.</p>}
+              {placed.get(message.id)?.map(({ id, from, text }) =>
+                from === 'page' ? (
+                  <p key={id} className="stopped">
+                    {text}
+                  </p>
+                ) : (
+                  <Message key={id} from={from} text={text} />
+                ),
+              )}
             </Fragment>
           )
         })}
-        {clarification?.options && <ClarifyOptions options={clarification.options} />}
+        {clarification?.options && (
+          <ClarifyOptions options={clarification.options} onChoose={onChoose} />
+        )}
         {error && <RunError error={error} />}
         <div className="busy">
           {status === 'running' && (
@@ -145,8 +164,8 @@ function Welcome() {
       <p>Ask in your own words, or start with one of the suggestions below.</p>
       <p className="welcome-note">
         This shop is a demo of IntentFlow. You are signed in as Alex Rivera. What you ask for opens
-        as a Flow: a typed screen that the server fills and controls. Open Under the Hood to watch
-        it work.
+        as a Flow: a typed screen that runs in this page, and asks the shop's API when it matters.
+        Open Under the Hood to watch it work.
       </p>
       <ul aria-label="About IntentFlow">
         {links.map(({ label, url }) => (
@@ -156,6 +175,48 @@ function Welcome() {
         ))}
       </ul>
     </div>
+  )
+}
+
+interface InlineFlowProps {
+  ref?: Ref<HTMLElement>
+  flow: FlowSnapshot
+  isCollapsed: boolean
+  /** Whether it has been collapsed once. The strip stays above it when it is open again */
+  hasStrip: boolean
+  onToggle: () => void
+}
+
+/** A Flow in the feed. It stays mounted while it is collapsed, so nothing that was typed is lost */
+function InlineFlow({ ref, flow, isCollapsed, hasStrip, onToggle }: InlineFlowProps) {
+  const { instanceId, title } = flow
+  const contentRef = useRef<HTMLDivElement>(null)
+  const stripRef = useRef<HTMLButtonElement>(null)
+
+  // What is hidden can have no focus
+  useLayoutEffect(() => {
+    if (isCollapsed && contentRef.current?.contains(document.activeElement)) {
+      stripRef.current?.focus({ preventScroll: true })
+    }
+  }, [isCollapsed])
+
+  return (
+    <article ref={ref} className="inline-flow" aria-label={title}>
+      {hasStrip && (
+        // The card said it all when it happened
+        <div aria-live="off">
+          <SummaryStrip
+            ref={stripRef}
+            snapshot={flow}
+            isCollapsed={isCollapsed}
+            onToggle={onToggle}
+          />
+        </div>
+      )}
+      <div ref={contentRef} id={instanceId} hidden={isCollapsed}>
+        <FlowRenderer instanceId={instanceId} />
+      </div>
+    </article>
   )
 }
 
@@ -171,21 +232,33 @@ function Message({ from, text }: { from: 'user' | 'assistant'; text: string }) {
 
 const topOf = (element: Element) => element.getBoundingClientRect().top
 
-function ClarifyOptions({ options }: { options: ClarifyOption[] }) {
-  const { invoke, prompt } = useIntentFlow()
+interface ClarifyOptionsProps {
+  options: ClarifyOption[]
+  onChoose: AsideStore['choose']
+}
+
+/** The answers to a question of the shop, until the customer presses one or goes on to something else */
+function ClarifyOptions({ options, onChoose }: ClarifyOptionsProps) {
+  const id = useId()
   return (
     <ul className="choices" aria-label="Choices">
-      {options.map(({ label, description, intentId, entities, text }) => (
-        <li key={label}>
-          <Button
-            variant="secondary"
-            onClick={() => void (intentId ? invoke(intentId, entities) : prompt(text ?? label))}
-          >
-            {label}
-          </Button>
-          {description && <span>{description}</span>}
-        </li>
-      ))}
+      {options.map((option, position) => {
+        const { label, description } = option
+        const descriptionId = description ? `${id}-${position}` : undefined
+        return (
+          <li key={label}>
+            <Button
+              variant="secondary"
+              icon="box"
+              aria-describedby={descriptionId}
+              onClick={() => void onChoose(option)}
+            >
+              {label}
+            </Button>
+            {description && <span id={descriptionId}>{description}</span>}
+          </li>
+        )
+      })}
     </ul>
   )
 }

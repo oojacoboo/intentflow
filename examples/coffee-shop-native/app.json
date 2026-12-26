@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "name": "Friendly Face",
+    "slug": "friendly-face",
+    "version": "0.1.0",
+    "platforms": ["ios", "android"],
+    "orientation": "default",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#2337c6",
+    "ios": { "supportsTablet": true }
+  }
+}

@@ -9,7 +9,7 @@ const props = z.object({
   paymentMethods: z.array(z.object({ id: z.string(), label: z.string() })).min(1),
 })
 
-// Events a client may send; null means no payload
+// Events the user may send; null means no payload
 const events = {
   SELECT_PAYMENT: z.object({ id: z.string() }),
   CONFIRM: null,
@@ -17,7 +17,7 @@ const events = {
   CANCEL: null,
 }
 
-// Events only the server can raise
+// Events that only the Flow's own handlers can raise
 const internalEvents = {
   SUCCESS: z.object({ orderId: z.string() }),
   FAILURE: z.object({ message: z.string() }),
@@ -60,7 +60,7 @@ const machine = setup({
       },
     },
     failed: { on: { RETRY: { target: 'processing' }, CANCEL: { target: 'cancelled' } } },
-    confirmed: { type: 'final', meta: { followUp: 'order.track' } },
+    confirmed: { type: 'final' },
     cancelled: { type: 'final' },
   },
 })
@@ -72,7 +72,7 @@ export const placeOrderFlow = defineFlow({
     description: 'Order one drink for pickup',
     displayMode: 'fullscreen',
   },
-  entities: z.object({ drink: z.string().optional().describe('Menu item name') }),
+  entities: z.object({ drink: z.enum(['latte', 'mocha']).optional().describe('What to make') }),
   schema: props,
   events,
   internalEvents,

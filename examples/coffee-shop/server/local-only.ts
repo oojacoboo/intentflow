@@ -6,6 +6,9 @@ import {
 } from '@modelcontextprotocol/server'
 import type { MiddlewareHandler } from 'hono'
 
+/** What the containers of the shop call it */
+const containerName = 'server'
+
 /**
  * Refuses what does not come from this computer
  *
@@ -15,7 +18,7 @@ import type { MiddlewareHandler } from 'hono'
 export const localOnly: MiddlewareHandler = async (context, next) => {
   const request = context.req.raw
   const refusal =
-    hostHeaderValidationResponse(request, localhostAllowedHostnames()) ??
+    hostHeaderValidationResponse(request, [...localhostAllowedHostnames(), containerName]) ??
     originValidationResponse(request, localhostAllowedOrigins())
   return refusal ?? next()
 }

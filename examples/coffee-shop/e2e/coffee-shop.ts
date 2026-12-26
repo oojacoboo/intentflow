@@ -1,4 +1,10 @@
-import { test as playwright, expect, type Locator, type Page } from '@playwright/test'
+import {
+  test as playwright,
+  expect,
+  type ConsoleMessage,
+  type Locator,
+  type Page,
+} from '@playwright/test'
 
 export { expect }
 
@@ -12,7 +18,7 @@ export class CoffeeShop {
   readonly conversation: Locator
   readonly inspector: Locator
   readonly inspectorToggle: Locator
-  /** What the browser reported as wrong so far. A test takes out what it expects */
+  /** What the browser reported as wrong so far. A test takes out what it expects with `expectProblem` */
   readonly problems: string[]
 
   constructor(page: Page) {
@@ -47,6 +53,57 @@ export class CoffeeShop {
     return this.page.getByRole('dialog', { name: title })
   }
 
+  /** The strip of a collapsed Flow that says this */
+  strip(text: string | RegExp): Locator {
+    return this.conversation.getByRole('button', { name: text, expanded: false })
+  }
+
+  /** What was said and shown, in the order of the page: texts, and the names of the Flows */
+  async feed(): Promise<string[]> {
+    return this.conversation
+      .locator('article, .message')
+      .evaluateAll((entries) =>
+        entries.map((entry) =>
+          entry.matches('article')
+            ? `[${entry.ariaLabel}]`
+            : entry.textContent.replace(/^(You|The shop) said: /, ''),
+        ),
+      )
+  }
+
+  /** Takes out the problems that a test provokes: the browser reports each refusal of the API as one */
+  async expectProblem(text: RegExp) {
+    await expect.poll(() => this.problems.some((problem) => text.test(problem))).toBe(true)
+    // The browser logs it a second time in words of its own, a moment later
+    await this.page.waitForTimeout(100)
+    const others = this.problems
+      .splice(0)
+      .filter((problem) => !text.test(problem) && !problem.startsWith('Failed to load resource'))
+    this.problems.push(...others)
+  }
+
+  /** Every request to the server from now on, as `POST /api/orders` */
+  watchRequests(): string[] {
+    const requests: string[] = []
+    this.page.on('request', (request) =>
+      requests.push(`${request.method()} ${new URL(request.url()).pathname}`),
+    )
+    return requests
+  }
+
+  /** Keeps the orders of the page, or other requests, from the shop until the function it returns is called */
+  async holdRequests(address = '**/api/orders'): Promise<() => void> {
+    let release: (() => void) | undefined
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    await this.page.route(address, async (route) => {
+      await released
+      await route.continue()
+    })
+    return () => release?.()
+  }
+
   /** Orders with the first payment method and waits for the receipt */
   async order(prompt = 'Order a large latte'): Promise<Locator> {
     await this.say(prompt)
@@ -74,7 +131,18 @@ export function watchForProblems(page: Page): string[] {
   page.on('console', (message) => {
     // Firefox logs what Playwright itself runs in the page as this file
     if (message.text().includes('{file: "debugger eval code"')) return
-    if (message.type() === 'error' || message.type() === 'warning') problems.push(message.text())
+    if (message.type() !== 'error' && message.type() !== 'warning') return
+    const text = message.text()
+    const position = problems.push(text) - 1
+    // Firefox leaves out what an object holds, so that is asked for and put in its place
+    if (!text.includes('JSHandle@')) return
+    void describe(message).then(
+      (described) => {
+        if (problems[position] === text) problems[position] = described
+      },
+      // The page is gone
+      () => undefined,
+    )
   })
   page.on('pageerror', (error) => problems.push(error.message))
   page.on('requestfailed', (request) =>
@@ -84,6 +152,17 @@ export function watchForProblems(page: Page): string[] {
     if (response.status() >= 400) problems.push(`${response.url()}: ${response.status()}`)
   })
   return problems
+}
+
+const describe = async (message: ConsoleMessage) => {
+  const values = message
+    .args()
+    .map((value) =>
+      value.evaluate((it) =>
+        it instanceof Error ? `${it.name}: ${it.message}` : JSON.stringify(it),
+      ),
+    )
+  return (await Promise.all(values)).join(' ')
 }
 
 /** Playwright's own, except that WebKit gives focus as Safari does */

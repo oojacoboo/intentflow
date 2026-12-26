@@ -164,3 +164,12 @@ export function ButtonBox({ isDrawing = false }: { isDrawing?: boolean }) {
     </svg>
   )
 }
+
+/** Printed beside what opens and closes below it */
+export function PlusMinus({ isMinus }: { isMinus: boolean }) {
+  return (
+    <svg className="plus-minus" viewBox="0 0 16 16" width={16} height={16} aria-hidden="true">
+      <path d={isMinus ? 'M2 8H14' : 'M8 2V14M2 8H14'} />
+    </svg>
+  )
+}

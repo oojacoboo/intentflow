@@ -1,8 +1,9 @@
 import { expect, picture, test } from './coffee-shop.ts'
 
 const sizes = [
-  { name: 'desktop', width: 1280, height: 900 },
+  { name: 'desktop', width: 1440, height: 900 },
   { name: 'mobile', width: 390, height: 844 },
+  { name: 'narrow', width: 320, height: 640 },
 ]
 
 for (const { name, ...viewport } of sizes) {
@@ -30,6 +31,13 @@ for (const { name, ...viewport } of sizes) {
       const order = shop.flow('Place Order')
       await expect(order).toBeVisible()
       await take('03-order')
+      const latteExtras = order.getByRole('button', { name: /^Latte Extras/ })
+      await latteExtras.click()
+      await order.getByRole('button', { name: 'Honey, free' }).click()
+      await order.getByRole('button', { name: 'Oat Milk, $0.75 more' }).click()
+      await take('03-order-extras')
+      await latteExtras.click()
+      await take('03-order-extras-closed')
 
       await order.getByRole('button', { name: 'Add Item' }).click()
       await expect(shop.overlay('Menu')).toBeVisible()
@@ -49,11 +57,14 @@ for (const { name, ...viewport } of sizes) {
       await take('04-item-added')
 
       await order.getByRole('button', { name: /^Mastercard/ }).click()
+      const release = await shop.holdRequests()
       await order.getByRole('button', { name: /^Place Order/ }).click()
       await expect(order.getByRole('button', { name: 'Placing Order' })).toBeVisible()
       await take('05-processing')
+      release()
       await expect(order.getByRole('alert')).toBeVisible()
       await take('06-declined')
+      await shop.expectProblem(/\/api\/orders: 402$/)
 
       await order.getByRole('button', { name: /^Visa/ }).click()
       await order.getByRole('button', { name: /^Try Again/ }).click()
@@ -69,11 +80,23 @@ for (const { name, ...viewport } of sizes) {
       await expect(shop.overlay('Cancel Order')).toBeHidden()
       await take('10-cancelled')
 
-      await shop.say('menu or track my order')
-      await take('11-question')
-      if (name === 'mobile') {
+      await shop.say('Order a mocha')
+      await expect(shop.strip(/Was Placed/)).toBeVisible()
+      await shop.strip(/Was Placed/).scrollIntoViewIfNeeded()
+      await take('11-strip')
+      await shop.strip(/Was Placed/).click()
+      await take('11-strip-opened')
+
+      await shop.say('a chai with cinnamon')
+      const choices = shop.conversation.getByRole('list', { name: 'Choices' })
+      await expect(choices).toBeVisible()
+      await take('12-question')
+      await choices.getByRole('button').first().click()
+      await expect(choices).toBeHidden()
+      await take('12-question-answered')
+      if (name !== 'desktop') {
         await shop.inspectorToggle.click()
-        await take('12-inspector')
+        await take('13-inspector')
       }
     })
   })

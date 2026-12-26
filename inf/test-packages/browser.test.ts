@@ -5,7 +5,7 @@ import react from '@vitejs/plugin-react'
 import { build, preview } from 'vite'
 import { refuseNodeModules } from './refuse-node-modules.ts'
 
-test('a page in Chromium runs its Flow server itself', async (context) => {
+test('a page in Chromium runs its Flows without a server', async (context) => {
   const outDir = 'dist-local'
   await build({
     configFile: false,

@@ -49,6 +49,9 @@ describe('startMessage', () => {
     expect(message).toContain(
       '/home/kim/intent-flow/inf/bin/run pnpm --silent --filter @intentflow/coffee-shop run mcp:stdio\n',
     )
+    expect(message).toContain(
+      'Both use the shop that runs here, so an order made with one is there with the other.',
+    )
   })
 
   it('gives Claude Desktop an entry that is valid JSON', () => {

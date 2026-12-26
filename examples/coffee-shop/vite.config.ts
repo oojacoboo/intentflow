@@ -8,8 +8,9 @@ const listen = {
   host: '0.0.0.0',
   port: Number(env['PORT'] ?? 4100),
   strictPort: true,
-  // The browser asks its own origin, so the agent server needs no CORS
+  // The browser asks its own origin, so the server needs no CORS
   proxy: {
+    '/api/': { target },
     // The whole path, as a prefix would also take the module agent.ts from the dev server
     '^/agent$': { target },
     '^/health$': { target },

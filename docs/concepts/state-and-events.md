@@ -1,33 +1,46 @@
 # State and Events
 
-Every open Flow has a state, and it lives on your server. A client gets a **snapshot** of it, shows it, and
-sends **events** to ask for a change. The server decides whether the change happens.
+Every open Flow has a state, and it lives in the client: in the page, in the app, or in the card inside a chat. A press
+sends an **event** to the Flow's state machine, which says whether that is possible now and what comes next.
 
-This page follows one click on **Place Order** in the [coffee shop
-example](../../examples/coffee-shop/README.md):
+Most presses need nobody else. This is what happens in the [coffee shop example](../../examples/coffee-shop/README.md):
 
 ```text
-Client                        Server
-  │  CONFIRM, seen: snapshot 4  │
-  ├────────────────────────────►│  checks and applies the event
-  │  snapshot 5: "processing"   │
-  │◄────────────────────────────┤  the handler takes the payment
-  │  snapshot 6: "confirmed"    │
-  │◄────────────────────────────┤  the handler has raised SUCCESS
+Page                                    Your API
+  │  CHANGE_QUANTITY                       │
+  │  the order shows 2 lattes, at once     │
+  │                                        │
+  │  CONFIRM                               │
+  │  the state is "processing", at once    │
+  │  the handler asks for the order        │
+  ├───────────────────────────────────────►│  checks everything, takes the payment
+  │◄───────────────────────────────────────┤  order 1001
+  │  the handler raises SUCCESS            │
+  │  the state is "confirmed"              │
 ```
 
-The checks are: is this the user's own Flow, may they use it, does the Flow declare `CONFIRM`, is the Flow still as
-they saw it, and does the state `reviewing` take it. Each new state is stored before its snapshot is sent.
+## Which Presses Make a Request
+
+| What happens | A request |
+| --- | --- |
+| An event without a handler: another size, another payment method, a filter | None. It has been applied when `send` returns |
+| An event with a handler: placing the order, refreshing its status | What the handler sends to your API |
+| A Flow opens, with a hydrator that asks your API | What the hydrator asks for |
+| A Flow closes | None, unless its parent has a handler for that |
+| Someone writes a message | None with keywords. With an agent, one to the endpoint, and a new one each time the model has called a tool of the page |
+
+So a Flow is quick and works while the connection is down, up to the point where it needs your API. It also means that
+nothing you do in a Flow is known anywhere else. The API hears of an order when it is placed, and not before.
 
 ## The Snapshot
 
-A snapshot is all that a client needs to render the Flow, and it is always complete. This one is of
-`order.track`, with the order shortened to its number:
+The client describes an open Flow with a **snapshot**: plain data, always complete, and a new one after each change. The
+hooks read it for you. This one is of `order.track`, with the order shortened to its number:
 
 ```json
 {
   "v": 1,
-  "instanceId": "b3e1e21c-de31-468c-87a1-ce9face0d54e",
+  "instanceId": "51ff7ce54db1f69229f58a03a8bf885f",
   "intentId": "order.track",
   "title": "Track Order",
   "revision": 1,
@@ -39,26 +52,24 @@ A snapshot is all that a client needs to render the Flow, and it is always compl
   "props": { "order": { "id": "1001" } },
   "displayMode": "inline",
   "dismissable": false,
+  "collapseOn": "never",
   "updatedAt": "2026-12-25T09:12:26.157Z"
 }
 ```
 
 `events` lists what the user may send right now. The component asks `can('CONFIRM')` and disables the button
-otherwise, so the rule is in the machine only. `revision` grows with every change, and a client ignores a
-snapshot that is older than the one it has.
+otherwise, so the rule is in the machine only. `revision` grows with every change. The [protocol
+pages](../protocol/overview.md#flowsnapshot) list all fields.
 
 Props and context are different things:
 
 | | Props | Context |
 | --- | --- | --- |
-| Holds | Data from your backend | What the user did, and what came of it |
+| Holds | Data from your API | What the user did, and what came of it |
 | Made by | The hydrator, and handlers that return new `props` | The state machine, with `assign` |
 | In the example | Payment methods and the pickup place | The lines, the chosen payment method, the order number |
 
-The user sees both, so neither may hold a secret.
-
-The original design had several kinds of messages for this: one to render, one for a transition, one for a
-patch of the props. Now there is only the snapshot. A client that missed one is right again with the next.
+The user can read both, so neither may hold a secret.
 
 ## Client Events and Internal Events
 
@@ -67,67 +78,84 @@ A Flow declares its events in two lists:
 ```ts
 import * as z from 'zod'
 
-// What a user can do. A client may send these
+// What a user can do
 const events = {
   SELECT_PAYMENT: z.object({ id: z.string() }),
   CONFIRM: null,
   RETRY: null,
 }
 
-// What the server finds out. Only a handler or a child Flow raises these
+// What the Flow finds out. Only its handlers or a child Flow raise these
 const internalEvents = {
   SUCCESS: z.object({ orderId: z.string() }),
   FAILURE: z.object({ message: z.string() }),
 }
 ```
 
-The difference is what makes a payment safe. `SUCCESS` moves the machine to `confirmed`, so a client that
-could send it could skip the payment. When one tries, the server answers `INVALID_EVENT` and nothing changes.
+`SUCCESS` moves the machine to `confirmed`. Neither a component nor a model can send it, so a mistake of theirs shows no
+receipt for an order that nobody placed.
 
-An event that is declared but not accepted in this state, such as `RETRY` before anything failed, is answered
-with `INVALID_TRANSITION` and the current snapshot. A payload that doesn't fit its schema gets
-`INVALID_PAYLOAD`. A valid payload can still be wrong, as the id of a payment method that belongs to someone
-else would be; that is for a guard or a handler to refuse.
+This keeps a Flow right. **It does not keep it safe.** The machine runs on the user's device, and someone who changes the
+page can put it into any state they like, on their own screen. What counts is that your API has not taken an order.
+[Your API](../guides/your-api.md) says what it has to check.
+
+An event that the present state does not take, such as `RETRY` before anything failed, does nothing: `dispatch` resolves
+with `false`. A payload that doesn't fit its schema is refused. A valid payload can still be wrong, as the id of a payment
+method that belongs to someone else would be. That is for a guard, and in the end for your API.
 
 ## Handlers
 
-The machine only says what is allowed. The work is done by a **handler**, which runs after the machine has
-taken the event and the client has the new state:
+The machine only says what is possible. The work is done by a **handler**, which runs after the machine has
+taken the event and the screen shows the new state:
 
 <!-- sample file definition.ts
 export { placeOrderFlow } from 'repo/examples/coffee-shop/flows/order/place/definition.ts'
 -->
 
-<!-- sample file shop.ts
-export { ShopError } from 'repo/examples/coffee-shop/shop/shop.ts'
-export type { Shop } from 'repo/examples/coffee-shop/shop/shop.ts'
+<!-- sample file shop/client.ts
+export * from 'repo/examples/coffee-shop/shop/client.ts'
+-->
+
+<!-- sample file shop/order.ts
+export * from 'repo/examples/coffee-shop/shop/order.ts'
+-->
+
+<!-- sample file shop/shop-error.ts
+export * from 'repo/examples/coffee-shop/shop/shop-error.ts'
 -->
 
 <!-- sample setup
-import type { Shop } from './shop.ts'
-declare const shop: Shop
+import type { ShopApi } from './shop/client.ts'
+declare const api: ShopApi
 -->
 
 ```ts
-import { defineEventHandlers } from '@intentflow/server'
+import { defineEventHandlers } from '@intentflow/core/runtime'
 import { placeOrderFlow } from './definition.ts'
-import { ShopError } from './shop.ts'
+import { requestedItem, totalOf } from './shop/order.ts'
+import { ShopError } from './shop/shop-error.ts'
 
 const handlers = defineEventHandlers({
   flow: placeOrderFlow,
   handlers: {
-    async CONFIRM({ context, session, idempotencyKey }) {
+    async CONFIRM({ context, idempotencyKey, signal }) {
       try {
-        const { id, customerFirstName, total, readyAt } = await shop.placeOrder({
-          customerId: session.userId ?? '',
-          lines: context.lines,
-          paymentMethodId: context.paymentMethodId ?? '',
-          idempotencyKey,
-        })
-        return { event: { type: 'SUCCESS', orderId: id, customerFirstName, total, readyAt } }
+        const { id: orderId, ...order } = await api.placeOrder(
+          {
+            lines: context.lines.map(requestedItem),
+            paymentMethodId: context.paymentMethodId ?? '',
+            total: totalOf(context.lines),
+          },
+          { idempotencyKey, signal },
+        )
+        const { customerFirstName, lines, total, paidWith, readyAt } = order
+        return {
+          event: { type: 'SUCCESS', orderId, customerFirstName, lines, total, paidWith, readyAt },
+        }
       } catch (error) {
         if (!(error instanceof ShopError)) throw error
-        return { event: { type: 'FAILURE', message: error.message } }
+        const { message, paymentMethodId } = error
+        return { event: { type: 'FAILURE', message, paymentMethodId } }
       }
     },
     RETRY: 'CONFIRM', // the same work
@@ -135,13 +163,14 @@ const handlers = defineEventHandlers({
 })
 ```
 
-A handler gets the `event`, the `props`, the `context` and `state` after the event, the `session`, the
-`instance`, an `idempotencyKey` and a `signal`. It answers with one of these, or both, or nothing:
+A handler gets the `event`, the `props`, the `context` and `state` after the event, the `instance`, an `idempotencyKey`
+and a `signal`. It answers with one of these, or both, or nothing:
 
 - `event`: an internal event for the machine
 - `props`: new values for some props. The rest stay as they are, and the result is checked against the schema
 
-Events without a handler only move the machine. `CHANGE_QUANTITY` needs no more than that.
+Handlers are in the page's bundle like the rest of the Flow, so they hold no secret and open no database. They call your
+API, with the credentials that your page has already.
 
 An event with a handler can have [consequences](../guides/agents.md#what-counts) outside the Flow, so a model may not
 simply send it: an
@@ -155,68 +184,48 @@ There are two kinds of failure, and they are handled differently:
 
 - **The answer is no.** The card was declined, or the last croissant is gone. This is a part of your business,
   so give it an event and a state: `FAILURE` leads to `failed`, where the user can choose another card.
-- **Something broke.** The handler throws. The instance goes back to the state before the event, and the
-  client gets that snapshot with an error. Throw a `FlowError` to choose its code and message. The message of
-  any other exception is not sent to the client, only to `onError` on the server.
+- **Something broke.** The handler throws, because your API is down or gave no answer. The Flow goes back to the state
+  before the event. What the user changed in the meantime without a handler, such as another size, stays. The component
+  gets the error from `useFlowError()`.
+
+The user reads the message of a `FlowError` that you throw. Any other exception is shown as "Something went wrong. Please
+try again.", and `onError` of the client gets the cause.
 
 A handler has 60 seconds (`handlerTimeoutMs`), after which it fails with `TIMEOUT`. Pass the `signal` to
 `fetch`, so that the request ends too. The [error reference](../protocol/errors.md) lists the codes.
 
 ## Doing Something Only Once
 
-Each event that a client sends has an `eventId`. When the same one arrives again, because the connection broke
-off and the request was repeated, the server answers with the current snapshot and applies nothing. The events
-of one Flow are applied one after another, so two quick presses can't both be taken in `reviewing`: the second
+When the connection breaks off after a press on **Place Order**, nobody on the page can know whether the order was placed.
+The user will press again. So each run of a handler gets an `idempotencyKey`, and your handler sends it along. An API that
+knows the key gives its first answer again and places nothing.
+
+The key names **the event and its try**: the instance, the type of the event, and how many answers there have been to it.
+
+| What happened | The next press |
+| --- | --- |
+| The connection broke, the time ran out, or the page was reloaded meanwhile | Has the same key. It is the same try |
+| Your API said yes or no, and the handler returned an event for it | Has a new key. A declined card can be tried again |
+
+**The key says nothing about what was sent.** Someone whose first answer was lost can change the quantity and press again,
+and the same key comes with another order. An API must not carry that out as a new one. It gives the first answer again,
+or refuses in words. In the coffee shop the receipt then shows the order as it was taken, with a line that says so: "Your
+first try had already gone through, so this is the order as it was then."
+
+Handlers of one Flow run one after another, so two quick presses can't both be taken in `reviewing`: the second
 finds the Flow in `processing`, which has no `CONFIRM`.
 
-That covers one server process that keeps running. A process can stop halfway through a payment, so give the
-`idempotencyKey` to your payment provider as well. The server makes it from the instance, the event and the
-`eventId`. Don't use the `eventId` by itself, since the client chooses it.
+## Where a Change Shows
 
-One case is left to you. **When a user tries again after a failure, that is a new event with a new key.** If
-the first try timed out, the payment may have gone through all the same. Where doing it twice would hurt, look
-for an earlier result before you start.
+A **press** changes a Flow where it stands, under the finger.
 
-## A Click Counts for What the User Saw
+**Words** move it. When someone writes "make it two" and a matcher or an agent changes the open order, the order leaves
+its place and stands at the end of the conversation, as the latest answer. It is the same Flow with the same `instanceId`,
+and nothing the user did in it is lost. That holds for inline Flows; a modal has no place in the conversation.
 
-A Flow can change while someone looks at it: an agent makes the latte large, a handler finishes, another tab adds a
-croissant. A press on **Place Order** at that moment was meant for the order before.
-
-So the client sends the `revision` on the screen with each click, as `expectedRevision`. If something else has changed
-the Flow since, the server applies nothing. It answers with the current snapshot and a `STATE_CONFLICT`: "This changed in the
-meantime. Please check it and try again." The user sees the order as it is now, and a second press counts for that.
-
-What the user did just before is no conflict. Someone who presses **+** twice and then **Place Order**, faster than the
-server answers, has seen none of the new snapshots, so the client names those earlier events in `pendingEventIds`.
-
-`@intentflow/react` and the view in an MCP host do both by themselves. A client of your own has to, because without
-`expectedRevision` an event is applied to whatever the Flow has become; see the
-[`event` message](../protocol/messages.md#event).
-
-## Prediction
-
-By default a click shows its result when the server has answered, and `pending` is true until then. To show it
-at once, give the client your definitions:
-
-<!-- sample file flows.ts
-import { cancelOrderFlow } from 'repo/examples/coffee-shop/flows/order/cancel/definition.ts'
-import { placeOrderFlow } from 'repo/examples/coffee-shop/flows/order/place/definition.ts'
-export const definitions = [placeOrderFlow, cancelOrderFlow]
--->
-
-```ts
-import { createAgUiClient } from '@intentflow/react'
-import { definitions } from './flows.ts'
-
-const client = createAgUiClient({ url: '/agent', flows: definitions })
-```
-
-The client then runs the same machine on the last snapshot. The server's answer always replaces the guess, and
-an error undoes it. Only the event is predicted, never the handler: a press on **Place Order** shows
-`processing` at once, and `confirmed` when the server says so.
-
-For this, a definition has to be pure. Guards, `assign` and the context may use the context and the event, but
-no clock, no random number and no request.
+Someone can also press while a model is still thinking about their words. What the words were about is the Flow as it was
+when they were written, so an event that has consequences counts only when the Flow is still as it was then. If it has
+changed, nothing is sent, and the model reads why. Any other event is applied to the Flow as it is now.
 
 ## Child Flows
 
@@ -253,7 +262,7 @@ const machine = setup({
 })
 ```
 
-When the machine enters `choosingItem`, the server opens `menu.browse` as a child. The child's hydrator gets
+When the machine enters `choosingItem`, the client opens `menu.browse` as a child. The child's hydrator gets
 the parent's snapshot, so the menu knows that it is choosing for an order.
 
 The child runs on its own until it ends. In the menu the user picks an item, sets its size and quantity, or goes
@@ -262,6 +271,9 @@ back to the list, and the order hears of none of it.
 When the child reaches a final state, it closes, and the parent gets `done.` with the name of that state:
 `menu.browse` ends in `selected`, so the event is `done.selected`, with the child's output in `output`: the item,
 its size and how many. If the user closes the child, the parent gets `done.dismissed`. Handle both, or the parent can't go on.
+
+What comes with `done.` is parsed by its schema in `internalEvents`. One that does not fit the output of the child makes a
+handler for that event fail with `INVALID_PAYLOAD`, and `onError` gets the reason.
 
 `done.` events can have handlers. In the example, the one for `done.selected` looks up the price of the item
 and answers with `ITEM_ADDED`. A handler for `done.*` takes every end that has none of its own.
@@ -309,69 +321,83 @@ Use a child when the first Flow needs the answer, and a follow-up when the first
 - There is one **modal**, one **sheet** and one **fullscreen** Flow in a conversation. A new one takes the
   place of the old, which ends as `replaced`.
 - A Flow that shows something, such as the status of order 1001, should be there once. An `instanceKey` in its
-  hydrator says what it shows, and a new instance with the same key replaces the old one:
+  hydrator says what it shows. A new instance with the same key removes the old card, and is the latest answer:
 
 <!-- sample file track.ts
 export { trackOrderFlow } from 'repo/examples/coffee-shop/flows/order/track/definition.ts'
 -->
 
 <!-- sample setup
-import type { FlowEntities, FlowProps, Session } from '@intentflow/core'
+import type { FlowProps } from '@intentflow/core'
 import { trackOrderFlow } from './track.ts'
 type Track = typeof trackOrderFlow
-declare function findOrder(session: Session, orderId?: FlowEntities<Track>['orderId']): FlowProps<Track>['order']
+declare function requireOrder(orderId?: string, signal?: AbortSignal): Promise<FlowProps<Track>['order']>
 -->
 
 ```ts
-import { defineHydrator } from '@intentflow/server'
+import { defineHydrator } from '@intentflow/core/runtime'
 
 const hydrator = defineHydrator({
   flow: trackOrderFlow,
-  hydrate: ({ entities, session }) => ({ order: findOrder(session, entities.orderId) }),
+  hydrate: async ({ entities, signal }) => ({ order: await requireOrder(entities.orderId, signal) }),
   instanceKey: ({ order }) => order.id,
 })
 ```
 
-## Whose Flow It Is
+- One Flow can take the place of another by name: `invoke('order.place', entities, { replaces: instanceId })`. The old one
+  closes once the new one has opened. A model does that when the user wants something else and no event of the open Flow
+  can make the change. A finished Flow, such as a receipt, is not taken away.
+- An older inline Flow can also **collapse** to a line, by the [`collapseOn`](flows.md#when-a-flow-collapses) of its
+  definition. By default it does so when a newer Flow of the same intent opens.
 
-An instance belongs to its conversation (the thread) and, for someone who is signed in, to that user. Anyone
-else who asks for it gets `INSTANCE_NOT_FOUND`, as if it had never existed. The user's
-[permissions](registry.md#permissions) are checked again on every event.
+A key and `collapseOn` do different things. A key is about one thing: it removes the old card of the same order, and
+leaves the card of another order alone. Collapsing is about the whole Flow: it does not ask what the card shows, and
+removes nothing. So a Flow whose key tells things apart mostly wants `collapseOn: 'never'`. Without it, the card of
+order 1002 would collapse the card of order 1001, which the key has just kept beside it.
 
-Without a `userId`, the thread id is all that protects a Flow, so it has to be hard to guess. The client makes
-a random one.
+## After a Reload
 
-## Reloads and Lost Connections
+Without a `storage`, a conversation and its Flows live as long as the page. With one, they are there again after a
+reload:
 
-The state is on the server, so a page that reloads only has to ask. `IntentFlowProvider` does that when it
-mounts, for the thread of its client. Keep the thread id, and the open Flows come back:
+<!-- sample setup
+import type { FlowRegistry } from '@intentflow/core/runtime'
+declare const registry: FlowRegistry
+declare const user: { id: string }
+-->
 
 ```ts
-import { createAgUiClient } from '@intentflow/react'
+import { createFlowClient, keywordMatcher } from '@intentflow/core/runtime'
 
-const stored = sessionStorage.getItem('thread')
-const client = createAgUiClient({ url: '/agent', ...(stored && { threadId: stored }) })
-sessionStorage.setItem('thread', client.threadId)
+const client = createFlowClient({
+  registry,
+  matcher: keywordMatcher(),
+  storage: sessionStorage,
+  storageKey: `intentflow-${user.id}`,
+})
 ```
 
-The Flows come back, but not the messages around them: those are kept by the client only.
+- **`sessionStorage` is the one to take in a browser.** It belongs to one tab and is gone with it. `localStorage` keeps
+  everything on the device, and two tabs would write over each other. `AsyncStorage` fits in React Native.
+- **It holds what the Flows show**: orders, names, amounts. Put the user's id into the `storageKey`, and remove the text
+  when somebody signs out.
+- **Nothing expires.** A Flow from last week still shows last week's price, so your API has to refuse a total that is no
+  longer right.
+- A handler that was running when the page closed is not run again by itself. The Flow stands as before the press, with
+  the error "This was interrupted, and we could not see whether it went through. Press again to find out." The next
+  press has the same key, so your API knows it. The same goes for one that had failed without a clear answer before the
+  reload, such as a lost connection: Firefox and Safari end the requests of a page before they leave it.
+- A Flow whose state is no longer in its definition, because you deployed another one, is left out, and `onError`
+  hears of it. The props are not checked again. **When you change their shape, give the Flow another `version`**: a Flow
+  that was kept with another one, or with none, is left out in the same way. The rest of the conversation stays. A
+  definition without a `version` takes every Flow that was kept.
 
-If a connection breaks off after a click, the client can't know whether the event arrived. It asks the server
-for the Flow's true state by itself. A handler that was running goes on, and its result is in the next
-snapshot.
+A Flow is in one client. It does not follow the user to another tab or another device, and a page that closes while your
+API is still at work never shows the answer. What must not be lost is in your API: an order that was taken is found again
+with `order.track`.
 
-**With the default store, open Flows are lost when the server process stops.** The store keeps them in memory,
-for one process. For more than that, implement `InstanceStore` on your database;
-[Deployment](../guides/deployment.md) shows what it has to do. Running more than one server process hasn't
-been tested.
+## News From Outside
 
-## Every Click Is a Request
-
-AG-UI streams from the server to the client, and has no way for a client to send something into a stream that
-is running. So each action (a message, a click, a dismissal, a reload) is a request of its own, a *run*, that
-ends when the server has answered. In between, nothing is open, and the server can't send anything by itself.
-A Flow that follows something outside has to ask for news: `order.track` has an event `REFRESH` and a button
-for it, and a component could also send it on a timer.
-
-A WebSocket transport was part of the original design and is [not in this version](../reference/deferred.md).
-The [protocol pages](../protocol/overview.md) have the messages in full.
+A Flow hears of nothing by itself. One that follows something has to ask: `order.track` has an event `REFRESH` with a
+handler, and a button for it, and a component can also send it on a timer. If your page has a live connection to your API
+already, it can call `client.send(instanceId, 'REFRESH')` when there is news.

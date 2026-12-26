@@ -1,0 +1,36 @@
+{
+  "name": "@intentflow/coffee-shop-native",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "dev": "BUILD_FROM_SOURCE=yes EXPO_NO_TELEMETRY=1 expo start --go --offline --port ${PORT:-4104}",
+    "build": "EXPO_NO_TELEMETRY=1 EXPO_OFFLINE=1 expo export --platform ios --platform android --clear --output-dir dist",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@expo-google-fonts/covered-by-your-grace": "catalog:",
+    "@expo-google-fonts/libre-franklin": "catalog:",
+    "@intentflow/coffee-shop": "workspace:*",
+    "@intentflow/core": "workspace:*",
+    "@intentflow/react": "workspace:*",
+    "@intentflow/ui": "workspace:*",
+    "@react-native-async-storage/async-storage": "catalog:",
+    "expo": "catalog:",
+    "expo-crypto": "catalog:",
+    "expo-font": "catalog:",
+    "react": "catalog:",
+    "react-native": "catalog:",
+    "react-native-safe-area-context": "catalog:",
+    "react-native-svg": "catalog:"
+  },
+  "devDependencies": {
+    "@testing-library/react-native": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "test-renderer": "catalog:",
+    "vitest-native": "catalog:"
+  }
+}

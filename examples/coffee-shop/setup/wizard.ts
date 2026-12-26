@@ -86,7 +86,11 @@ async function askUse(settings: Settings, setUp: SetUp): Promise<Answers> {
           value: 'claude-code',
           label: 'Claude Code, With My Claude Subscription (experimental; this computer only)',
         },
-        { value: 'keywords', label: 'No Model, Keywords Only', hint: 'no account needed' },
+        {
+          value: 'keywords',
+          label: 'No Model, Keywords Only',
+          hint: 'matched in the page, without a model; no account needed',
+        },
       ],
     }),
   )

@@ -36,7 +36,7 @@ export function objectDefinition(schema: ObjectSchema): core.$ZodObjectDef {
 /**
  * Throws a FlowDefinitionError unless `schema` is an object schema whose values survive JSON and a second parse
  *
- * The server parses first and sends the output as JSON; the client parses that again.
+ * What a hydrator returns is parsed first, and again when it comes back from a storage or another process.
  */
 export function assertPropsSchema(
   schema: core.$ZodType,

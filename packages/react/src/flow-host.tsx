@@ -7,7 +7,7 @@ import { FlowRenderer } from './flow-renderer.tsx'
 export interface FlowHostContainerProps {
   displayMode: DisplayMode
   dismissable: boolean
-  /** Returns a promise that settles when the server has answered */
+  /** Returns a promise that settles when the Flow has closed, or could not be */
   onDismiss: () => void | Promise<void>
   instanceId: string
   /** The Flow's title */
@@ -22,7 +22,7 @@ export interface FlowHostProps {
   filter?: (snapshot: FlowSnapshot) => boolean
 }
 
-/** Renders the live Flows in arrival order, each child Flow after its parent */
+/** Renders the live Flows in the order of the feed, each child Flow after its parent */
 export function FlowHost({ container: Container, filter }: FlowHostProps) {
   const { client } = useIntentFlowContext('<FlowHost>')
   const flows = useClientState(client, (state) => state.flows)
@@ -45,7 +45,7 @@ export function FlowHost({ container: Container, filter }: FlowHostProps) {
   )
 }
 
-/** After a sync a child may arrive before its parent, and would then open underneath it */
+/** A child that opened again after a reload stands behind Flows that came after its parent */
 function childrenAfterParents(flows: FlowSnapshot[]): FlowSnapshot[] {
   const ordered = new Set<FlowSnapshot>()
   const add = (flow: FlowSnapshot) => {

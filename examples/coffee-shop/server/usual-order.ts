@@ -1,8 +1,5 @@
-import type { Session } from '@intentflow/core'
-import { customerIdOf } from '../flows/session.ts'
-import type { DRINK_SIZES } from '../shop/menu.ts'
-import type { RequestedLine } from '../shop/order.ts'
-import { findCustomer } from '../shop/shop.ts'
+import type { ShopApi } from '../shop/client.ts'
+import { requestFor, type RequestedLine } from '../shop/order.ts'
 
 /** A tool that is not a Flow: it only looks something up, so there is nothing to show or to confirm */
 export const usualOrderTool = {
@@ -17,15 +14,10 @@ export interface UsualOrder {
   lines: RequestedLine[]
 }
 
-export function findUsualOrder(session: Session): UsualOrder {
-  const usualOrder = findCustomer(customerIdOf(session))?.usualOrder ?? []
-  return {
-    lines: usualOrder.map(({ itemId, size, quantity }) => ({
-      item: itemId,
-      quantity,
-      ...(isDrinkSize(size) && { size }),
-    })),
-  }
+export async function findUsualOrder(
+  api: ShopApi,
+  options?: { signal?: AbortSignal },
+): Promise<UsualOrder> {
+  const { usualOrder } = await api.getCustomer(options)
+  return { lines: usualOrder.map(requestFor) }
 }
-
-const isDrinkSize = (size: string): size is (typeof DRINK_SIZES)[number] => size !== 'regular'

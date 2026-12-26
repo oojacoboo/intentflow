@@ -4,11 +4,10 @@ import { createMcpHandler } from '@modelcontextprotocol/server'
 import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { localOnly } from '../server/local-only.ts'
-import type { ProgramRuns } from '../server/program/runs.ts'
 import { resolveDemoSession } from '../server/session.ts'
 
 /** The MCP server over HTTP, for programs on this computer */
-export function createMcpApp(mcp: FlowMcpServerFactory, runs?: ProgramRuns) {
+export function createMcpApp(mcp: FlowMcpServerFactory) {
   const handler = createMcpHandler(mcp)
   const app = new Hono()
   app.use(localOnly)
@@ -16,7 +15,7 @@ export function createMcpApp(mcp: FlowMcpServerFactory, runs?: ProgramRuns) {
   app.all('/mcp', (context) => {
     const request = context.req.raw
     // Where a real application verifies the access token
-    if (!runs?.find(request)) resolveDemoSession(request)
+    resolveDemoSession(request)
     return handler.fetch(request)
   })
   app.onError((thrown, context) => {

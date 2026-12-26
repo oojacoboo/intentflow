@@ -2,6 +2,8 @@ import { useFlow, useFlowDispatch, useFlowProps, useFlowState } from '@intentflo
 import { useRef } from 'react'
 import { Button } from '../../../components/button.tsx'
 import { CardActions } from '../../../components/card.tsx'
+import { ExtraOptions } from '../../../components/extra-options.tsx'
+import { ExtrasBar } from '../../../components/extras-bar.tsx'
 import { NamePanel } from '../../../components/name-panel.tsx'
 import { Notice } from '../../../components/notice.tsx'
 import { OptionStrip } from '../../../components/option-strip.tsx'
@@ -10,11 +12,13 @@ import { OrderedLines } from '../../../components/ordered-lines.tsx'
 import { PaymentOptions } from '../../../components/payment-options.tsx'
 import { Problem } from '../../../components/problem.tsx'
 import { Total } from '../../../components/total.tsx'
+import { findMenuItem } from '../../../shop/menu.ts'
 import { formatMoney } from '../../../shop/money.ts'
 import { amountOf, MAXIMUM_QUANTITY, totalOf, type DraftLine } from '../../../shop/order.ts'
 import { FlowFrame } from '../../shared/flow-frame.tsx'
 import { useFollowUp } from '../../shared/use-follow-up.ts'
-import { itemText, sizeNames, timeText } from '../../shared/format.ts'
+import { extrasText, itemText, sizeNames, timeText, toExtraOptions } from '../../shared/format.ts'
+import { useOpenExtras } from '../../shared/use-open-extras.ts'
 import type { PlaceOrderFlow } from './definition.ts'
 
 export function PlaceOrder() {
@@ -25,6 +29,8 @@ export function PlaceOrder() {
   const tracking = useFollowUp()
   const { lines, receipt, failure } = context
   const isPaying = hasTag('busy')
+  // Covered by the menu on the web, and above it in an MCP host
+  const isChoosing = matches('choosingItem')
   const isFailed = matches('failed')
   const isDone = matches('confirmed')
   const isEmpty = lines.length === 0
@@ -68,6 +74,7 @@ export function PlaceOrder() {
           <Button
             icon={isDone ? undefined : 'box'}
             busy={isPaying || (isDone && tracking.isOpening)}
+            disabled={isChoosing}
             onClick={() => void press()}
           >
             {isPaying ? 'Placing Order' : label}
@@ -85,22 +92,24 @@ function Items() {
   const dispatch = useFlowDispatch<PlaceOrderFlow>()
   const { lines, receipt, failure, notice } = context
   const addItemRef = useRef<HTMLButtonElement>(null)
-  const isEditable = matches('reviewing') || matches('choosingItem')
+  /** The one line whose extras are open */
+  const [openExtras, setOpenExtras] = useOpenExtras(lines)
+  const isEditable = matches('reviewing')
+  const isChoosing = matches('choosingItem')
   // Nothing moves under the finger while the first payment runs
-  const isOpen = isEditable || (hasTag('busy') && failure === null)
+  const isOpen = isEditable || isChoosing || (hasTag('busy') && failure === null)
 
+  if (receipt) return <Receipt {...receipt} />
   if (!isOpen) {
     return (
-      <>
-        {receipt && <Receipt {...receipt} />}
-        <OrderedLines
-          lines={lines.map((line) => ({
-            quantity: line.quantity,
-            description: itemText(line),
-            amount: formatMoney(amountOf(line)),
-          }))}
-        />
-      </>
+      <OrderedLines
+        lines={lines.map((line) => ({
+          quantity: line.quantity,
+          description: itemText(line),
+          note: extrasText(line.extras.map(({ id }) => id)),
+          amount: formatMoney(amountOf(line)),
+        }))}
+      />
     )
   }
   return (
@@ -117,6 +126,8 @@ function Items() {
               line={line}
               position={position}
               disabled={!isEditable}
+              isShowingExtras={openExtras === position}
+              onShowExtras={(isShown) => setOpenExtras(isShown ? position : null)}
               onRemove={() => {
                 // The button of the last line goes with it, so focus moves on to what comes after
                 if (position === lines.length - 1) addItemRef.current?.focus()
@@ -130,8 +141,11 @@ function Items() {
         ref={addItemRef}
         variant="secondary"
         icon="plus"
-        disabled={!isEditable}
-        onClick={() => void dispatch('ADD_ITEM')}
+        // It gets focus back when the menu closes
+        disabled={!isEditable && !isChoosing}
+        onClick={() => {
+          if (!isChoosing) void dispatch('ADD_ITEM')
+        }}
       >
         Add Item
       </Button>
@@ -143,10 +157,9 @@ type ReceiptProps = NonNullable<
   ReturnType<typeof useFlowState<PlaceOrderFlow>>['context']['receipt']
 >
 
-function Receipt({ customerFirstName, readyAt }: ReceiptProps) {
-  const { pickupPlace, paymentMethods } = useFlowProps<PlaceOrderFlow>()
-  const { context } = useFlowState<PlaceOrderFlow>()
-  const paidWith = paymentMethods.find(({ id }) => id === context.paymentMethodId)?.label
+/** What the shop took, which can be another order than the one on the card when the first answer was lost */
+function Receipt({ customerFirstName, readyAt, lines, paidWith, notice }: ReceiptProps) {
+  const { pickupPlace } = useFlowProps<PlaceOrderFlow>()
   const pickup = timeText(readyAt)
   return (
     <>
@@ -154,6 +167,15 @@ function Receipt({ customerFirstName, readyAt }: ReceiptProps) {
       <p>
         Paid with {paidWith}. Pickup was set for {pickup} at {pickupPlace}.
       </p>
+      {notice && <Notice>{notice}</Notice>}
+      <OrderedLines
+        lines={lines.map((line) => ({
+          quantity: line.quantity,
+          description: itemText(line),
+          note: extrasText(line.extras),
+          amount: formatMoney(line.amount),
+        }))}
+      />
     </>
   )
 }
@@ -162,12 +184,23 @@ interface EditableLineProps {
   line: DraftLine
   position: number
   disabled: boolean
+  isShowingExtras: boolean
+  onShowExtras: (isShown: boolean) => void
   onRemove: () => void
 }
 
-function EditableLine({ line, position, disabled, onRemove }: EditableLineProps) {
+function EditableLine({
+  line,
+  position,
+  disabled,
+  isShowingExtras,
+  onShowExtras,
+  onRemove,
+}: EditableLineProps) {
   const dispatch = useFlowDispatch<PlaceOrderFlow>()
   const { itemId: item, name, quantity, size, sizes } = line
+  const extras = findMenuItem(item).extras
+  const chosenExtras = line.extras.map(({ id }) => id)
   return (
     <OrderLine
       name={name}
@@ -196,6 +229,31 @@ function EditableLine({ line, position, disabled, onRemove }: EditableLineProps)
             void dispatch({ type: 'CHANGE_SIZE', item, index: position, size: selected })
           }
         />
+      )}
+      {extras.length > 0 && (
+        <ExtrasBar
+          name={name}
+          chosen={extras.filter(({ id }) => chosenExtras.includes(id)).map((extra) => extra.name)}
+          isOpen={isShowingExtras}
+          disabled={disabled}
+          onPress={() => onShowExtras(!isShowingExtras)}
+        >
+          <ExtraOptions
+            label={`${name} Extras`}
+            options={toExtraOptions(extras)}
+            selectedIds={chosenExtras}
+            position={position}
+            disabled={disabled}
+            onToggle={(extra) =>
+              void dispatch({
+                type: chosenExtras.includes(extra) ? 'REMOVE_EXTRA' : 'ADD_EXTRA',
+                extra,
+                item,
+                index: position,
+              })
+            }
+          />
+        </ExtrasBar>
       )}
     </OrderLine>
   )

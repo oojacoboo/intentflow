@@ -9,7 +9,7 @@ import { docsSidebar } from './sidebar.ts'
 const repository = 'https://github.com/oojacoboo/intentflow'
 const website = 'https://intentflow.ing/'
 const description =
-  'A framework that finds the intent a message asks for and opens its Flow, a screen of your own application that the server fills and controls.'
+  'A framework that finds the intent a message asks for and opens its Flow, a screen of your own application that runs in your page and calls your API.'
 
 export default defineConfig({
   title: 'IntentFlow',

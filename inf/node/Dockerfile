@@ -42,9 +42,9 @@ RUN groupmod --non-unique --gid "$HOST_GID" node \
     && usermod --non-unique --uid "$HOST_UID" --gid "$HOST_GID" node
 
 # A new volume copies the owner of the directory it is mounted over. Keep in step with docker-compose.yml
-RUN mkdir -p /agent-cli /pnpm-store /intentflow/{node_modules,packages/{core,server,react,ui,mcp}/node_modules,examples/coffee-shop/node_modules,site/node_modules} \
+RUN mkdir -p /agent-cli /home/node/.expo /pnpm-store /intentflow/{node_modules,packages/{core,server,react,ui,mcp}/node_modules,examples/{coffee-shop,coffee-shop-native}/node_modules,site/node_modules} \
     && mkdir --mode 700 /agent-home \
-    && chown -R node:node /agent-cli /agent-home /corepack /pnpm-store /intentflow
+    && chown -R node:node /agent-cli /agent-home /corepack /home/node/.expo /pnpm-store /intentflow
 
 USER node
 WORKDIR /intentflow

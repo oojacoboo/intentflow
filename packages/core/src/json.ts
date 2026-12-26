@@ -37,3 +37,18 @@ function isPlainObject(value: object): boolean {
   // An object from another realm has that realm's Object.prototype, which has no prototype either
   return prototype === null || Object.getPrototypeOf(prototype) === null
 }
+
+/** Whether two JSON values are equal; an object may have its keys in another order */
+export function isSameJson(first: unknown, second: unknown): boolean {
+  if (first === second) return true
+  if (typeof first !== 'object' || typeof second !== 'object' || !first || !second) return false
+  const [firstEntries, secondEntries] = [Object.entries(first), Object.entries(second)]
+  return (
+    Array.isArray(first) === Array.isArray(second) &&
+    firstEntries.length === secondEntries.length &&
+    firstEntries.every(
+      ([key, value]) =>
+        Object.hasOwn(second, key) && isSameJson(value, (second as Record<string, unknown>)[key]),
+    )
+  )
+}

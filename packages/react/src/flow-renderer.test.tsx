@@ -36,7 +36,6 @@ function renderFlow(
       <IntentFlowProvider
         client={connected.client}
         registry={createClientRegistry(component ? { 'order.place': component } : {})}
-        syncOnMount={false}
         {...providerProps}
       >
         <FlowRenderer instanceId={snapshot.instanceId} />
@@ -85,22 +84,20 @@ describe('a component that throws', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  test('is rendered again when the server sends a newer state', () => {
-    const { receive } = renderFlow(FinishedOrder, {
+  test('is rendered again when the Flow has a newer state', () => {
+    const { put } = renderFlow(FinishedOrder, {
       snapshot: orderSnapshot({ ...processingOrder }),
     })
     expect(screen.getByRole('alert')).toBeDefined()
-    act(() =>
-      receive({ type: 'flow', snapshot: orderSnapshot({ ...confirmedOrder, revision: 9 }) }),
-    )
+    act(() => put(orderSnapshot({ ...confirmedOrder, revision: 9 })))
     expect(screen.getByText('confirmed')).toBeDefined()
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
   test('can be dismissed from the notice', async () => {
-    const { requests } = renderFlow(Fragile)
+    const { client } = renderFlow(Fragile)
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(requests.mock.calls[0]?.[0]).toMatchObject({ type: 'dismiss', instanceId: 'order-1' })
+    expect(client.dismiss.mock.calls[0]?.[0]).toBe('order-1')
   })
 
   test("is replaced by the application's own fallback", async () => {
@@ -155,10 +152,10 @@ describe('an intent without a component', () => {
   })
 
   test('shows its title and a way out', async () => {
-    const { requests } = renderFlow()
+    const { client } = renderFlow()
     expect(screen.getByRole('alert').textContent).toContain('Place Order cannot be shown here.')
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(requests.mock.calls[0]?.[0]).toMatchObject({ type: 'dismiss' })
+    expect(client.dismiss).toHaveBeenCalledOnce()
     expect(logged).not.toHaveBeenCalled()
   })
 
@@ -202,7 +199,7 @@ describe('an intent without a component', () => {
 test('an instance that is not live renders nothing', () => {
   const { client } = createFakeClient()
   render(
-    <IntentFlowProvider client={client} registry={createClientRegistry({})} syncOnMount={false}>
+    <IntentFlowProvider client={client} registry={createClientRegistry({})}>
       <FlowRenderer instanceId="gone-1" />
     </IntentFlowProvider>,
   )

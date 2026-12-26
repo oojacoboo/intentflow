@@ -1,9 +1,15 @@
 # @intentflow/core
 
-Flow definitions, the state machine runtime and the wire protocol of
-[IntentFlow](https://github.com/oojacoboo/intentflow), which finds the intent that a message asks for and
-opens the Flow that answers it. The packages for the server, React and MCP build on this one. It uses no
-Node and no DOM API, so the same definition runs on the server and in the client.
+The definitions of Flows, and the client that holds and runs them, of
+[IntentFlow](https://github.com/oojacoboo/intentflow). It finds the intent that a message asks for and opens the
+Flow that answers it. The packages for React and MCP build on this one. It uses no Node and no DOM API, so it runs
+in a browser, in React Native and in a server process.
+
+| Entry | What it has |
+|---|---|
+| `@intentflow/core` | `defineFlow`, the functions that run a Flow's machine, snapshots and errors |
+| `@intentflow/core/runtime` | Registrations, matchers, `createFlowClient` and the engine under it |
+| `@intentflow/core/a2ui` | Shows Flows in a host that renders A2UI |
 
 The packages are not on npm yet. [Getting Started](https://github.com/oojacoboo/intentflow/blob/main/docs/getting-started.md#1-install-the-packages)
 shows how to pack them from the repo and install the files. Once they are published, this will do:
@@ -16,9 +22,9 @@ npm install @intentflow/core xstate zod
 
 A Flow is the screen that answers an intent: the entities a caller may supply, the props its component
 renders from, and a state machine that starts with those props as its input. `intentId` names the
-intent, the thing someone asks for, such as `order.place`.
+intent, the thing someone asks for, such as `order.place`. This one is in `place-order-flow.ts`:
 
-```ts
+```ts [place-order-flow.ts]
 import { defineFlow, type EventUnion } from '@intentflow/core'
 import { assign, setup } from 'xstate'
 import * as z from 'zod'
@@ -29,7 +35,7 @@ const props = z.object({
   paymentMethods: z.array(z.object({ id: z.string(), label: z.string() })).min(1),
 })
 
-// Events a client may send; null means no payload
+// Events the user may send; null means no payload
 const events = {
   SELECT_PAYMENT: z.object({ id: z.string() }),
   CONFIRM: null,
@@ -37,7 +43,7 @@ const events = {
   CANCEL: null,
 }
 
-// Events only the server can raise
+// Events that only the Flow's own handlers can raise
 const internalEvents = {
   SUCCESS: z.object({ orderId: z.string() }),
   FAILURE: z.object({ message: z.string() }),
@@ -80,7 +86,7 @@ const machine = setup({
       },
     },
     failed: { on: { RETRY: { target: 'processing' }, CANCEL: { target: 'cancelled' } } },
-    confirmed: { type: 'final', meta: { followUp: 'order.track' } },
+    confirmed: { type: 'final' },
     cancelled: { type: 'final' },
   },
 })
@@ -92,7 +98,7 @@ export const placeOrderFlow = defineFlow({
     description: 'Order one drink for pickup',
     displayMode: 'fullscreen',
   },
-  entities: z.object({ drink: z.string().optional().describe('Menu item name') }),
+  entities: z.object({ drink: z.enum(['latte', 'mocha']).optional().describe('What to make') }),
   schema: props,
   events,
   internalEvents,
@@ -106,25 +112,28 @@ export const placeOrderFlow = defineFlow({
 - Schemas must be Zod 4 object schemas that survive JSON and a second parse. Dates, maps, sets,
   bigints, custom types and transforms are refused; use `z.iso.datetime()` for a date.
 - The machine must not use `invoke` or `after`. No actor or timer runs. Side effects belong in the
-  server's event handlers, which answer with an internal event.
+  Flow's event handlers, which answer with an internal event.
 - An event needs a transition with a target or an action in some state. `REFRESH: {}` forbids the
-  event; for one that only runs a server handler, write `REFRESH: { actions: assign({}) }`.
+  event; for one that only runs a handler, write `REFRESH: { actions: assign({}) }`.
 - A final state's `output` is lost unless the root of the machine has one too, such as
   `output: ({ event }) => event.output`.
 - `permissions` may have `auth` (`'anonymous'` or `'authenticated'`), `roles`, `scopes` and `features`, and nothing
   else: a rule that is misspelt would let anyone in.
 - `meta.displayMode` is `inline`, `modal`, `sheet` or `fullscreen`.
+- `meta.collapseOn` is `same-flow`, `any-flow` or `never`: which newer Flow makes this one collapse in a
+  conversation. It is `same-flow` when left out.
 
 Custom machine actions are not executed; change the context with `assign`.
 
 The machine's context and output are stored and sent as JSON. A date, map, set, bigint, `NaN` or class
 instance in them is refused when it appears, as are spawned actors and delayed events, with a
-`FlowError` whose `cause` names the Flow and the field. The client sees the whole context, so keep
-secrets out of it.
+`FlowError` whose `cause` names the Flow and the field. All of it is in the app of the user, so keep secrets
+out of it.
 
-## Running a machine
+## Running a Machine
 
-The runtime is a set of pure functions over plain JSON state.
+The machine runs in pure functions over plain JSON state. The client below calls them for you; they are here
+for tests and for code of your own.
 
 ```ts continue
 import { acceptedEvents, applyEvent, startMachine } from '@intentflow/core'
@@ -143,7 +152,7 @@ state.value // 'processing'
 when the machine cannot hold it.
 
 `applyEvent` and `canAccept` take internal events too, and guards and actions see the event exactly as
-it is given. Pass what a client sent through `parseClientEvent` first: it refuses an event that is not
+it is given. Pass what a user or a model sent through `parseClientEvent` first: it refuses an event that is not
 in `flow.events`, parses the payload with its schema, and drops every other field.
 
 ```ts continue
@@ -154,27 +163,250 @@ if (parsed.ok) ({ state } = applyEvent(placeOrderFlow, state, parsed.event))
 else console.error(parsed.code, parsed.issues) // INVALID_EVENT or INVALID_PAYLOAD
 ```
 
-## What a client has seen
-
-A Flow can change while the user looks at it: an agent, another tab or a model over MCP may act on it. The
-protocol lets a client say which state a click was meant for. Every snapshot has a `revision`, and
-
-- an `event` or `dismiss` message can carry `expectedRevision`, the revision on the user's screen. When
-  something else has changed the instance since, the server refuses it with `STATE_CONFLICT` and sends the
-  current snapshot.
-- `pendingEventIds`, next to it, names what the same user had done before and had no answer to yet. What those
-  changed is no conflict. One that was sent to another Flow counts as well: a choice in a child Flow ends it,
-  and that changes its parent.
-- a prompt can carry the revision of every Flow on the screen, by instanceId, in the `forwardedProps` under
-  `SHOWN_REVISIONS_KEY` (`intentflowShownRevisions`, checked with `shownRevisionsSchema`). An agent that may
-  place an order only when the user saw it goes by these.
-- the same prompt can carry the `pendingEventIds` of that moment, as a list under `PENDING_EVENT_IDS_KEY`
-  (`intentflowPendingEventIds`, checked with `pendingEventIdsSchema`). A Flow that only those have changed
-  counts as seen, unless one of them failed.
-
-All of these are optional. An event without `expectedRevision` is applied to whatever the Flow has become, and a
-prompt without revisions has shown nothing. The React client and the MCP view send them by themselves.
-
-A server that runs event handlers of its own checks what they return with `parseHandlerResult(flow,
-returned)`. It takes `{ event, props }`, refuses a client event, parses the payload of an internal one,
+Code that runs event handlers without the client checks what they return with `parseHandlerResult(flow,
+returned)`. It takes `{ event, props }`, refuses an event of the user, parses the payload of an internal one,
 and gives the reason when something is wrong.
+
+## The Client
+
+A registration adds to a Flow how it is asked for, where its data comes from and what its events do. The last two
+call your API, the same one that the rest of your app calls. Your API is the contract: it checks who asks and
+what they may do. Nothing about Flows is kept on a server.
+
+`createFlowClient` holds the Flows of one user and the conversation around them. Save this as `shop-client.ts`:
+
+```ts [shop-client.ts]
+import {
+  createFlowClient,
+  createRegistry,
+  defineEventHandlers,
+  defineHydrator,
+  defineIntent,
+  HydrationError,
+  keywordMatcher,
+  type FlowStorage,
+} from '@intentflow/core/runtime'
+import { placeOrderFlow } from './place-order-flow.ts'
+
+/** Your own API, called with the sign-in that the app already has */
+export interface ShopApi {
+  findDrink: (name: string) => Promise<{ name: string; price: number } | undefined>
+  getPaymentMethods: () => Promise<{ id: string; label: string }[]>
+  placeOrder: (order: {
+    drink: string
+    paymentId: string | null
+    idempotencyKey: string
+  }) => Promise<{ id: string } | { declined: string }>
+}
+
+export function createShopClient(api: ShopApi, userId: string, storage: FlowStorage) {
+  const registry = createRegistry({
+    name: 'coffee-shop',
+    version: '1.0.0',
+    flows: [
+      {
+        flow: placeOrderFlow,
+        intent: defineIntent({
+          flow: placeOrderFlow,
+          examples: ['Order a latte', 'I would like a mocha'],
+          keywords: ['order', 'coffee'],
+        }),
+        // Turns what was asked for into complete props
+        hydrator: defineHydrator({
+          flow: placeOrderFlow,
+          hydrate: async ({ entities }) => {
+            const wanted = entities.drink ?? 'latte'
+            const [drink, paymentMethods] = await Promise.all([
+              api.findDrink(wanted),
+              api.getPaymentMethods(),
+            ])
+            if (!drink) throw new HydrationError(`We have no ${wanted}.`)
+            return { drink: drink.name, price: drink.price, paymentMethods }
+          },
+        }),
+        // Runs after the machine took the event of the user, and answers with an internal one
+        handlers: defineEventHandlers({
+          flow: placeOrderFlow,
+          handlers: {
+            CONFIRM: async ({ props, context, idempotencyKey }) => {
+              const answer = await api.placeOrder({
+                drink: props.drink,
+                paymentId: context.paymentId,
+                idempotencyKey,
+              })
+              return 'id' in answer
+                ? { event: { type: 'SUCCESS', orderId: answer.id } }
+                : { event: { type: 'FAILURE', message: answer.declined } }
+            },
+            RETRY: 'CONFIRM',
+          },
+        }),
+      },
+    ],
+  })
+
+  return createFlowClient({
+    registry,
+    matcher: keywordMatcher(),
+    // Hides what this user cannot use. Your API is what protects it
+    session: { userId },
+    // sessionStorage and localStorage fit as they are, and so does AsyncStorage in React Native
+    storage,
+    storageKey: `intentflow-${userId}`,
+  })
+}
+```
+
+The app draws `getState()` and calls the methods. `@intentflow/react` does that for React and React Native.
+
+```ts continue [shop-client.ts]
+export async function orderMocha(client: ReturnType<typeof createShopClient>) {
+  const end = client.subscribe(() => console.log(client.getState().flows))
+  await client.prompt('I would like a mocha')
+  const [order] = client.getState().flows
+  if (order) await client.send(order.instanceId, 'CONFIRM')
+  end()
+}
+```
+
+| Method | What it does |
+|---|---|
+| `getState()` | `flows`, `messages`, `toolCalls`, `status`, `isAnswering`, `clarification`, `errors` and `pending`. It is the same object until something changes |
+| `subscribe(listener)` | Calls the listener after each change. What it returns ends that |
+| `prompt(text)` | Answers what the user wrote. Prompts are answered one after another |
+| `stop()` | Ends the answer to the oldest prompt that is still open |
+| `invoke(intentId, entities, options)` | Opens a Flow, as a button does. `replaces` in the options names the open one that it takes the place of |
+| `send(instanceId, event)` | Gives an event of the user to a Flow. It is `true` when the Flow took it and its handler did not fail |
+| `dismiss(instanceId, reason)` | Closes a Flow |
+| `getRecords()` | The Flows as plain JSON, for whoever keeps them or passes them on |
+
+No method rejects. What went wrong is in `errors`, by `instanceId`, or under `''` when it belongs to no Flow. The
+user reads the message; the cause goes to `onError`, which is `console.error` when you give none.
+
+### What the User Writes
+
+`prompt` needs a `matcher` or an `agent`, and takes only one of them. A matcher finds the intent and nothing else.
+`keywordMatcher()` needs no model. `embeddingMatcher` and `hybridMatcher` take a function that asks one. They act on an
+open Flow only with an event that it takes as it is now; a matcher of your own can ask `activeFlow.refusalOf`. An agent
+answers in as many steps as it needs, with a tool for each Flow that the user may open and one for each thing they
+can do in an open one.
+
+Both are held to the same rules, which the client enforces:
+
+- An event that has consequences, such as one that places an order, needs the Flow as the user saw it when they
+  wrote. When it has changed since, or the same answer opened it, the user confirms it on the screen. Set
+  `consequentialEvents` to `never` to leave all of those to the user.
+- A request with a part that fits nowhere, or one that is not sure enough, changes nothing and asks the user. See
+  `whenUnmatched` and `minimumConfidence`, for all intents here or for one of them in `defineIntent`.
+- Words move a Flow that stands in the conversation to its end, where the user reads. A press leaves it in its place.
+
+### Your Own Agent
+
+A `FlowAgent` is one function. The client makes the tools and holds the agent to the rules; you call the model. This
+one works with any SDK:
+
+```ts
+import type { AgentTool, FlowAgent } from '@intentflow/core/runtime'
+
+/** What one call of your model answers, in the shape of your SDK */
+interface Answer {
+  text: string
+  calls: { id: string; name: string; input: unknown }[]
+}
+
+type Entry =
+  | { role: 'user' | 'assistant'; text: string; calls?: Answer['calls'] }
+  | { role: 'tool'; callId: string; result: unknown }
+
+type CallModel = (request: {
+  entries: Entry[]
+  tools: readonly AgentTool[]
+  signal: AbortSignal
+}) => Promise<Answer>
+
+export function ownAgent(callModel: CallModel): FlowAgent {
+  return {
+    async run({ text, messages, flows, tools, signal, write }) {
+      const entries: Entry[] = [
+        ...messages.map(({ role, content }) => ({ role, text: content })),
+        { role: 'user', text: `My Flows now, as data: ${JSON.stringify(flows)}\n\n${text}` },
+      ]
+      for (let step = 0; step < 8; step += 1) {
+        const answer = await callModel({ entries, tools, signal })
+        write(answer.text)
+        if (answer.calls.length === 0) return
+
+        entries.push({ role: 'assistant', ...answer })
+        for (const { id, name, input } of answer.calls) {
+          const tool = tools.find((candidate) => candidate.name === name)
+          const result = tool ? await tool.execute(input) : { error: `There is no tool ${name}` }
+          // The user was asked something, and answers with their next message
+          if ('endsTurn' in result) return
+          entries.push({ role: 'tool', callId: id, result })
+        }
+      }
+      throw new Error('The model took more than 8 steps')
+    },
+  }
+}
+```
+
+Keep the key of a model on a server. `agUiAgent` of `@intentflow/react` asks an agent there, and
+[`@intentflow/server`](https://github.com/oojacoboo/intentflow/tree/main/packages/server) answers it.
+
+### After a Reload
+
+With a `storage`, the conversation, its Flows and an open question are there again when the page or the app is
+loaded anew. It is one text under `storageKey`. Put the user's id in that key where several people share a device, and
+remove the text when they sign out: it holds what their Flows show. A Flow that was kept with another `version` than its
+definition has now is left out, and `onError` hears of it, so change the `version` when you change the shape of the props.
+
+A handler that was at work when the page closed is not run again by itself. Its Flow stands as it did before
+the event, with an error that says so. The same goes for one that had failed without a clear answer, such as a lost
+connection, which is how Firefox and Safari end the requests of a page they leave. When the user presses again, the handler gets the same `idempotencyKey`, so an
+API that knows the key does the work once. Pass the key on.
+
+### Without a Client
+
+`createFlowEngine` is what the client is built on. It opens Flows and runs their events in memory too, but it has no
+conversation, and it throws. The MCP server uses it. An app does not need it.
+
+## Flows in an A2UI Host
+
+`@intentflow/core/a2ui` shows the Flows of a client in a host that renders A2UI v1.0. The host needs your
+components under the names in the catalog that `flowsToA2uiCatalog` makes: one that knows only A2UI's basic catalog
+shows none of them.
+
+```ts
+import type { FlowSnapshot } from '@intentflow/core'
+import { a2uiActionToEvent, flowSnapshotToA2ui, type A2uiMessage } from '@intentflow/core/a2ui'
+import type { FlowClient } from '@intentflow/core/runtime'
+
+/** Shows the Flows of a client as A2UI surfaces, and each one again when it changes; returns what ends it */
+export function showA2uiSurfaces(
+  client: FlowClient,
+  catalogId: string,
+  render: (messages: A2uiMessage[]) => void,
+): () => void {
+  let shown = new Map<string, FlowSnapshot>()
+  function show() {
+    const flows = new Map(client.getState().flows.map((flow) => [flow.instanceId, flow]))
+    const closed = [...shown.values()].filter(({ instanceId }) => !flows.has(instanceId))
+    // A snapshot stays the same object until its Flow changes
+    const changed = [...flows.values()].filter((flow) => shown.get(flow.instanceId) !== flow)
+    shown = flows
+    for (const flow of closed) {
+      render(flowSnapshotToA2ui({ ...flow, status: 'dismissed' }, catalogId).a2ui_operations)
+    }
+    for (const flow of changed) render(flowSnapshotToA2ui(flow, catalogId).a2ui_operations)
+  }
+  show()
+  return client.subscribe(show)
+}
+
+/** Gives what the user pressed in a surface to its Flow, so that it never reaches a model */
+export async function sendA2uiAction(client: FlowClient, action: unknown): Promise<void> {
+  const pressed = a2uiActionToEvent(action)
+  if (pressed) await client.send(pressed.instanceId, pressed.event)
+}
+```

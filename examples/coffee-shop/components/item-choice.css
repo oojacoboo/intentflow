@@ -21,6 +21,8 @@
   line-height: 1.2;
   letter-spacing: -0.02em;
   overflow-wrap: break-word;
+  /* WebKit scrolls by whole pixels, which would cut off a part of one */
+  scroll-margin-top: 1px;
 }
 
 /* It takes focus to be read out, and there is nothing to press */
@@ -28,8 +30,16 @@
   outline: none;
 }
 
-.item-choice .option-strip {
+.item-choice .option-strip,
+.item-choice-part {
   grid-column: 1 / -1;
+}
+
+.item-choice-part {
+  display: grid;
+  gap: 8px;
+  font-size: 0.875rem;
+  font-weight: 700;
 }
 
 @container (max-width: 20rem) {
@@ -47,5 +57,10 @@
 @container (max-width: 16rem) {
   .item-choice {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item-choice-name {
+    max-width: 100%;
+    font-size: 1.25rem;
   }
 }

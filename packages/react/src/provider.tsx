@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, type ReactNode } from 'react'
-import type { FlowClient } from './client.ts'
+import type { FlowClient } from '@intentflow/core/runtime'
+import { useMemo, type ReactNode } from 'react'
 import {
   FlowContext,
   IntentFlowContext,
@@ -17,8 +17,6 @@ export interface IntentFlowProviderProps {
   platform?: FlowPlatform
   /** The built-in ones render HTML elements, so a native app brings its own */
   fallbacks?: FlowFallbacks
-  /** Asks the server for the thread's live Flows on mount. Defaults to true */
-  syncOnMount?: boolean
   children?: ReactNode
 }
 
@@ -29,17 +27,8 @@ export function IntentFlowProvider({
   registry,
   platform = 'web',
   fallbacks = builtInFallbacks,
-  syncOnMount = true,
   children,
 }: IntentFlowProviderProps) {
-  // StrictMode runs the effect twice, but keeps the ref
-  const syncedClient = useRef<FlowClient>(null)
-  useEffect(() => {
-    if (!syncOnMount || syncedClient.current === client) return
-    syncedClient.current = client
-    void client.sync()
-  }, [client, syncOnMount])
-
   const context = useMemo(
     () => ({ client, registry, platform, fallbacks }),
     [client, registry, platform, fallbacks],

@@ -1,17 +1,21 @@
 # React Native and Native Apps
 
-There are four ways to put Flows into a mobile app. The server is the same for all of them, and so are the
-definitions, the matching and the handlers. What differs is who draws the screens.
+There are three ways to put Flows into a mobile app. In all of them the app holds the Flows and calls your API, as a web page
+does, and the definitions, the matching and the handlers are the same. What differs is who draws the screens.
 
 | Route | You write | It costs |
 |---|---|---|
 | [A React Native app](#a-react-native-app) | React components, which can be the ones of your web app | An experimental package, and some setup |
 | [React Native inside a Swift or Kotlin app](#react-native-inside-a-swift-or-kotlin-app) | The same, plus a native host for it | A second runtime and its build in your app |
 | [A web view](#a-web-view) | Nothing new for the Flows | Screens that are web pages, and a bridge for all that is native |
-| [A client of your own](#a-client-of-your-own) | The client and each screen, in Swift or Kotlin | The most work, and two sets of screens |
 
-None of the four has run on a device or in a simulator. [What Was Tested](#what-was-tested) says how far each
-one got.
+The repo has an app that takes the first route: the [coffee shop in React
+Native](../../examples/coffee-shop-native/README.md), for Expo Go. That app has run in the iPhone simulator and on no device, and
+nobody has tried the other two routes. [What Was Tested](#what-was-tested) says how far each one got.
+
+**There is no way in Swift or Kotlin alone.** A client runs the state machines of the Flows and calls your API, so one in
+another language would need the machines, not only a screen for each state. There is no protocol to follow for that. An app
+without React Native can of course use your API directly, as it does today.
 
 ## A React Native App
 
@@ -56,41 +60,78 @@ export function CancelOrder() {
 ```
 
 The components in [`examples/coffee-shop/flows`](../../examples/coffee-shop/flows/) are not written this way. They
-draw the shop's own design in HTML and CSS, so an app would need a second component for each of those Flows.
+draw the shop's own design in HTML and CSS, so the [app](../../examples/coffee-shop-native/README.md) has a second
+component for each of those Flows. It shares their definitions.
 
 ### Connecting
 
-The client needs three things that a browser has and React Native does not give it:
+The client needs some things that a browser has. React Native does not give you all of them:
 
-- **A `fetch` that streams and does not follow redirects.** React Native's own follows them, and would send the
-  user's token along to wherever they lead. AG-UI's client sends nothing there until you pass another `fetch`
-  and declare with `fetchHonorsManualRedirect` that it returns a redirect instead. `expo/fetch` is meant to do
-  both; check that yours does before you set the flag.
-- **`crypto.getRandomValues`.** AG-UI's client makes its ids with it, and throws without it. The package
-  `react-native-get-random-values` adds it. Import it before anything else.
-- **`TextDecoder`,** to read the stream. Whether you have it depends on your versions of React Native and Expo.
+- **An address and a credential for your API.** An app has no origin and usually no cookie, so the function that calls your
+  API gets the full address and a token, which it reads for each call. The token belongs in the device's secure storage.
+- **A `fetch` that streams and does not follow redirects**, when [an endpoint](agents.md) answers. React Native's own follows
+  them, and would send the user's token along to wherever they lead. `agUiAgent` sends nothing there until you pass another
+  `fetch` and declare with `fetchHonorsManualRedirect` that it returns a redirect instead. `expo/fetch` streams, and by its
+  source in Expo SDK 58 it returns the redirect on iOS and on Android. Check any other one before you set the flag.
+- **`crypto.getRandomValues`.** The client makes its ids with it, with or without a model. In an Expo app
+  `expo-crypto` has it, but does not install it as a global: a file `random-values.ts` does that, below. Without
+  Expo, the package `react-native-get-random-values` adds it when it is imported; Expo SDK 58 does not list that
+  package among the ones it supports. Either way, import it before anything else.
+- **`TextDecoder`,** to read the stream of an endpoint. Hermes has it in React Native 0.88, and earlier versions of Expo add it. With
+  another version, check that `typeof TextDecoder` is `'function'`.
+- **Newer functions of JavaScript that Hermes does not have**, such as `Array.prototype.toSorted` and `Array.fromAsync`.
+  IntentFlow does not use them, and a check of this repo keeps them out. Definitions, hydrators and handlers that you share
+  with a web page run on Hermes too, so do not call them there. `crypto.randomUUID` is missing in React Native as well.
+
+```ts ignore [random-values.ts]
+import { getRandomValues } from 'expo-crypto'
+
+if (typeof globalThis.crypto?.getRandomValues !== 'function') {
+  Object.defineProperty(globalThis, 'crypto', {
+    configurable: true,
+    value: { ...globalThis.crypto, getRandomValues },
+  })
+}
+```
 
 ```tsx ignore
-import 'react-native-get-random-values'
-import { createAgUiClient, FlowHost, IntentFlowProvider } from '@intentflow/react'
+import './random-values'
+import AsyncStorage from '@react-native-async-storage/async-storage'
+import { agUiAgent, createFlowClient, FlowHost, IntentFlowProvider } from '@intentflow/react'
 import { FlowContainer, OverlayHost, ThemeProvider } from '@intentflow/ui'
 import { fetch } from 'expo/fetch'
-import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { fallbacks } from './fallbacks'
 import { components } from './flows'
-import { getToken } from './session'
+import { createShopRegistry } from './flows/registry'
+import { getToken, userId } from './session'
 
-const client = createAgUiClient({
-  url: 'https://api.example.com/agent',
-  fetch: async (url, init) =>
-    fetch(url, {
-      ...init,
-      headers: { ...init.headers, authorization: `Bearer ${await getToken()}` },
-    }),
-  fetchHonorsManualRedirect: true,
+const url = 'https://shop.example.com'
+
+const client = createFlowClient({
+  // Hydrators and handlers call your API with the token of this moment
+  registry: createShopRegistry({ url, getToken }),
+  agent: agUiAgent({
+    url: `${url}/agent`,
+    headers: async () => ({ authorization: `Bearer ${await getToken()}` }),
+    // The answer of expo/fetch lacks parts of a Response that the client does not use
+    fetch: (address, init) => fetch(address, init) as unknown as Promise<Response>,
+    fetchHonorsManualRedirect: true,
+  }),
+  // The conversation and its Flows are there again at the next start
+  storage: AsyncStorage,
+  storageKey: `intentflow-${userId}`,
 })
 
 export function App() {
+  return (
+    <SafeAreaProvider>
+      <Flows />
+    </SafeAreaProvider>
+  )
+}
+
+function Flows() {
   return (
     <IntentFlowProvider
       client={client}
@@ -108,11 +149,18 @@ export function App() {
 }
 ```
 
-This sample is not compiled with the others, because Expo is not installed in this repo.
+These two samples are not compiled with the others. The app has the same in files that are:
+[`random-values.ts`](../../examples/coffee-shop-native/random-values.ts),
+[`index.ts`](../../examples/coffee-shop-native/index.ts), which imports it first,
+[`connection.ts`](../../examples/coffee-shop-native/screen/connection.ts),
+[`root.tsx`](../../examples/coffee-shop-native/screen/root.tsx) with the `SafeAreaProvider`, and
+[`app.tsx`](../../examples/coffee-shop-native/screen/app.tsx), which draws inline Flows in the conversation itself.
+
+Without a model, pass `matcher: keywordMatcher()` in place of the `agent`. The app then needs only your API.
 
 `OverlayHost` lets an overlay keep its state when another one below it closes. With `insets` it also keeps
-overlays clear of the system bars, which on Android nothing else does. `useSafeAreaInsets` needs the
-`SafeAreaProvider` of `react-native-safe-area-context` around the app.
+overlays clear of the system bars, which on Android nothing else does. `useSafeAreaInsets` works only below the
+`SafeAreaProvider`, so the two cannot be in the same component.
 
 Set `platform="native"`. The built-in fallbacks are HTML, which React Native cannot draw, so on `native` they
 draw nothing and warn in development. Bring your own, here in `fallbacks.tsx`:
@@ -142,11 +190,37 @@ export const fallbacks: FlowFallbacks = {
 }
 ```
 
-`unknown` matters more than on the web: a phone keeps an old version of the app long after the server has learned
-new Flows. [Versions](../protocol/overview.md#versions) says what else to keep in mind for old clients.
+`unknown` is for a Flow without a component in this app.
 
-Keep `client.threadId` in the device's storage and pass it as `threadId` at the next start. After a `sync`, the
-user finds the same Flows. [Reloads and Sync](../protocol/transport.md#reloads-and-sync) has the details.
+### What a Phone Changes
+
+- **The Flows run in the version of the app that is installed**, which can be months old. Your API has to go on accepting what
+  that version sends, and refuse what is no longer possible with a sentence for the user. A new Flow comes with an update of
+  the app.
+- **The system stops an app in the background.** With a `storage` the conversation is there again, its open Flows
+  included. A press whose answer never came shows as an error, and the next press has the same idempotency key. The
+  whole of it is in [After a Reload](../concepts/state-and-events.md#after-a-reload).
+- **What the storage keeps is on the device**, as text: messages and what the Flows show. Clear it when the user signs out, and
+  put the user's id in the `storageKey`.
+- **A Flow that shows something of your API gets old.** Give it an event that reads it again, such as the `REFRESH` of the
+  example's tracker, and send that when the app comes back to the front.
+
+### Metro
+
+Metro needs one setting. Without it `zod` leads to one build of Zod, `zod/mini` and `zod/v4/core` lead to another, and both
+are in your app. The same happens to RxJS. This is a `metro.config.js` for Expo:
+
+```js [metro.config.js]
+const { getDefaultConfig } = require('expo/metro-config')
+
+const config = getDefaultConfig(__dirname)
+config.resolver.unstable_resolveExportsFromPackageRoot = true
+
+module.exports = config
+```
+
+It takes half a megabyte off the coffee shop's bundle for iOS. The app's own
+[`metro.config.js`](../../examples/coffee-shop-native/metro.config.js) also fails the build when a second copy gets in.
 
 ### The Primitives
 
@@ -184,7 +258,7 @@ Native's guide to
 Inside that screen, everything above applies unchanged.
 
 What you take on is the JavaScript runtime and its size, React Native's upgrades, and a bridge between the two
-halves: the app gives the React side the session, and the React side tells the app when a Flow asks for
+halves: the app gives the React side the credential for your API, and the React side tells the app when a Flow asks for
 something native. IntentFlow has no code for this, and nobody has tried it with IntentFlow.
 
 ## A Web View
@@ -192,8 +266,7 @@ something native. IntentFlow has no code for this, and nobody has tried it with 
 Load your web app, or a page of it that holds only the conversation and the Flows, in a `WKWebView` or an Android
 `WebView`. It is the web client, so it needs no native package and is updated with your site.
 
-- **Sign-in** has to reach the page. A cookie on your own origin is the simplest;
-  [`resolveSession`](deployment.md#sessions) reads it from the request.
+- **Sign-in** has to reach the page. A cookie on your own origin is the simplest; it goes with each call of your API.
 - **The camera, sharing, biometrics and push** go through a bridge that you write. IntentFlow has no
   [platform actions](../reference/deferred.md).
 - **It looks and scrolls like a web page.** The keyboard, the back gesture and offline screens need care.
@@ -201,37 +274,19 @@ Load your web app, or a page of it that holds only the conversation and the Flow
 The web client was tested in Chromium and in WebKit, the engine that `WKWebView` uses, both on Linux and also in the
 size of a phone. It was not tried in Safari itself, nor in a web view of either system. Try this one on a device first.
 
-## A Client of Your Own
-
-There is no Swift or Kotlin package. The protocol is JSON over `POST` with server-sent events in the answer, and
-small enough to write a client for:
-
-1. [Writing a Client in Another Language](../protocol/overview.md#writing-a-client-in-another-language) lists what
-   a client must do and what it can leave out, with a complete one that uses no library.
-2. [Schemas for Other Languages](../protocol/messages.md#schemas-for-other-languages) shows how to get JSON
-   Schemas, from which you can generate the types.
-3. [Client Rules](../protocol/messages.md#client-rules) and
-   [Security Rules for Implementers](../protocol/overview.md#security-rules-for-implementers) are the parts to
-   check your client against.
-
-You then draw a view for each `intentId`. It gets `props`, `context`, `state` and the list of `events` the server
-will take, and sends one of those back, with the `revision` that was on the screen. Business rules stay on the server, so there are none to repeat in Swift.
-
-Without the state machine in the client, a tap shows its result after one round trip, because
-[prediction](../concepts/state-and-events.md#prediction) needs XState. Mark the Flow as busy until the run is
-over.
-
 ## What Was Tested
 
 | What | How far |
 |---|---|
-| `@intentflow/react` | Its source is checked for browser globals and `react-dom`. Tests run it in jsdom, not on React Native |
-| The setup under [Connecting](#connecting) | Never run. The redirect refusal and the missing `crypto.getRandomValues` were reproduced in Node with the installed packages |
+| `@intentflow/react` | Its source is checked for browser globals and `react-dom`. Its own tests run in jsdom. The tests of the [app](../../examples/coffee-shop-native/README.md#what-is-tested) run it on React Native's JavaScript in Node, against the shop's real API |
+| The runtime, the keyword matcher and the texts of IntentFlow on Hermes | In the iPhone simulator, with the app in Expo Go: an order was opened, changed and placed in words, and a question was answered. Their source is also checked for functions that Hermes lacks |
+| The setup under [Connecting](#connecting) | In the app's tests, in Node, with stand-ins for `expo/fetch`, `expo-crypto`, the safe area, the storage and the drawings. `index.ts`, which imports `random-values.ts` first, ran in the iPhone simulator with keywords, so without a model. That `expo/fetch` streams and returns a redirect was read in its source for iOS and Android, not run |
+| The bundle | Metro bundles the app for iOS and Android with Expo SDK 58: from the packages as they are published, and from their source. Neither has `react-dom` or a module of Node in it |
 | The React Native build of `@intentflow/ui` | Type-checked, and unit-tested with React Native 0.88's own JavaScript in Node, where the native side is replaced |
-| Layout, gestures, keyboard and screen readers on iOS and Android | Never |
+| Layout, gestures, keyboard and screen readers on iOS and Android | The app's screens were seen and pressed in the iPhone simulator. The keyboard on the screen, screen readers, a device and all of Android: never |
 | React Native inside a native app | Never |
 | The web client in a web view | Never |
-| A client in Swift or Kotlin | None exists |
 
-Run the native tests with `make test package=ui`. They are in
-[`packages/ui/src/native`](../../packages/ui/src/native/).
+Run the native tests with `make test package=ui` and `make test package=coffee-shop-native`, and Metro with
+`make build`, which builds the packages first. The tests are in [`packages/ui/src/native`](../../packages/ui/src/native/) and
+[`examples/coffee-shop-native`](../../examples/coffee-shop-native/).

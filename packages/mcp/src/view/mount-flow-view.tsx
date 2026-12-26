@@ -1,21 +1,37 @@
-import { flowErrorPayloadSchema, flowSnapshotSchema, SNAPSHOT_VERSION } from '@intentflow/core'
 import {
-  createFlowClient,
+  flowErrorPayloadSchema,
+  flowSnapshotSchema,
+  SNAPSHOT_VERSION,
+  type FlowDefinition,
+  type FlowSnapshot,
+} from '@intentflow/core'
+import {
   FlowHost,
   IntentFlowProvider,
+  useCollapsedFlows,
   useIntentFlow,
   type ClientRegistry,
   type FlowFallbacks,
+  type FlowHostContainerProps,
   type FlowHostProps,
 } from '@intentflow/react'
 import type { CallToolResult, Transport } from '@modelcontextprotocol/client'
 import { App, PostMessageTransport } from '@modelcontextprotocol/ext-apps'
-import type { ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode,
+} from 'react'
 import { createRoot } from 'react-dom/client'
-import { createBridgeTransport } from './bridge-transport.ts'
+import { FOR_MODEL_META_KEY, VIEW_META_KEY, viewMetaSchema } from '../ui-protocol.ts'
+import { isNotReplaced, startFlowSession, type FlowSession } from './flow-session.ts'
 import { applyHostContext } from './host-context.ts'
 
 export interface FlowViewOptions {
+  /** The definitions of the Flows, because their machines run in the view */
+  flows: readonly FlowDefinition[]
   /** The component of each Flow, the same one as on the web */
   registry: ClientRegistry
   /**
@@ -24,19 +40,36 @@ export interface FlowViewOptions {
    */
   container?: FlowHostProps['container']
   fallbacks?: FlowFallbacks
+  /**
+   * Shown above a Flow from the first time it collapses, by the Flow's `collapseOn`
+   *
+   * Without one, nothing collapses. Whether a view learns of a newer one depends on the host.
+   */
+  strip?: ComponentType<FlowViewStripProps>
   /** Where to render. Defaults to the element with the id `root`, or a new one in the body */
   element?: Element
   /** The way to the host. Defaults to the window that embeds this one */
   transport?: Transport
 }
 
+export interface FlowViewStripProps {
+  snapshot: FlowSnapshot
+  isCollapsed: boolean
+  onToggle: () => void
+}
+
 export interface FlowView {
   unmount: () => void
 }
 
-/** Shows the Flow that a tool call opened, inside the MCP host that made the call */
+/**
+ * Shows the Flow that a tool call opened, inside the MCP host that made the call
+ *
+ * The machine of the Flow runs here. Only a hydrator or a handler is asked of the MCP server, through the host.
+ */
 export function mountFlowView(options: FlowViewOptions): FlowView {
-  const { registry, container, fallbacks } = options
+  const { flows, registry, strip, fallbacks } = options
+  const container = strip ? withStrip(strip, options.container) : options.container
   const root = createRoot(options.element ?? findElement())
   // The version tells the host which snapshots this view reads
   const app = new App(
@@ -45,11 +78,10 @@ export function mountFlowView(options: FlowViewOptions): FlowView {
     // Left to itself, the app would report sizes for as long as the page lives
     { autoResize: false },
   )
-  const { transport, open } = createBridgeTransport(app)
-  const { client, receive } = createFlowClient(transport)
   let isConnected = false
-  let isOpen = false
   let isStopped = false
+  let result: CallToolResult | undefined
+  let session: FlowSession | undefined
   let stopResizing: (() => void) | undefined
 
   /** The connection may still fail or answer after the view is gone */
@@ -57,62 +89,57 @@ export function mountFlowView(options: FlowViewOptions): FlowView {
     if (!isStopped) root.render(content)
   }
 
+  /** Once there is a result, and the host has said what it can do and what it kept */
   function show(): void {
-    if (!isConnected || !isOpen) return
+    if (!isConnected || !result || isStopped) return
+    void session?.end()
+    session = undefined
+    if (result.isError) {
+      render(<CallFailure result={result} />)
+      return
+    }
+    const { structuredContent, _meta: hidden } = result
+    const { data: snapshot, error } = flowSnapshotSchema.safeParse(structuredContent)
+    const { data: meta } = viewMetaSchema.safeParse(hidden?.[VIEW_META_KEY])
+    session = snapshot && startFlowSession({ app, flows, snapshot, meta })
+    if (!session) {
+      const reason = snapshot ? `The view cannot read the Flow "${snapshot.intentId}"` : error
+      console.error('The tool result holds no Flow that this view can show', reason)
+      render(<Failure>This could not be shown.</Failure>)
+      return
+    }
+    const Flows = strip ? CollapsingFlows : OpenFlows
     render(
       <IntentFlowProvider
-        client={client}
+        client={session.client}
         registry={registry}
         platform="mcp"
         fallbacks={fallbacks}
-        // A conversation that is opened again brings the old result, and the Flow has moved on since
-        syncOnMount
       >
-        <OpenFlows container={container} />
+        <Flows session={session} container={container} />
       </IntentFlowProvider>,
     )
   }
 
-  function showResult(result: CallToolResult): void {
-    if (result.isError) {
-      const { data: error } = flowErrorPayloadSchema.safeParse(result.structuredContent)
-      render(<Failure>{error?.message ?? 'This could not be opened.'}</Failure>)
-      return
-    }
-    const { data: snapshot, error } = flowSnapshotSchema.safeParse(result.structuredContent)
-    if (!snapshot) {
-      console.error('The tool result holds no Flow that this view can read', error)
-      render(<Failure>This could not be shown.</Failure>)
-      return
-    }
-    open(snapshot, result)
-    receive({ type: 'flow', snapshot })
-    isOpen = true
-    show()
-  }
-
-  /** The model may have acted while the page was in the background, and nothing tells the view */
-  function refresh(): void {
-    if (isConnected && isOpen && document.visibilityState === 'visible') void client.sync()
-  }
-
-  function stop(): void {
+  async function stop(): Promise<void> {
     if (isStopped) return
     isStopped = true
     stopResizing?.()
-    document.removeEventListener('visibilitychange', refresh)
     root.unmount()
+    await session?.end()
   }
 
   // The host sends the result once, so all of this has to be in place before connecting
-  app.ontoolresult = showResult
+  app.ontoolresult = (given) => {
+    result = given
+    show()
+  }
   app.ontoolcancelled = () => render(<Notice>This was cancelled.</Notice>)
   app.onhostcontextchanged = applyHostContext
-  app.onteardown = () => {
-    stop()
+  app.onteardown = async () => {
+    await stop()
     return {}
   }
-  document.addEventListener('visibilitychange', refresh)
   render(<Notice>Loading</Notice>)
 
   app
@@ -131,21 +158,84 @@ export function mountFlowView(options: FlowViewOptions): FlowView {
 
   return {
     unmount() {
-      stop()
+      void stop()
       // A size that was measured before still goes out with the next frame
       requestAnimationFrame(() => void app.close())
     },
   }
 }
 
-function OpenFlows({ container }: Pick<FlowHostProps, 'container'>) {
+type CollapsedFlows = ReturnType<typeof useCollapsedFlows>
+
+const CollapsedFlowsContext = createContext<CollapsedFlows | undefined>(undefined)
+
+interface FlowsProps extends Pick<FlowHostProps, 'container'> {
+  session: FlowSession
+}
+
+const useSurroundings = ({ subscribe, getSurroundings }: FlowSession) =>
+  useSyncExternalStore(subscribe, getSurroundings)
+
+function CollapsingFlows(props: FlowsProps) {
+  const { feed } = useSurroundings(props.session)
+  const collapsedFlows = useCollapsedFlows({ feed })
+  return (
+    <CollapsedFlowsContext value={collapsedFlows}>
+      <OpenFlows {...props} />
+    </CollapsedFlowsContext>
+  )
+}
+
+/** Puts the strip inside the container, so that the containers of two Flows stay neighbours */
+function withStrip(
+  Strip: ComponentType<FlowViewStripProps>,
+  Container: FlowHostProps['container'],
+): ComponentType<FlowHostContainerProps> {
+  return function FlowWithStrip({ children, ...props }) {
+    const { instanceId } = props
+    const { flows } = useIntentFlow()
+    const { isCollapsed, hasStrip, toggle } = useContext(CollapsedFlowsContext)!
+    const snapshot = flows.find((flow) => flow.instanceId === instanceId)
+    const content = (
+      <>
+        {snapshot && hasStrip(instanceId) && (
+          <Strip
+            snapshot={snapshot}
+            isCollapsed={isCollapsed(instanceId)}
+            onToggle={() => toggle(instanceId)}
+          />
+        )}
+        <div id={instanceId} hidden={isCollapsed(instanceId)}>
+          {children}
+        </div>
+      </>
+    )
+    return Container ? <Container {...props}>{content}</Container> : content
+  }
+}
+
+function OpenFlows({ session, container }: FlowsProps) {
   const { flows, errors } = useIntentFlow()
+  const { replaced } = useSurroundings(session)
+  const isShown = isNotReplaced(flows, replaced)
   return (
     <>
       {errors[''] && <Failure>{errors[''].message}</Failure>}
-      {flows.length > 0 ? <FlowHost container={container} /> : <Notice>This has ended.</Notice>}
+      <FlowHost container={container} filter={isShown} />
+      {replaced.size > 0 && <Notice>There is a newer one below.</Notice>}
+      {flows.length === 0 && <Notice>This has ended.</Notice>}
     </>
   )
+}
+
+/** Shows nothing for what the model has to act on: it does so in the conversation */
+function CallFailure({ result: { structuredContent, _meta } }: { result: CallToolResult }) {
+  const { data: error } = flowErrorPayloadSchema.safeParse(structuredContent)
+  const isForModel =
+    _meta?.[FOR_MODEL_META_KEY] ??
+    // Where the host dropped the `_meta`
+    ['NEEDS_CLARIFICATION', 'INVALID_ENTITIES', 'INVALID_PAYLOAD'].includes(error?.code ?? '')
+  return isForModel ? null : <Failure>{error?.message ?? 'This could not be opened.'}</Failure>
 }
 
 function Notice({ children }: { children: ReactNode }) {

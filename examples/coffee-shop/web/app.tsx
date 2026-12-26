@@ -10,23 +10,34 @@ import { CloseButton } from '../components/close-button.tsx'
 import { ShopMark } from '../components/marks.tsx'
 import { components } from '../flows/index.ts'
 import type { Health } from '../server/app.ts'
+import { hasModel } from './agent.ts'
+import { useAsides } from './answers.ts'
 import { useComposer } from './composer.ts'
 import { Conversation } from './conversation.tsx'
 import { Inspector } from './inspector/inspector.tsx'
 import type { Recorder } from './inspector/recorder.ts'
+import { openAsides } from './kept-asides.ts'
 import { PromptBox } from './prompt-box.tsx'
 import { SuggestionList } from './suggestion-list.tsx'
 
 export interface AppProps {
   client: FlowClient
   recorder: Recorder
-  /** What answers on the server, when it said so */
+  /** Who answers, when the server said so */
   health?: Health
 }
 
+const unknownDescription = "keywords, because the shop's server does not answer"
+
 export function App({ client, recorder, health }: AppProps) {
   const [isInspecting, setIsInspecting] = useState(() => matchMedia('(min-width: 64rem)').matches)
-  const [composerState, composer] = useComposer(client)
+  const [asides, asideStore] = useAsides(client, openAsides)
+  const [composerState, composer] = useComposer(client, asideStore.noteStop)
+  const answeredBy = (
+    <p className="mode-note">
+      Answered by <Description text={health?.description ?? unknownDescription} />
+    </p>
+  )
   return (
     <IntentFlowProvider client={client} registry={components}>
       <div className="app" data-inspecting={isInspecting || undefined}>
@@ -47,21 +58,15 @@ export function App({ client, recorder, health }: AppProps) {
           </button>
         </header>
         <main>
-          <Conversation client={client} stoppedAt={composerState.stoppedAt}>
-            <SuggestionList
-              composer={composer}
-              state={composerState}
-              hasModel={health !== undefined && health.agent !== 'keywords'}
-            />
+          <Conversation asides={asides} onChoose={asideStore.choose}>
+            <SuggestionList composer={composer} state={composerState} hasModel={hasModel(health)} />
           </Conversation>
           <PromptBox composer={composer} state={composerState} />
-          {health && (
-            <p className="mode-note">
-              Answered by <Description text={health.description} />
-            </p>
-          )}
+          {answeredBy}
         </main>
         <aside id="inspector" aria-label="Under the Hood" hidden={!isInspecting}>
+          {/* A low window has no room for it below the conversation */}
+          {answeredBy}
           <Inspector recorder={recorder} />
         </aside>
       </div>

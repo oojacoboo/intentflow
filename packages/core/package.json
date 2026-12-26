@@ -1,7 +1,7 @@
 {
   "name": "@intentflow/core",
   "version": "0.1.0",
-  "description": "Definitions of Flows, the screens that answer an intent, with the state machine runtime and wire protocol of IntentFlow",
+  "description": "Definitions of Flows, the screens that answer an intent, with the runtime that holds and runs them, the matchers and A2UI",
   "keywords": [
     "agent",
     "ai",
@@ -22,7 +22,9 @@
     "dist",
     "src",
     "!src/**/*.test.*",
-    "!src/**/*.test-d.*"
+    "!src/**/*.test-d.*",
+    "!src/runtime/testing",
+    "!src/a2ui/fixtures"
   ],
   "type": "module",
   "sideEffects": false,
@@ -31,6 +33,16 @@
       "@intentflow/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./runtime": {
+      "@intentflow/source": "./src/runtime.ts",
+      "types": "./dist/runtime.d.ts",
+      "default": "./dist/runtime.js"
+    },
+    "./a2ui": {
+      "@intentflow/source": "./src/a2ui.ts",
+      "types": "./dist/a2ui.d.ts",
+      "default": "./dist/a2ui.js"
     },
     "./package.json": "./package.json"
   },
@@ -42,6 +54,8 @@
     "check-types": "tsc --noEmit"
   },
   "devDependencies": {
+    "ajv": "catalog:",
+    "ajv-formats": "catalog:",
     "xstate": "catalog:",
     "zod": "catalog:"
   },

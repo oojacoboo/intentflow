@@ -2,31 +2,40 @@
 import { createTestClient, FlowTestProvider } from '@intentflow/react/testing'
 import { act, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
-import { expect, test, vi } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import type { OrderStatus } from '../../../shop/order.ts'
 import { orderWith } from '../order.test.fixture.ts'
 import { TrackOrder } from './component.tsx'
 import { trackOrderFlow } from './definition.ts'
 
+/** `next` is what the shop answers after the first look at the order */
 function openTracking(status: OrderStatus, next: OrderStatus = status) {
+  let looks = 0
   const client = createTestClient({
     flow: trackOrderFlow,
+    session: { userId: 'alex' },
     props: { order: orderWith(status) },
     handlers: {
-      REFRESH: () => ({
-        props: { order: orderWith(next) },
-        event: { type: 'STATUS_CHANGED', status: next },
-      }),
+      REFRESH() {
+        looks += 1
+        const found = looks === 1 ? status : next
+        return {
+          props: { order: orderWith(found) },
+          event: { type: 'STATUS_CHANGED', status: found },
+        }
+      },
     },
-    predict: true,
   })
   render(
     <FlowTestProvider client={client}>
       <TrackOrder />
     </FlowTestProvider>,
   )
-  return client
+  return { client, countLooks: () => looks }
 }
+
+/** Waits for the look at the order that the card takes when it appears */
+const refreshButton = () => screen.findByRole('button', { name: 'Refresh' })
 
 const queryCancel = () => screen.queryByRole('button', { name: 'Cancel Order' })
 
@@ -36,13 +45,13 @@ test('an order can be cancelled until a refresh finds it ready', async () => {
     within(screen.getByRole('list', { name: 'Items' })).getByRole('listitem').textContent,
   ).toBe('2×\u00a0Latte, large$10.50')
   expect(queryCancel()).not.toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+  await userEvent.click(await refreshButton())
   expect(await screen.findByText('It is waiting for you at 12 Market Street.')).toBeDefined()
   expect(queryCancel()).toBeNull()
 })
 
 test('cancelling waits for the question, which can give focus back to the button', async () => {
-  const client = openTracking('received')
+  const { client } = openTracking('received')
   const button = queryCancel()!
   await userEvent.click(button)
   expect(client.getState().flows[0]?.state).toBe('cancelling')
@@ -55,13 +64,56 @@ test('cancelling waits for the question, which can give focus back to the button
 })
 
 test('the button beside Cancel Order takes focus once the order is cancelled', async () => {
-  const client = openTracking('received')
+  const { client } = openTracking('received')
   await userEvent.click(queryCancel()!)
   await act(() => client.raise('done.cancelled'))
   expect(queryCancel()).toBe(document.activeElement)
   await act(() => client.raise({ type: 'STATUS_CHANGED', status: 'cancelled' }))
   expect(queryCancel()).toBeNull()
   expect(screen.getByRole('button', { name: 'Order Again' })).toBe(document.activeElement)
+})
+
+function showPage(visibilityState: DocumentVisibilityState) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visibilityState)
+  act(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+  })
+}
+
+describe('an order that goes on while nobody looks', () => {
+  test('is looked up when the card appears, and when the page comes back to the front', async () => {
+    const { countLooks } = openTracking('preparing', 'ready')
+    await refreshButton()
+    expect(countLooks()).toBe(1)
+    showPage('hidden')
+    expect(countLooks()).toBe(1)
+    showPage('visible')
+    expect(await screen.findByText('It is waiting for you at 12 Market Street.')).toBeDefined()
+    expect(countLooks()).toBe(2)
+  })
+
+  test('is left alone once nothing can happen to it any more', () => {
+    const { countLooks } = openTracking('picked_up')
+    showPage('visible')
+    expect(countLooks()).toBe(0)
+  })
+})
+
+test('the extras stand under the drink', () => {
+  const order = orderWith('received')
+  const client = createTestClient({
+    flow: trackOrderFlow,
+    session: { userId: 'alex' },
+    props: {
+      order: { ...order, lines: [{ ...order.lines[0]!, extras: ['honey', 'extra-shot'] }] },
+    },
+  })
+  render(
+    <FlowTestProvider client={client}>
+      <TrackOrder />
+    </FlowTestProvider>,
+  )
+  expect(screen.getByText('with honey and extra shot')).toBeDefined()
 })
 
 test.each([
@@ -89,7 +141,7 @@ test('a cancelled order has the name struck through in place of the progress', (
 
 test('the button that refreshed keeps focus when the order turns out to be picked up', async () => {
   openTracking('ready', 'picked_up')
-  const button = screen.getByRole('button', { name: 'Refresh' })
+  const button = await refreshButton()
   await userEvent.click(button)
   expect(await screen.findByRole('button', { name: 'Order Again' })).toBe(button)
   expect(button).toBe(document.activeElement)
@@ -106,15 +158,15 @@ test.each([
 })
 
 test('a double click on Refresh does not order again', async () => {
-  const client = openTracking('ready', 'picked_up')
+  const { client } = openTracking('ready', 'picked_up')
   const invoke = vi.spyOn(client, 'invoke').mockResolvedValue()
-  await userEvent.dblClick(screen.getByRole('button', { name: 'Refresh' }))
+  await userEvent.dblClick(await refreshButton())
   expect(await screen.findByRole('button', { name: 'Order Again' })).toBeDefined()
   expect(invoke).not.toHaveBeenCalled()
 })
 
 test('the second click of a double click on Order Again comes too late to order twice', async () => {
-  const client = openTracking('cancelled')
+  const { client } = openTracking('cancelled')
   const invoke = vi.spyOn(client, 'invoke').mockResolvedValue()
   const orderAgain = await screen.findByRole('button', { name: 'Order Again' })
   await userEvent.click(orderAgain)

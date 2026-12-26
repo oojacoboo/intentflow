@@ -1,30 +1,78 @@
-import { clientMessageSchema, type FlowErrorPayload, type FlowSnapshot } from '@intentflow/core'
+import { flowSnapshotSchema, type FlowErrorPayload } from '@intentflow/core'
+import type { FlowRecord } from '@intentflow/core/runtime'
 import * as z from 'zod'
 
-/** The tool the rendered view calls; hosts hide it from the model */
-export const UI_EVENT_TOOL = 'flow_ui_event'
+/** The tool that the view calls; hosts hide it from the model */
+export const RUN_TOOL = 'flow_ui_run'
 
 /**
- * Key of a tool result's `_meta` that holds the view tokens, by instanceId
+ * Key of a tool result's `_meta` that holds what the view needs to run the Flow
  *
- * MCP Apps hosts pass `_meta` to the view and not to the model, so whoever sends a token back is the
- * view the user looks at.
+ * MCP Apps hosts pass `_meta` to the view and not to the model.
  */
-export const VIEW_TOKENS_META_KEY = 'ing.intentflow/viewTokens'
+export const VIEW_META_KEY = 'ing.intentflow/view'
 
-/** What the view sends: the tokens of the instances it shows, and one message of the Flow protocol */
-export const uiRequestSchema = z.object({
-  viewTokens: z.array(z.string().max(1000)).max(100).default([]),
-  // Advertised as any object, because JSON Schema has no words for what core checks here
-  message: z
-    .record(z.string(), z.unknown())
-    .transform((message): unknown => message)
-    .pipe(clientMessageSchema),
+/** Key of `_meta` on an error: whether it is written for the model, so that the view does not show it to the user */
+export const FOR_MODEL_META_KEY = 'ing.intentflow/forModel'
+
+/** Key of a call's `_meta` with which ChatGPT names the conversation */
+export const SESSION_META_KEY = 'openai/session'
+
+const object = z.record(z.string(), z.unknown())
+
+/** The engine reads the machine, and drops a record that its Flow does not know */
+const recordSchema = z
+  .looseObject({
+    instanceId: z.string(),
+    intentId: z.string(),
+    props: object,
+    status: z.enum(['active', 'done']),
+    answered: z.record(z.string(), z.int()),
+    openedAt: z.string(),
+  })
+  .transform((record) => record as unknown as FlowRecord)
+
+export const recordsSchema = z.array(recordSchema)
+
+export const viewMetaSchema = z.object({
+  /** What `flow_ui_run` asks for. The view keeps it in memory only */
+  token: z.string(),
+  /** The Flow that the call opened, and its children */
+  records: recordsSchema,
+  /** The events that have a handler, by intentId, for every Flow that the caller may use */
+  handles: z.record(z.string(), z.array(z.string())),
+  /** The intentIds of Flows whose handlers change nothing */
+  readOnly: z.array(z.string()),
+  /** Name of the MCP server. Views of different servers can share an origin */
+  server: z.string(),
+  /** The Flow that this one takes the place of */
+  replaces: z.string().optional(),
+  /** The conversation, where the host names it */
+  session: z.string().optional(),
 })
+export type ViewMeta = z.infer<typeof viewMetaSchema>
 
-/** What the view gets back as `structuredContent` */
-export interface UiAnswer {
-  /** Each instance that changed, as it is now; for a sync, every live one the view shows */
-  snapshots: FlowSnapshot[]
-  errors: FlowErrorPayload[]
-}
+/** What the view sends, besides its token */
+export const runRequestSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('hydrate'),
+    intentId: z.string(),
+    entities: object,
+    parent: z.optional(flowSnapshotSchema),
+  }),
+  z.object({
+    type: z.literal('handle'),
+    intentId: z.string(),
+    instanceId: z.string(),
+    parentInstanceId: z.string().optional(),
+    event: z.looseObject({ type: z.string() }),
+    props: object,
+    context: object,
+    state: z.union([z.string(), object]),
+    idempotencyKey: z.string(),
+  }),
+])
+export type RunRequest = z.input<typeof runRequestSchema>
+
+/** What the view gets back as `structuredContent`. The result is null when a handler answered nothing */
+export type RunAnswer = { result: object | null } | { error: FlowErrorPayload }

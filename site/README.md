@@ -1,8 +1,8 @@
 # The Website
 
 This folder builds <https://intentflow.ing>: the website at `/` and the documentation at `/docs/`. All of
-it is static and served by GitHub Pages. The coffee shop is not part of it: it runs on a developer's own
-computer, with `make start`.
+it is static and served by GitHub Pages. The coffee shop is not part of it: it needs its API, and runs on a
+developer's own computer, with `make start`.
 
 | Command             | What it does                                                                      |
 | ------------------- | --------------------------------------------------------------------------------- |
@@ -56,7 +56,7 @@ GitHub nor the site shows:
 
 ```md
 <!-- sample setup
-import { defineHydrator } from '@intentflow/server'
+import { defineHydrator } from '@intentflow/core/runtime'
 declare function findOrder(id: string): Promise<{ id: string }>
 -->
 ```

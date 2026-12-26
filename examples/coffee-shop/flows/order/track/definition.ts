@@ -35,6 +35,8 @@ export const trackOrderFlow = defineFlow({
     category: 'orders',
     // "Cancel" must mean the order here, never this card
     dismissable: false,
+    // A customer keeps looking at it
+    collapseOn: 'never',
   },
   entities: z.object({
     orderId: z.string().optional().describe('Order number; the latest order without one'),
@@ -59,7 +61,7 @@ export const trackOrderFlow = defineFlow({
       following: {
         always: { target: 'finished', guard: ({ context }) => isFinished(context.status) },
         on: {
-          // Only the server knows the status; its handler answers with STATUS_CHANGED
+          // Only the shop knows the status; the handler answers with STATUS_CHANGED
           REFRESH: { actions: assign({}) },
           STATUS_CHANGED: { actions: assign({ status: ({ event }) => event.status }) },
           CANCEL_ORDER: {

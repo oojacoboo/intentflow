@@ -1,7 +1,7 @@
 # Building Flows
 
 This guide builds one Flow from an empty folder to a screen you can click and tests you can run. The
-Flow is `order.cancel`: someone asks to cancel an order, the server finds the order, a dialog asks for
+Flow is `order.cancel`: someone asks to cancel an order, the page asks your API for the order, a dialog asks for
 confirmation, and the answer is either "cancelled" or the reason why it was too late.
 
 It is a shorter version of
@@ -10,27 +10,68 @@ It is a shorter version of
 
 | File | What is in it | Who loads it |
 |---|---|---|
-| `flows/order/cancel/definition.ts` | Entities, props, events and the state machine | Server and client |
-| `flows/order/cancel/server.ts` | The intent, the Flow's data, and what its events do | Server only |
-| `flows/order/cancel/component.tsx` | What the customer sees in each state | Client only |
-| `flows/order/cancel/index.ts` | Exports the definition and the component | Client only |
+| `flows/order/cancel/definition.ts` | Entities, props, events and the state machine | Every client |
+| `flows/order/cancel/registration.ts` | The intent, the Flow's data, and what its events do, over your API | Every client that runs the Flow |
+| `flows/order/cancel/component.tsx` | What the customer sees in each state | Clients with a screen |
+| `flows/order/cancel/index.ts` | Exports the definition and the component | The view for an MCP host, which needs no more |
 
-`index.ts` never exports `server.ts`. Whatever the client imports ends up in the browser bundle.
+`index.ts` leaves out `registration.ts`, so that the view for an MCP host does not bundle it. There, the MCP server has
+the registrations.
 
 If you have not run a Flow yet, start with [Getting Started](../getting-started.md). The packages are not on npm
-yet, so that page packs them from the repo and installs three of them in an app beside it. This guide adds the
+yet, so that page packs them from the repo and installs two of them in an app beside it. This guide adds the
 primitives, and what the tests need. In the app's folder:
 
 ```sh
-npm install ../intentflow/dist/intentflow-{core,server,react,ui}-0.1.0.tgz
+npm install ../intentflow/dist/intentflow-{core,react,ui}-0.1.0.tgz
 npm install --save-dev vitest jsdom \
   @testing-library/react @testing-library/dom @testing-library/user-event
 ```
 
-## The Shop Behind It
+## The API Behind It
 
-A Flow needs something to act on. This stand-in keeps orders in memory. Yours is your own database and
-payment provider. Save this as `shop.ts`:
+A Flow needs something to act on, and that is your API. This stand-in keeps orders in memory. It knows who asks, looks only
+among the orders of that customer, and refuses in words that a customer can read. Save it as `api.ts`:
+
+```ts [api.ts]
+import { Hono } from 'hono'
+
+interface StoredOrder {
+  id: string
+  customerId: string
+  status: 'received' | 'preparing' | 'ready' | 'cancelled'
+  /** In cents */
+  total: number
+  paidWith: string
+}
+
+export function createApi(orders: StoredOrder[]) {
+  // Read your own cookie or token here
+  const customerId = 'alex'
+  const find = (id: string) =>
+    orders.findLast((order) => order.customerId === customerId && (id === 'latest' || order.id === id))
+
+  return new Hono()
+    .get('/api/orders/:id', (c) => {
+      const order = find(c.req.param('id'))
+      return order ? c.json(order) : c.json({ message: 'We could not find that order.' }, 404)
+    })
+    .post('/api/orders/:id/cancellation', (c) => {
+      const order = find(c.req.param('id'))
+      if (!order) return c.json({ message: 'We could not find that order.' }, 404)
+      if (order.status === 'ready') {
+        const message = `Order ${order.id} is ready for pickup, so it can no longer be cancelled.`
+        return c.json({ message }, 409)
+      }
+      // One that is cancelled already stays so, and nothing is paid back twice
+      order.status = 'cancelled'
+      return c.json(order)
+    })
+}
+```
+
+And this is the client of that API, which the page, a test and an MCP server can all use. It tells a refusal of the shop
+from a request that failed. Save it as `shop.ts`:
 
 ```ts [shop.ts]
 import * as z from 'zod'
@@ -49,33 +90,23 @@ export class ShopError extends Error {}
 
 export type Shop = ReturnType<typeof createShop>
 
-export function createShop(orders: (Order & { customerId: string })[]) {
-  const refunds = new Map<string, Order>()
-  const find = (customerId: string, orderId?: string) =>
-    orders.findLast(
-      (order) => order.customerId === customerId && (orderId === undefined || order.id === orderId),
-    )
-
+/** `fetch` is there for tests, and for a client that sends its own token */
+export function createShop({
+  url = '',
+  fetch = (input: string, init: RequestInit) => globalThis.fetch(input, init),
+} = {}) {
+  async function request(path: string, init: RequestInit): Promise<Order> {
+    const response = await fetch(`${url}/api${path}`, init)
+    if (response.status >= 500) throw new Error(`${path} answered with ${response.status}`)
+    const answer: unknown = await response.json()
+    if (response.ok) return orderSchema.parse(answer)
+    throw new ShopError(z.object({ message: z.string() }).parse(answer).message)
+  }
   return {
-    async findOrder(customerId: string, orderId?: string): Promise<Order | undefined> {
-      const order = find(customerId, orderId)
-      return order && orderSchema.parse(order)
-    },
-
-    /** Pays the money back once for each key, however often it is called */
-    async cancelOrder(customerId: string, orderId: string, idempotencyKey: string): Promise<Order> {
-      const refunded = refunds.get(idempotencyKey)
-      if (refunded) return refunded
-      const order = find(customerId, orderId)
-      if (!order) throw new ShopError(`You have no order ${orderId}.`)
-      if (order.status === 'ready') {
-        throw new ShopError(`Order ${orderId} is ready for pickup, so it can no longer be cancelled.`)
-      }
-      order.status = 'cancelled'
-      const cancelled = orderSchema.parse(order)
-      refunds.set(idempotencyKey, cancelled)
-      return cancelled
-    },
+    findOrder: (orderId = 'latest', signal?: AbortSignal) =>
+      request(`/orders/${encodeURIComponent(orderId)}`, { signal }),
+    cancelOrder: (orderId: string, signal?: AbortSignal) =>
+      request(`/orders/${encodeURIComponent(orderId)}/cancellation`, { method: 'POST', signal }),
   }
 }
 ```
@@ -85,9 +116,9 @@ export function createShop(orders: (Order & { customerId: string })[]) {
 Decide four things, in this order:
 
 1. **Entities**: what someone can say when they ask. Here an order number, or nothing.
-2. **Props** (`schema`): what the screen needs. Here the whole order. The server fills them in; a caller
-   or a model never does.
-3. **Events**: what the user can do (`events`), and what only the server may report (`internalEvents`).
+2. **Props** (`schema`): what the screen needs. Here the whole order. Your API has the data; a caller
+   or a model never supplies it.
+3. **Events**: what the user can do (`events`), and what only a handler may report (`internalEvents`).
 4. **States**: what the user can be looking at.
 
 Save this as `flows/order/cancel/definition.ts`:
@@ -158,21 +189,25 @@ field. TypeScript checks that the machine takes the props and the declared event
 
 ### Rules That Bite
 
-**The definition is pure.** The machine runs on the server, and again in the browser when the client
-[predicts](../concepts/state-and-events.md#prediction) an event. Guards, `assign` actions and the context factory may
-use only the context and the event: no clock, no random values, no requests. Work happens in a handler,
-on the server. `defineFlow` refuses `invoke` and `after`, because no actor or timer would run them.
+**Some names are taken.** An entity, or a field of an event, cannot be called `unmatched` or `confidence`. A model says with
+these how well its request fits. An entity cannot be called `replaces` either, which names the open Flow that a new one
+takes the place of. `createRegistry` refuses a Flow that uses them.
 
-**Context, props and output are JSON.** They are stored and sent as they are. Use `z.iso.datetime()` for
+**The definition is pure.** Guards, `assign` actions and the context factory may use only the context and the event: no
+clock, no random values, no requests. The same machine runs again from what was kept after a reload, in tests, and in the
+MCP server. Work happens in a handler. `defineFlow` refuses `invoke` and `after`, because no actor or timer would run them.
+
+**Context, props and output are JSON.** They are kept and passed on as they are. Use `z.iso.datetime()` for
 a time, `z.int()` in cents for money, arrays for sets. `defineFlow` refuses a schema with a `z.date()`,
 a `z.map()` or a transform. A context that JSON cannot hold fails with `INTERNAL_ERROR` when the Flow
 runs, because a machine's context has no schema to check beforehand.
 
-**The user can read all of it.** The client gets every prop and the whole context. A secret belongs in
+**The user can read all of it.** The props and the whole context are in their browser. A secret belongs in
 neither.
 
-**A client may only send what is in `events`.** `CANCELLED` is an internal event, so nobody can claim
-from the browser that an order was cancelled. The server refuses it with `INVALID_EVENT`.
+**A component and a model may only send what is in `events`.** `CANCELLED` is an internal event, so only your handler can
+say that an order was cancelled. That keeps the screen right. It protects nothing, because the user can change the page:
+your API decides whether the order is cancelled.
 
 **Every declared event needs a transition.** One that only wakes a handler takes an empty action:
 `REFRESH: { actions: assign({}) }`.
@@ -184,19 +219,19 @@ A parent Flow receives it with [`done.cancelled`](../concepts/state-and-events.m
 **A final state ends the Flow.** Nothing can be sent to it any more. That is why `refused` is not final:
 when another Flow opened this one, the end would close the dialog before the reason is read.
 
-## 2. The Server Part
+## 2. The Registration
 
-Three parts belong to the definition, and all three are typed by it. Save this as `flows/order/cancel/server.ts`:
+Three parts belong to the definition, and all three are typed by it. Save this as
+`flows/order/cancel/registration.ts`:
 
-```ts [flows/order/cancel/server.ts]
-import { FlowError, type Session } from '@intentflow/core'
+```ts [flows/order/cancel/registration.ts]
 import {
   defineEventHandlers,
   defineHydrator,
   defineIntent,
   HydrationError,
   type FlowRegistration,
-} from '@intentflow/server'
+} from '@intentflow/core/runtime'
 import { ShopError, type Shop } from '../../../shop.ts'
 import { cancelOrderFlow } from './definition.ts'
 
@@ -214,10 +249,13 @@ export const cancelOrder = (shop: Shop): FlowRegistration => ({
   // What was asked for becomes complete props
   hydrator: defineHydrator({
     flow: cancelOrderFlow,
-    async hydrate({ entities, session }) {
-      const order = await shop.findOrder(customerIdOf(session), entities.orderId)
-      if (!order) throw new HydrationError('I could not find that order.')
-      return { order }
+    async hydrate({ entities, signal }) {
+      try {
+        return { order: await shop.findOrder(entities.orderId, signal) }
+      } catch (error) {
+        // The user reads the words of the shop. Anything else is a general message
+        throw error instanceof ShopError ? new HydrationError(error.message) : error
+      }
     },
   }),
 
@@ -225,9 +263,9 @@ export const cancelOrder = (shop: Shop): FlowRegistration => ({
   handlers: defineEventHandlers({
     flow: cancelOrderFlow,
     handlers: {
-      async CONFIRM({ props, session, idempotencyKey }) {
+      async CONFIRM({ props, signal }) {
         try {
-          await shop.cancelOrder(customerIdOf(session), props.order.id, idempotencyKey)
+          await shop.cancelOrder(props.order.id, signal)
         } catch (error) {
           // A refusal is a state of the Flow; anything else takes the event back
           if (!(error instanceof ShopError)) throw error
@@ -238,35 +276,37 @@ export const cancelOrder = (shop: Shop): FlowRegistration => ({
     },
   }),
 })
-
-function customerIdOf({ userId }: Session): string {
-  if (!userId) throw new FlowError('AUTH_REQUIRED', 'Please sign in to continue.')
-  return userId
-}
 ```
 
 `KEEP` has no handler. It changes nothing outside the Flow, so the machine is enough.
 
 ### Rules That Bite
 
-**Check ownership in the hydrator and in the handler.** `entities` come from a model or a client, so
-`orderId` can be anybody's. `shop.findOrder` looks only among the customer's own orders.
+**Say what the Flow has and what it cannot do.** A model compares a request with the entities, the
+description, the `capabilities` and the `limitations`. What fits nowhere is not dropped: the user is asked first. So
+describe what the entities can hold, and what is so in any case ("Every order is to go"), or the model
+asks about that too. See [When a Request Does Not Fit](ai-orchestration.md#when-a-request-does-not-fit).
 
-**Pass `idempotencyKey` to whatever costs money.** A request to a payment provider can succeed and its answer
-still get lost, so the handler, or the provider's own library, tries again. With the same key it pays back once.
-The server makes the key from the instance, the event and its `eventId`; the next click has another one. Do not
-use the `eventId` alone: the client chooses it.
+**No secret and no database.** This file is in the page's bundle. It calls your API, and the API checks who asks and
+whether the order is theirs. `entities` come from a model or a user, so `orderId` can be anybody's.
+
+**Pass `idempotencyKey` to your API with whatever must not happen twice.** Cancelling an order twice is the same as once,
+so this Flow does not need it. An order, a payment or a message does: a request can succeed and its answer still get
+lost, and then the user presses again. That press has the same key, so your API can give the first answer again. [Your
+API](your-api.md#3-take-an-idempotency-key) says how.
 
 **An expected refusal is an event; a surprise is a thrown error.** When a handler throws, the Flow goes
-back to the state before the event and the client gets the error. A `FlowError` keeps its code and
+back to the state before the event and the component gets the error. A `FlowError` keeps its code and
 message. Anything else reaches the user as a general message with the code `MUTATION_FAILED`, and the
-original goes to `onError` of the Flow server.
+original goes to `onError` of the client. It matters for the key as well: a refusal that is returned counts as an answer,
+and the next try has a new key.
 
 **A handler has a time limit.** After `handlerTimeoutMs` (60 seconds by default) the event fails with
-`TIMEOUT` and the Flow goes back. Until then nothing can change the instance, not even closing it. Give
-calls that may hang the `signal` that handlers and hydrators receive. The work may have succeeded all the
-same, and a second click has a new `idempotencyKey`, so look for an earlier result first where doing it
-twice would hurt.
+`TIMEOUT` and the Flow goes back. Until then the user can still do what needs no handler, but the Flow does not close and
+no other handler of it starts. Give calls that may hang the `signal` that handlers and hydrators receive.
+
+**Put nothing into the props that differs each time**, such as the time of now, unless it is meant. Over MCP the Flow is
+made anew for each call, and a user who agreed to other props is asked again.
 
 **A handler must not wait for its own Flow.** Do not `await` something that changes the same instance. To
 lead on to another Flow, end in a final state with a [follow-up](../concepts/state-and-events.md#follow-ups).
@@ -276,7 +316,7 @@ current ones, and `undefined` means "not changed":
 
 <!-- sample setup
 import { defineFlow, type EventUnion } from '@intentflow/core'
-import { defineEventHandlers } from '@intentflow/server'
+import { defineEventHandlers } from '@intentflow/core/runtime'
 import { assign, setup } from 'xstate'
 import * as z from 'zod'
 import { orderSchema, type Order } from './shop.ts'
@@ -385,12 +425,12 @@ export function CancelOrder() {
 
 - Ask the Flow what is possible, not yourself: `can('KEEP')` is true only while the machine takes the
   event.
-- Tag the states that wait for the server (`busy` here) and disable or spin on the tag. A second click on
-  a button that stays enabled reaches the server as a second event, which refuses it.
+- Tag the states that wait for your API (`busy` here) and disable or spin on the tag. A second click on
+  a button that stays enabled is a second event, which the machine does not take.
 - Show `useFlowError()`. It is how the user learns that a handler failed.
 - `@intentflow/ui` is optional. Any React component can call the hooks.
 
-The client needs the definition and the component, so `flows/order/cancel/index.ts` exports both:
+`flows/order/cancel/index.ts` exports what a view needs:
 
 ```ts [flows/order/cancel/index.ts]
 export { CancelOrder } from './component.tsx'
@@ -399,65 +439,54 @@ export { cancelOrderFlow, type CancelOrderFlow } from './definition.ts'
 
 ## 4. Test It
 
-A Flow is tested in two halves. The server half runs the real Flow server, with your shop behind it.
-Save this as `flows/order/cancel/server.test.ts`:
+A Flow is tested in two halves. The first runs the real client with your registration, and your API behind it in the same
+process. Save this as `flows/order/cancel/registration.test.ts`:
 
-```ts [flows/order/cancel/server.test.ts]
-import type { FlowSnapshot } from '@intentflow/core'
-import { createFlowServer, createRegistry, type FlowOutput } from '@intentflow/server'
+```ts [flows/order/cancel/registration.test.ts]
+import { createFlowClient, createRegistry, keywordMatcher } from '@intentflow/core/runtime'
 import { expect, test } from 'vitest'
+import { createApi } from '../../../api.ts'
 import { createShop } from '../../../shop.ts'
-import { cancelOrder } from './server.ts'
-
-const session = { userId: 'alex' }
-const threadId = 'thread-1'
+import { cancelOrder } from './registration.ts'
 
 function openShop(status: 'received' | 'ready') {
-  const shop = createShop([
-    { id: '1001', customerId: 'alex', status, total: 1050, paidWith: 'Visa ending 4242' },
-  ])
-  const registry = createRegistry({ name: 'shop', version: '1.0.0', flows: [cancelOrder(shop)] })
-  return { shop, flows: createFlowServer({ registry }) }
-}
-
-async function lastSnapshot(outputs: AsyncIterable<FlowOutput>): Promise<FlowSnapshot> {
-  let last: FlowSnapshot | undefined
-  for await (const output of outputs) if (output.type === 'flow') last = output.snapshot
-  if (!last) throw new Error('No Flow came back')
-  return last
+  const order = { id: '1001', customerId: 'alex', status, total: 1050, paidWith: 'Visa ending 4242' }
+  const api = createApi([order])
+  const shop = createShop({
+    url: 'http://shop',
+    fetch: async (input, init) => api.fetch(new Request(input, init)),
+  })
+  const client = createFlowClient({
+    registry: createRegistry({ name: 'shop', version: '1.0.0', flows: [cancelOrder(shop)] }),
+    matcher: keywordMatcher(),
+    session: { userId: 'alex' },
+  })
+  return { order, client, flow: () => client.getState().flows[0]! }
 }
 
 test('cancels the latest order after asking', async () => {
-  const { shop, flows } = openShop('received')
-  const question = await lastSnapshot(flows.prompt({ text: 'Cancel my order', session, threadId }))
-  expect(question).toMatchObject({ intentId: 'order.cancel', state: 'confirming' })
+  const { order, client, flow } = openShop('received')
+  await client.prompt('Cancel my order')
+  expect(flow()).toMatchObject({ intentId: 'order.cancel', state: 'confirming' })
+  expect(order.status).toBe('received')
 
-  const { instanceId } = question
-  const event = { type: 'CONFIRM' }
-  const answer = await lastSnapshot(
-    flows.send({ instanceId, event, eventId: 'click-1', session, threadId }),
-  )
-  expect(answer).toMatchObject({ state: 'cancelled', output: { orderId: '1001' } })
-  expect(await shop.findOrder('alex')).toMatchObject({ status: 'cancelled' })
+  expect(await client.send(flow().instanceId, 'CONFIRM')).toBe(true)
+  expect(flow()).toMatchObject({ state: 'cancelled', output: { orderId: '1001' } })
+  expect(order.status).toBe('cancelled')
 })
 
 test('an order that is ready is refused with the reason', async () => {
-  const { flows } = openShop('ready')
-  const { instanceId } = await lastSnapshot(
-    flows.invoke({ intentId: 'order.cancel', session, threadId }),
-  )
-  const event = { type: 'CONFIRM' }
-  const answer = await lastSnapshot(
-    flows.send({ instanceId, event, eventId: 'click-1', session, threadId }),
-  )
-  expect(answer).toMatchObject({
+  const { client, flow } = openShop('ready')
+  await client.invoke('order.cancel')
+  await client.send(flow().instanceId, 'CONFIRM')
+  expect(flow()).toMatchObject({
     state: 'refused',
     context: { refusal: 'Order 1001 is ready for pickup, so it can no longer be cancelled.' },
   })
 })
 ```
 
-The component half runs the Flow in memory, with a stand-in for the handler. Save this as
+The second half is the component, with a stand-in for the handler. Save this as
 `flows/order/cancel/component.test.tsx`:
 
 ```tsx [flows/order/cancel/component.test.tsx]
@@ -477,6 +506,7 @@ test('confirming cancels and says where the money goes', async () => {
   render(
     <FlowTestProvider
       flow={cancelOrderFlow}
+      session={{ userId: 'alex' }}
       props={{ order }}
       handlers={{ CONFIRM: () => ({ event: { type: 'CANCELLED' } }) }}
     >
@@ -493,50 +523,49 @@ test('confirming cancels and says where the money goes', async () => {
 
 ## 5. Register and Render It
 
-On the server, the registration goes into a registry, and one handler serves every Flow in it. Save this as `server.ts`, in
-place of the one from Getting Started. To keep that page's Flow as well, import its `placeOrder` and add it to `flows`:
+The server has nothing of IntentFlow. It serves your API, here in `server.ts`, in place of the one from Getting Started:
 
 ```ts [server.ts]
 import { serve } from '@hono/node-server'
-import { createAgentHandler, createFlowServer, createRegistry } from '@intentflow/server'
-import { cancelOrder } from './flows/order/cancel/server.ts'
-import { createShop } from './shop.ts'
+import { createApi } from './api.ts'
 
-const shop = createShop([
+const api = createApi([
   { id: '1001', customerId: 'alex', status: 'received', total: 1050, paidWith: 'Visa ending 4242' },
 ])
 
-const flows = createFlowServer({
-  registry: createRegistry({ name: 'coffee-shop', version: '1.0.0', flows: [cancelOrder(shop)] }),
-})
-
-/** `(request: Request) => Promise<Response>` */
-export const handler = createAgentHandler(flows, {
-  // Read your own cookie or token here
-  resolveSession: () => ({ userId: 'alex' }),
-})
-
-serve({ fetch: handler, port: 4000 }, ({ port }) => {
-  console.log(`Flow server on http://localhost:${port}`)
+serve({ fetch: api.fetch, port: 4000 }, ({ port }) => {
+  console.log(`API on http://localhost:${port}`)
 })
 ```
 
-In the browser, the client registry says which component renders which Flow, and the definition lets the
-client show the result of a click before the server answers. Save this as `app.tsx`:
+In the page, the registration goes into a registry, and the client gets that. The component registry says which component
+renders which Flow. Save this as `app.tsx`:
 
 ```tsx [app.tsx]
+import { createRegistry, keywordMatcher } from '@intentflow/core/runtime'
 import {
-  createAgUiClient,
   createClientRegistry,
+  createFlowClient,
   FlowHost,
   IntentFlowProvider,
   useIntentFlow,
 } from '@intentflow/react'
 import { FlowContainer } from '@intentflow/ui'
-import { CancelOrder, cancelOrderFlow } from './flows/order/cancel/index.ts'
+import { CancelOrder } from './flows/order/cancel/index.ts'
+import { cancelOrder } from './flows/order/cancel/registration.ts'
+import { createShop } from './shop.ts'
 
-const client = createAgUiClient({ url: '/agent', flows: [cancelOrderFlow] })
-const registry = createClientRegistry({ 'order.cancel': CancelOrder })
+const client = createFlowClient({
+  registry: createRegistry({
+    name: 'coffee-shop',
+    version: '1.0.0',
+    flows: [cancelOrder(createShop())],
+  }),
+  matcher: keywordMatcher(),
+  // Who your page says is signed in. Your API finds out by itself
+  session: { userId: 'alex' },
+})
+const components = createClientRegistry({ 'order.cancel': CancelOrder })
 
 function Ask() {
   const { prompt, isAnswering } = useIntentFlow()
@@ -549,7 +578,7 @@ function Ask() {
 
 export function App() {
   return (
-    <IntentFlowProvider client={client} registry={registry}>
+    <IntentFlowProvider client={client} registry={components}>
       <Ask />
       <FlowHost container={FlowContainer} />
     </IntentFlowProvider>
@@ -569,7 +598,7 @@ createRoot(document.querySelector('#root')!).render(<App />)
 Run `node server.ts`, and `npx vite` in a second terminal, and open the address it prints. **Cancel My Order** opens a dialog
 that asks "Cancel Order 1001?". Press **Cancel Order** in it, and it says that $10.50 goes back to Visa ending 4242.
 
-[Deployment](deployment.md) shows how to serve `handler` on other runtimes.
+[Deployment](deployment.md) says what changes when others use it.
 
 ## Adding a Flow to the Example App
 
@@ -577,12 +606,15 @@ To try a Flow of your own inside a working app, put it in a clone of the repo:
 
 1. Make `examples/coffee-shop/flows/<domain>/<action>/` with the four files. `flows/order/cancel` is
    the smallest one there, and `flows/menu/browse` needs no event handlers. The shop's own buttons, cards and lists are in `components/`.
-2. Add the server part to `server/registry.ts`.
-3. Add the definition and the component to `flows/index.ts`.
+   What the Flow needs of the shop goes into `server/api.ts` and `shop/client.ts`.
+2. Add the registration to `flows/registry.ts`.
+3. Add the definition and the component to `flows/index.ts`. Make a component for React Native in
+   `examples/coffee-shop-native/flows/` too, and add it to the `index.ts` there; a test fails without one.
 4. Add a prompt for it to `server/matching.test.ts`.
 
 ```sh
 make init    # once; choose "In the Browser" when it asks
 make start   # the app on http://localhost:4100
 make test package=coffee-shop
+make test package=coffee-shop-native
 ```

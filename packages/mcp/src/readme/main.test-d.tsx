@@ -6,7 +6,7 @@ import {
   useFlowProps,
   useFlowState,
 } from '@intentflow/react'
-import type { bookingFlow } from './flows.test-d.ts'
+import { bookingFlow } from './booking-flow.test-d.ts'
 
 function Booking() {
   const { guests, table } = useFlowProps<typeof bookingFlow>()
@@ -26,4 +26,7 @@ function Booking() {
   )
 }
 
-mountFlowView({ registry: createClientRegistry({ 'table.book': Booking }) })
+mountFlowView({
+  flows: [bookingFlow],
+  registry: createClientRegistry({ 'table.book': Booking }),
+})

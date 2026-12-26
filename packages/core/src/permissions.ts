@@ -11,7 +11,11 @@ export interface FlowPermissions {
   features?: string[]
 }
 
-/** The caller, as the application's server resolved it. Never built from client input */
+/**
+ * The user, as the application knows them
+ *
+ * It decides which Flows are offered. It hides and protects nothing in a page, so the API checks again.
+ */
 export interface Session {
   userId?: string
   roles?: string[]

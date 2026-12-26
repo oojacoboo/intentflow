@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { CoffeeShop, expect, picture, test } from './coffee-shop.ts'
+import { expect, picture, test } from './coffee-shop.ts'
 
 const take = async (page: Page, project: string, state: string) => {
   await page.waitForTimeout(400)
@@ -13,7 +13,9 @@ test(
   'a request in several steps ends in an order that the visitor places',
   { tag: '@mobile' },
   async ({ shop, page }, { project }) => {
-    await expect(page.getByText('Answered by a script that stands in for a model')).toBeVisible()
+    await expect(
+      page.getByRole('main').getByText('Answered by a script that stands in for a model'),
+    ).toBeVisible()
     await take(page, project.name, '01-start')
 
     await page.getByRole('button', { name: 'Order My Usual, but Large' }).click()
@@ -29,15 +31,18 @@ test(
     })
     await take(page, project.name, '02-order')
 
-    await order.getByRole('button', { name: /^Place Order/ }).click()
-    await expect(order.getByRole('heading', { name: /^Order \d+ Was Placed$/ })).toBeVisible()
-
-    if (await shop.inspector.isHidden()) await shop.inspectorToggle.click()
+    const isNarrow = await shop.inspector.isHidden()
+    if (isNarrow) await shop.inspectorToggle.click()
     const calls = shop.inspector.getByRole('list', { name: 'Tool Calls' }).getByRole('listitem')
     await expect(calls).toHaveText([/find_usual_order\s*Done/, /order_place\s*Done/])
     await calls.first().getByText('find_usual_order').click()
     await expect(calls.first().locator('pre').last()).toContainText('"item": "cappuccino"')
+    await expect(shop.inspector).toContainText('Asked for find_usual_order, order_place')
     await take(page, project.name, '03-inspector')
+    if (isNarrow) await shop.inspectorToggle.click()
+
+    await order.getByRole('button', { name: /^Place Order/ }).click()
+    await expect(order.getByRole('heading', { name: /^Order \d+ Was Placed$/ })).toBeVisible()
   },
 )
 
@@ -102,12 +107,8 @@ test(
     await shop.say('Tell me about your coffee')
     await expect(shop.conversation.getByText(/Our coffee comes from/)).toBeVisible()
     const small = order.getByRole('button', { name: 'Small Latte' })
-    const answered = page.waitForResponse(
-      (response) => response.request().postData()?.includes('CHANGE_SIZE') === true,
-    )
     // With the key, as the order moves up while the answer grows and Playwright clicks only what stands still
     await small.press('Enter')
-    await (await answered).finished()
     await expect(shop.conversation).toHaveAttribute('aria-busy', 'true')
     await expect(small).toHaveAttribute('aria-pressed', 'true')
     await expect(order.getByRole('button', { name: 'Place Order: $4.25' })).toBeVisible()
@@ -175,36 +176,47 @@ test(
   },
 )
 
-test(
-  'an order that was changed in another tab shows how it is, and takes a second press',
-  { tag: '@mobile' },
-  async ({ shop, page }, { project }) => {
-    await shop.say('Order a large latte')
-    const order = shop.flow('Place Order')
-    await expect(shop.conversation).toHaveAttribute('aria-busy', 'false')
+test('a request that the shop cannot meet is a question, and an answer opens the order', async ({
+  shop,
+  page,
+}, { project }) => {
+  await shop.say('A cappuccino with cinnamon, please')
+  const choices = shop.conversation.getByRole('list', { name: 'Choices' })
+  await expect(choices.getByRole('button')).toHaveText([
+    'With Caramel Syrup',
+    'With Vanilla Syrup',
+    'With a Cinnamon Roll',
+  ])
+  await expect(shop.conversation.getByRole('article')).toHaveCount(0)
+  await expect(page.getByPlaceholder('Or say it in your own words')).toBeVisible()
+  await expect(shop.conversation).toHaveAttribute('aria-busy', 'false')
 
-    // Has the session storage of this one, as a duplicated tab does, and with it the conversation
-    const opened = page.waitForEvent('popup')
-    await page.evaluate(() => {
-      open(location.href)
-    })
-    const otherTab = new CoffeeShop(await opened)
-    const changed = otherTab.page.waitForResponse(
-      (response) => response.request().postData()?.includes('CHANGE_QUANTITY') === true,
-    )
-    await otherTab.flow('Place Order').getByRole('button', { name: 'One More Latte' }).click()
-    await (await changed).finished()
-    expect(otherTab.problems).toEqual([])
-    await otherTab.page.close()
+  await take(page, project.name, '07-question')
 
-    await order.getByRole('button', { name: 'Place Order: $5.25' }).click()
-    const refusal = order.getByRole('alert')
-    await expect(refusal).toHaveText('This changed in the meantime. Please check it and try again.')
-    await expect(refusal).toBeInViewport({ ratio: 1 })
-    await expect(shop.conversation.getByText(/in the meantime/)).toHaveCount(1)
-    await take(page, project.name, '07-changed')
-    await order.getByRole('button', { name: 'Place Order: $10.50' }).click()
-    await expect(order.getByRole('heading', { name: /^Order \d+ Was Placed$/ })).toBeVisible()
-    await expect(refusal).toHaveCount(0)
-  },
-)
+  const requests = shop.watchRequests()
+  await choices.getByRole('button', { name: 'With Vanilla Syrup' }).click()
+  await expect(
+    shop.flow('Place Order').getByRole('button', { name: 'Cappuccino Extras: Vanilla Syrup' }),
+  ).toBeVisible()
+  expect(requests).toEqual(['GET /api/customer'])
+  expect((await shop.feed()).slice(-2)).toEqual(['With Vanilla Syrup', '[Place Order]'])
+  await page.getByText('We do not have cinnamon').evaluate((said) => said.scrollIntoView())
+  await take(page, project.name, '08-question-answered')
+})
+
+test('the endpoint answers one step, and leaves the tools of the page to the page', async ({
+  shop,
+  page,
+}) => {
+  const bodies: string[] = []
+  page.on('response', (response) => {
+    if (new URL(response.url()).pathname !== '/agent') return
+    void response.text().then((text) => bodies.push(text))
+  })
+  await shop.say('Order a large latte')
+  await expect(shop.conversation.getByText('Here is your latte.')).toBeVisible()
+  await expect.poll(() => bodies.length).toBe(2)
+  expect(bodies[0]).toContain('"toolCallName":"order_place"')
+  expect(bodies[0]).not.toContain('Here is')
+  expect(bodies[1]).toContain('RUN_FINISHED')
+})

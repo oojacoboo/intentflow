@@ -10,6 +10,7 @@ node_modules
 dist
 coverage
 *.tsbuildinfo
+.expo
 *.tgz
 
 # Test output

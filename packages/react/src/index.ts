@@ -1,21 +1,18 @@
 'use client'
 
-export { createAgUiClient } from './agui-client.ts'
-export type { AgUiClient, AgUiClientOptions } from './agui-client.ts'
-
-export { createFlowClient } from './flow-client.ts'
-export type { ConnectedFlowClient, FlowClientOptions } from './flow-client.ts'
+export { createFlowClient } from '@intentflow/core/runtime'
 export type {
   ChatMessage,
   FlowClient,
   FlowClientEvent,
+  FlowClientOptions,
   FlowClientState,
-  FlowTransport,
   InvokeOptions,
   ToolCall,
-  TransportOutput,
-  TransportRequest,
-} from './client.ts'
+} from '@intentflow/core/runtime'
+
+export { agUiAgent } from './agui-agent.ts'
+export type { AgUiAgentOptions } from './agui-agent.ts'
 
 export { createClientRegistry } from './registry.ts'
 export type { ClientRegistry, FlowComponent } from './registry.ts'
@@ -33,6 +30,7 @@ export type { FlowErrorBoundaryProps } from './flow-error-boundary.tsx'
 export { FlowErrorFallback, UnknownFlowFallback } from './fallbacks.tsx'
 
 export {
+  useCollapsedFlows,
   useFlow,
   useFlowDispatch,
   useFlowError,

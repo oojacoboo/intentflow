@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // React Native has no DOM; its own types declare the globals it has
+    "lib": ["es2023"],
+    // Metro resolves like a bundler, and packages of React Native have types for that only
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "customConditions": ["@intentflow/source", "react-native"],
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["."],
+  "exclude": ["dist"]
+}

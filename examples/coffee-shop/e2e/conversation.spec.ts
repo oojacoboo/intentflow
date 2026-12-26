@@ -26,9 +26,7 @@ test('what is said last is in view on a small screen', async ({ shop, page }) =>
   await shop.say('Order a large latte')
   await expect(shop.flow('Place Order')).toBeVisible()
   await shop.say('make it small')
-  await expect(
-    shop.conversation.getByText(/^The shop said: Your order: 1 × Latte, small/),
-  ).toBeInViewport({ ratio: 1 })
+  await expect(shop.flow('Place Order').getByRole('heading')).toBeInViewport({ ratio: 1 })
   await shop.say('Tell me a joke')
   await expect(shop.conversation.locator('.message-assistant').last()).toBeInViewport()
 })
@@ -38,30 +36,12 @@ test('an error is shown where the visitor is looking', async ({ shop, page }) =>
   await page.reload()
   await shop.say('Show me the menu')
   await expect(shop.flow('Menu')).toBeVisible()
-  const refused = {
-    type: 'CUSTOM',
-    name: 'intentflow.error',
-    value: {
-      code: 'INTERNAL_ERROR',
-      category: 'internal',
-      message: 'The shop is closed.',
-      recoverable: true,
-    },
-  }
-  await page.route('**/agent', async (route) => {
-    const { threadId, runId } = route.request().postDataJSON()
-    const events = [
-      { type: 'RUN_STARTED', threadId, runId },
-      refused,
-      { type: 'RUN_FINISHED', threadId, runId },
-    ]
-    await route.fulfill({
-      contentType: 'text/event-stream',
-      body: events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''),
-    })
-  })
+  await page.route('**/api/customer', (route) => route.abort())
   await shop.say('Order a large latte')
-  await expect(shop.conversation.getByRole('alert')).toBeInViewport({ ratio: 1 })
+  const alert = shop.conversation.getByRole('alert')
+  await expect(alert).toHaveText('The shop cannot be reached. Please try again.')
+  await expect(alert).toBeInViewport({ ratio: 1 })
+  await shop.expectProblem(/customer|cannot be reached/)
 })
 
 test('focus stays where the visitor moved it while the shop answers', async ({ shop }) => {

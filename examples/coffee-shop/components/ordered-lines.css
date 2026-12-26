@@ -34,6 +34,12 @@
   overflow-wrap: break-word;
 }
 
+.ordered-lines-note {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
 .ordered-lines-amount {
   font-size: 1.25rem;
   font-variant-numeric: tabular-nums;
@@ -47,5 +53,21 @@
 
   .ordered-lines-amount {
     font-size: 1.0625rem;
+  }
+}
+
+/* Large text on a small screen: the price goes below the name */
+@container (max-width: 16rem) {
+  .ordered-lines li {
+    flex-wrap: wrap;
+  }
+
+  .ordered-lines .white-box {
+    width: 1.75rem;
+  }
+
+  .ordered-lines-amount {
+    flex-basis: 100%;
+    text-align: right;
   }
 }

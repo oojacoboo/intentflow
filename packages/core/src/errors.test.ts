@@ -14,9 +14,9 @@ const expected: Record<ErrorCode, [status: number, category: string]> = {
   INVALID_EVENT: [400, 'validation'],
   INVALID_PAYLOAD: [400, 'validation'],
   INVALID_TRANSITION: [409, 'validation'],
+  NEEDS_CLARIFICATION: [409, 'validation'],
   FLOW_NOT_FOUND: [404, 'state'],
   INSTANCE_NOT_FOUND: [404, 'state'],
-  INSTANCE_EXPIRED: [410, 'state'],
   STATE_CONFLICT: [409, 'state'],
   AUTH_REQUIRED: [401, 'permission'],
   PERMISSION_DENIED: [403, 'permission'],
@@ -63,7 +63,6 @@ describe('toPayload', () => {
     details: { host: 'internal.example', issues: [{ path: 'id', code: 'custom', message: 'No' }] },
     cause: new TypeError('fetch failed'),
     instanceId: 'flow-1',
-    eventId: 'event-1',
     retryAfter: 5,
     recovery: [{ type: 'retry', label: 'Try Again' }],
   })
@@ -74,29 +73,11 @@ describe('toPayload', () => {
       category: 'external',
       message: 'The menu is not available',
       instanceId: 'flow-1',
-      eventId: 'event-1',
       details: { issues: [{ path: 'id', code: 'custom', message: 'No' }] },
       recoverable: true,
       retryAfter: 5,
       recovery: [{ type: 'retry', label: 'Try Again' }],
     })
-  })
-
-  test('sends all details and the cause in debug mode', () => {
-    expect(error.toPayload({ debug: true }).details).toEqual({
-      host: 'internal.example',
-      issues: [{ path: 'id', code: 'custom', message: 'No' }],
-      cause: 'TypeError: fetch failed',
-    })
-  })
-
-  test.each([
-    ['timeout', 'timeout'],
-    [{ status: 502 }, '{"status":502}'],
-    [5n, 'bigint'],
-  ])('describes the cause %s', (cause, description) => {
-    const payload = new FlowError('TIMEOUT', 'Too slow', { cause }).toPayload({ debug: true })
-    expect(payload.details).toEqual({ cause: description })
   })
 
   test('lets the thrower decide whether it is recoverable', () => {

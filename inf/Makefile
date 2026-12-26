@@ -35,8 +35,8 @@ start:                     ## Start the example app's containers and wait until 
 
 
 .PHONY: stop
-stop:                      ## Stop the containers of the example app and the website
-	@bin/compose --profile site stop
+stop:                      ## Stop the containers of the example apps and the website
+	@bin/compose --profile site --profile native stop
 
 
 ##

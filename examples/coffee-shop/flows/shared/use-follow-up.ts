@@ -16,6 +16,5 @@ export function useFollowUp() {
     setIsOpening(false)
   }
 
-  // A predicted end has no suggestion yet; the server's snapshot brings it
-  return { label: followUp?.label, isOpening: isOpening || !followUp, open }
+  return { label: followUp?.label, isOpening, open }
 }

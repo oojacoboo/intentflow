@@ -52,7 +52,8 @@
 
   .status-strip li {
     display: grid;
-    grid-template-columns: 2.5rem minmax(0, 1fr);
+    /* The marks keep their size when the text grows */
+    grid-template-columns: 40px minmax(0, 1fr);
     align-items: center;
     min-height: 0;
     padding: 8px 12px;

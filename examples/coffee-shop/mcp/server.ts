@@ -1,51 +1,114 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import {
+  FlowError,
+  type FlowContext,
+  type FlowProps,
+  type FlowSnapshot,
+  type Session,
+} from '@intentflow/core'
 import { createMcpServer, type FlowMcpServerFactory, type McpCaller } from '@intentflow/mcp'
-import type { FlowServer } from '@intentflow/server'
-import { createCoffeeShopFlows } from '../server/registry.ts'
-import type { ProgramRuns } from '../server/program/runs.ts'
-import { demoSession, resolveDemoSession } from '../server/session.ts'
+import type { PlaceOrderFlow } from '../flows/order/place/definition.ts'
+import { createShopFlows } from '../flows/registry.ts'
+import { lineText } from '../flows/shared/format.ts'
+import {
+  connectToShop,
+  demoSession,
+  resolveDemoSession,
+  type ConnectToShop,
+} from '../server/session.ts'
 import { findUsualOrder, usualOrderTool } from '../server/usual-order.ts'
+import type { ShopClientOptions } from '../shop/client.ts'
+import { formatMoney } from '../shop/money.ts'
+import { requestedItem, totalOf } from '../shop/order.ts'
 
-export interface CoffeeShopMcpOptions {
+export interface CoffeeShopMcpOptions extends Pick<ShopClientOptions, 'fetch'> {
   /** The page that shows the Flows inside an MCP host */
   viewHtml: string
-  /** Defaults to a shop without orders */
-  flows?: FlowServer
-  /** The programs that answer on the shop's web page, which act in the conversation they answer in */
-  runs?: ProgramRuns
+  /** Where the shop's API is, such as `http://127.0.0.1:4101` */
+  shopUrl: string
 }
+
+/** Over stdio there is no request, and whoever started the server is the demo customer */
+const resolveSession = ({ request }: McpCaller): Session =>
+  request ? resolveDemoSession(request) : demoSession()
 
 /** Serves the Flows of the coffee shop to an MCP host, for the HTTP and the stdio server alike */
 export function createCoffeeShopMcp({
   viewHtml,
-  flows = createCoffeeShopFlows(),
-  runs,
+  shopUrl,
+  fetch,
 }: CoffeeShopMcpOptions): FlowMcpServerFactory {
-  // Over stdio there is no request, and whoever started the server is the demo customer
-  const resolveSession = ({ request }: McpCaller) =>
-    request ? (runs?.find(request)?.session ?? resolveDemoSession(request)) : demoSession()
+  const connect = connectToRunningShop({ url: shopUrl, fetch })
   const createServer = createMcpServer({
-    flows,
+    registry: (caller) => createShopFlows(connect(resolveSession(caller))),
+    // The same in every process, because the cards of a conversation find each other by it
     name: 'coffee-shop',
     version: '1.0.0',
     resolveSession,
-    resolveThread: ({ request }) => request && runs?.find(request)?.threadId,
     view: { html: viewHtml },
+    describeFlow: describeOrder,
   })
 
   return async (connection) => {
     const server = await createServer(connection)
     const { name, title, description } = usualOrderTool
-    const session = resolveSession({ request: connection?.requestInfo })
-    server.registerTool(name, { title, description, annotations: { readOnlyHint: true } }, () => {
-      const usualOrder = { ...findUsualOrder(session) }
+    const shop = connect(resolveSession({ request: connection?.requestInfo }))
+    const annotations = { readOnlyHint: true }
+    server.registerTool(name, { title, description, annotations }, async ({ mcpReq }) => {
+      const usualOrder = { ...(await findUsualOrder(shop, { signal: mcpReq.signal })) }
       return {
         content: [{ type: 'text', text: JSON.stringify(usualOrder) }],
         structuredContent: usualOrder,
       }
     })
     return server
+  }
+}
+
+/**
+ * What a customer agrees to when they place an order: every line, what it costs, and how it is paid
+ *
+ * The question is about nothing else then, so whatever an order gains has to be named here too.
+ */
+function describeOrder({ intentId, props, context }: FlowSnapshot): string | undefined {
+  if (intentId !== 'order.place') return undefined
+  const { paymentMethods } = props as FlowProps<PlaceOrderFlow>
+  const { lines, paymentMethodId } = context as unknown as FlowContext<PlaceOrderFlow>
+  const paidWith = paymentMethods.find(({ id }) => id === paymentMethodId)?.label
+  const ordered = lines.map((line) => lineText({ ...line, ...requestedItem(line) })).join('; ')
+  return `${ordered}. Total ${formatMoney(totalOf(lines))}, paid with ${paidWith}.`
+}
+
+/** The client puts its own words around whatever its `fetch` throws. These take them off */
+function unwrap(error: unknown): never {
+  throw error instanceof FlowError && error.cause instanceof FlowError ? error.cause : error
+}
+
+/** Asks the shop, and says how to start it when nothing answers at its address */
+function connectToRunningShop({
+  url,
+  fetch = (address, init) => globalThis.fetch(address, init),
+}: Pick<ShopClientOptions, 'url' | 'fetch'>): ConnectToShop {
+  const connect = connectToShop({
+    url,
+    async fetch(address, init) {
+      try {
+        return await fetch(address, init)
+      } catch (cause) {
+        const message = 'The shop is not running. Start it with `make start`.'
+        throw new FlowError('SERVICE_UNAVAILABLE', message, { cause })
+      }
+    },
+  })
+  return (session) => {
+    const shop = connect(session)
+    return {
+      getCustomer: (...given) => shop.getCustomer(...given).catch(unwrap),
+      placeOrder: (...given) => shop.placeOrder(...given).catch(unwrap),
+      findOrder: (...given) => shop.findOrder(...given).catch(unwrap),
+      cancelOrder: (...given) => shop.cancelOrder(...given).catch(unwrap),
+    }
   }
 }
 

@@ -4,8 +4,14 @@ import { mountFlowView } from '@intentflow/mcp/view'
 import { loadFonts } from '../../components/fonts.ts'
 // oxlint-disable-next-line import/no-unassigned-import -- a style sheet has nothing to assign
 import '../../components/styles.css'
-import { components } from '../../flows/index.ts'
+import { components, definitions } from '../../flows/index.ts'
+import { SummaryStrip } from '../../flows/shared/flow-frame.tsx'
 import { ShopFlow } from './shop-flow.tsx'
 
 loadFonts()
-mountFlowView({ registry: components, container: ShopFlow })
+mountFlowView({
+  flows: definitions,
+  registry: components,
+  container: ShopFlow,
+  strip: SummaryStrip,
+})

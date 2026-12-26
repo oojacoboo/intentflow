@@ -1,19 +1,12 @@
-import {
-  createAgUiClient,
-  createClientRegistry,
-  FlowHost,
-  IntentFlowProvider,
-} from '@intentflow/react'
-import { createLocalAgent } from '@intentflow/server'
+import { createFlowClient, keywordMatcher } from '@intentflow/core/runtime'
+import { createClientRegistry, FlowHost, IntentFlowProvider } from '@intentflow/react'
 import { FlowContainer } from '@intentflow/ui'
 import { createRoot } from 'react-dom/client'
-import { createShop } from './flow-server.ts'
 import { PlaceOrder } from './place-order.tsx'
+import { createShop } from './registry.ts'
 
-/** A page that runs its Flow server itself */
-const client = createAgUiClient({
-  agent: createLocalAgent(createShop(), { session: { userId: 'ada' } }),
-})
+/** A page that needs no server: keywords find the Flow, and its handler runs here */
+const client = createFlowClient({ registry: createShop(), matcher: keywordMatcher() })
 const registry = createClientRegistry({ 'order.place': PlaceOrder })
 
 createRoot(document.querySelector('#root')!).render(

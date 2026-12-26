@@ -1,7 +1,7 @@
 {
   "name": "@intentflow/server",
   "version": "0.1.0",
-  "description": "Flow server for IntentFlow: finds the intent a message asks for, opens and runs its Flow, and serves it over AG-UI",
+  "description": "The one endpoint a page with IntentFlow needs for a model: answers over AG-UI, with an agent on the AI SDK",
   "keywords": [
     "ag-ui",
     "agent",
@@ -23,8 +23,7 @@
     "src",
     "!src/**/*.test.*",
     "!src/**/*.test-d.*",
-    "!src/testing",
-    "!src/a2ui/fixtures"
+    "!src/testing"
   ],
   "type": "module",
   "sideEffects": false,
@@ -39,11 +38,6 @@
       "types": "./dist/ai-sdk.d.ts",
       "default": "./dist/ai-sdk.js"
     },
-    "./a2ui": {
-      "@intentflow/source": "./src/a2ui.ts",
-      "types": "./dist/a2ui.d.ts",
-      "default": "./dist/a2ui.js"
-    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -54,15 +48,12 @@
     "check-types": "tsc --noEmit"
   },
   "dependencies": {
-    "@ag-ui/client": "catalog:",
     "@ag-ui/core": "catalog:",
-    "@intentflow/core": "workspace:^",
-    "rxjs": "catalog:"
+    "@intentflow/core": "workspace:^"
   },
   "devDependencies": {
+    "@ag-ui/client": "catalog:",
     "ai": "catalog:",
-    "ajv": "catalog:",
-    "ajv-formats": "catalog:",
     "xstate": "catalog:",
     "zod": "catalog:"
   },

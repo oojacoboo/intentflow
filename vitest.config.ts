@@ -67,6 +67,7 @@ export default defineConfig({
           setupFiles: ['vitest.setup.ts'],
         },
       },
+      'examples/coffee-shop-native/vitest.config.ts',
       {
         test: {
           name: 'site',

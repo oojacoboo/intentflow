@@ -1,14 +1,12 @@
 import { defineFlow, type EventUnion, type Session } from '@intentflow/core'
 import {
-  createFlowServer,
   createRegistry,
   defineEventHandlers,
   defineHydrator,
   defineIntent,
   HydrationError,
   type FlowRegistration,
-  type FlowServerOptions,
-} from '@intentflow/server'
+} from '@intentflow/core/runtime'
 import { assign, setup } from 'xstate'
 import * as z from 'zod'
 
@@ -31,7 +29,7 @@ export const orderFlow = defineFlow({
     drink: z.enum(['latte', 'mocha', 'decaf']).describe('What to drink'),
     quantity: z.int().min(1).max(10).optional(),
   }),
-  schema: z.object({ drinks: z.array(z.string()), quantity: z.int() }),
+  schema: z.object({ drinks: z.array(z.string()), quantity: z.int(), price: z.number() }),
   events: orderEvents,
   internalEvents: orderInternalEvents,
   machine: setup({
@@ -69,7 +67,7 @@ const menuEvents = { SELECT: z.object({ drink: z.string() }) }
 
 export const menuFlow = defineFlow({
   intentId: 'menu.browse',
-  meta: { title: 'Menu', description: 'Look at the menu' },
+  meta: { title: 'Menu', description: 'Look at the menu', collapseOn: 'any-flow' },
   schema: z.object({ drinks: z.array(z.string()) }),
   events: menuEvents,
   machine: setup({
@@ -95,7 +93,7 @@ export const menuFlow = defineFlow({
 
 export const trackFlow = defineFlow({
   intentId: 'order.track',
-  meta: { title: 'Track Order', description: 'See how far an order is' },
+  meta: { title: 'Track Order', description: 'See how far an order is', collapseOn: 'never' },
   schema: z.object({ progress: z.string() }),
   events: { REFRESH: null },
   machine: setup({ types: {} as { events: { type: 'REFRESH' } } }).createMachine({
@@ -122,10 +120,16 @@ export function createGate() {
 }
 
 /** The Flows of a coffee shop, with what they did to the outside world */
-export function createCoffeeShop(options: Partial<FlowServerOptions> = {}) {
+export function createCoffeeShop() {
   const charges: string[] = []
+  /** As an API keeps them: the same key gets the same order */
+  const orders = new Map<string, string>()
+  const prices = { drink: 4.5 }
   const failures: Error[] = []
-  const stock = { check: async (): Promise<void> => {} }
+  const stock = {
+    check: async (): Promise<void> => {},
+    afterOrder: undefined as (() => Promise<void>) | undefined,
+  }
   const flows: FlowRegistration[] = [
     {
       flow: orderFlow,
@@ -136,7 +140,7 @@ export function createCoffeeShop(options: Partial<FlowServerOptions> = {}) {
           if (drink === 'decaf') {
             throw new HydrationError('Decaf is sold out', { suggest: 'menu.browse' })
           }
-          return { drinks: [`<b>${drink}</b>`], quantity }
+          return { drinks: [`<b>${drink}</b>`], quantity, price: prices.drink }
         },
       }),
       handlers: defineEventHandlers({
@@ -146,7 +150,10 @@ export function createCoffeeShop(options: Partial<FlowServerOptions> = {}) {
             const failure = failures.shift()
             if (failure) throw failure
             charges.push(idempotencyKey)
-            return { event: { type: 'SUCCESS', orderId: `A${charges.length}` } }
+            const orderId = orders.get(idempotencyKey) ?? `A${orders.size + 1}`
+            orders.set(idempotencyKey, orderId)
+            await stock.afterOrder?.()
+            return { event: { type: 'SUCCESS', orderId } }
           },
           async SET_QUANTITY({ event }) {
             await stock.check()
@@ -182,12 +189,15 @@ export function createCoffeeShop(options: Partial<FlowServerOptions> = {}) {
   ]
   const registry = createRegistry({ name: 'coffee-shop', version: '1.0.0', flows })
   return {
-    flows: createFlowServer({ registry, onError: () => {}, ...options }),
-    /** One idempotency key for each payment that was made */
+    registry,
+    /** The idempotency key of each request to pay */
     charges,
+    /** The orders there are, by idempotency key */
+    orders,
+    prices,
     /** What the next payments fail with */
     failures,
-    /** A new quantity is set once `check` has resolved */
+    /** A new quantity is set once `check` has resolved, and an order is answered once `afterOrder` has */
     stock,
   }
 }

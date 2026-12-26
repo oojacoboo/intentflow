@@ -25,8 +25,39 @@
     },
     {
       // React Native has roles and no tags
-      "files": ["packages/ui/src/native/**"],
+      "files": ["packages/ui/src/native/**", "examples/coffee-shop-native/**"],
       "rules": { "jsx-a11y/prefer-tag-over-role": "off" }
+    },
+    {
+      // The code that runs in an app. Hermes has neither toSorted nor Array.fromAsync, so this code
+      // sorts with sort(), on a list of its own
+      "files": [
+        "packages/core/src/**",
+        "packages/react/src/**",
+        "packages/ui/src/**",
+        "examples/coffee-shop/shop/**",
+        "examples/coffee-shop/flows/**/{definition,registration}.ts",
+        "examples/coffee-shop/flows/registry.ts",
+        "examples/coffee-shop/flows/shared/**",
+        "examples/coffee-shop/web/{answers,composer,links,suggestions}.ts",
+        "examples/coffee-shop-native/**"
+      ],
+      "excludeFiles": ["packages/ui/src/web/**", "**/*.test.*", "**/*.test-d.*"],
+      "rules": {
+        "unicorn/no-array-sort": "off",
+        "eslint/no-restricted-properties": [
+          "error",
+          {
+            "property": "toSorted",
+            "message": "Hermes does not have it. Sort a copy with sort()."
+          },
+          {
+            "object": "Array",
+            "property": "fromAsync",
+            "message": "Hermes does not have it. Use for await."
+          }
+        ]
+      }
     }
   ],
   "ignorePatterns": ["dist", "coverage"]

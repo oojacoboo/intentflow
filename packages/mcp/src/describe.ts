@@ -9,8 +9,7 @@ import {
   type StateValue,
   type UntypedEvent,
 } from '@intentflow/core'
-import { createWording, type FlowRegistry, type Wording } from '@intentflow/server'
-import { forModel } from './input-schema.ts'
+import { createWording, eventLabel, type Wording } from '@intentflow/core/runtime'
 import { shorten } from './shorten.ts'
 
 /**
@@ -22,43 +21,37 @@ import { shorten } from './shorten.ts'
 const maximumLengths = { output: 8000, context: 8000, props: 16_000 }
 /** The longest message Claude takes for a question to the user */
 const maximumQuestionLength = 4000
-/** What the Flow shows is only there to recognize it by */
-const maximumShownLength = 1000
-const shortenedText = 300
 
 /** Writes what a model reads. Markdown, because no host renders HTML from the text of a result */
 export type Describer = ReturnType<typeof createDescriber>
 
-export function createDescriber(registry: FlowRegistry) {
-  function describeInstance(snapshot: FlowSnapshot, threadHandle?: string): string {
+export function createDescriber(getFlow: (intentId: string) => FlowDefinition | undefined) {
+  /** Without its instanceId when nobody was shown the Flow, so that no call names it as the one to replace */
+  function describeInstance(snapshot: FlowSnapshot, isShown = true): string {
     const { instanceId, title, state, status, followUp } = snapshot
     return paragraphs([
       `## ${plain(title)}`,
       [
         `- Status: ${statusOf(snapshot)}`,
         `- State: \`${json(stateName(state))}\``,
-        `- instanceId: \`${instanceId}\``,
-        threadHandle && `- thread: \`${threadHandle}\``,
+        isShown && `- instanceId: \`${instanceId}\``,
       ]
         .filter(Boolean)
         .join('\n'),
       status === 'active' && describeEvents(snapshot),
       // One that was closed has handed what it came to on, to the Flow that opened it for example
-      status === 'done' &&
-        followUp &&
-        registry.hasFlow(followUp.intentId) &&
-        describeFollowUp(followUp),
+      status === 'done' && followUp && getFlow(followUp.intentId) && describeFollowUp(followUp),
       describeContents(snapshot),
     ])
   }
 
   function describeEvents({ intentId, events }: FlowSnapshot): string {
     if (events.length === 0) return 'The user can do nothing in this Flow right now.'
-    const schemas = registry.getFlow(intentId)?.events ?? {}
+    const schemas = getFlow(intentId)?.events ?? {}
     const lines = events.map((type) => {
       const schema = schemas[type]
       return schema
-        ? `- \`${type}\` with the payload \`${json(forModel(toToolInputSchema(schema)))}\``
+        ? `- \`${type}\` with the payload \`${json(toToolInputSchema(schema))}\``
         : `- \`${type}\``
     })
     return `What the user can do next (events of this Flow):\n${lines.join('\n')}`
@@ -69,7 +62,7 @@ export function createDescriber(registry: FlowRegistry) {
     label,
     entities,
   }: Pick<RecoveryAction, 'entities'> & { intentId: string; label?: string }): string {
-    const title = label ?? registry.getFlow(intentId)?.meta.title ?? intentId
+    const title = label ?? getFlow(intentId)?.meta.title ?? intentId
     const input = entities ? ` with \`${json(entities)}\`` : ''
     return `The user could go on with "${plain(title)}": \`${toolName(intentId)}\`${input}.`
   }
@@ -78,7 +71,7 @@ export function createDescriber(registry: FlowRegistry) {
     const issues = (error.details?.issues ?? []) as SchemaIssue[]
     const suggestions = (error.recovery ?? []).filter(
       (action): action is RecoveryAction & { intentId: string } =>
-        action.intentId !== undefined && registry.hasFlow(action.intentId),
+        action.intentId !== undefined && getFlow(action.intentId) !== undefined,
     )
     return paragraphs([
       `**${plain(error.message)}** (${error.code})`,
@@ -94,73 +87,62 @@ export function createDescriber(registry: FlowRegistry) {
 /**
  * The question a user answers before an event the model sent is applied. Plain text, one paragraph
  *
- * It names every value of the event; only long texts are cut short, and only when they have to be.
- * Undefined when the values do not fit even so: nobody can agree to what they were not shown.
+ * It names every value of the event and all that the Flow shows, or the application's own words for that.
+ * Undefined when that does not fit: nobody can agree to a line they were not shown.
  */
 export function describeConfirmation(
-  { title, props, context }: FlowSnapshot,
+  { title, props, context }: Pick<FlowSnapshot, 'title' | 'props' | 'context'>,
   { type, ...payload }: UntypedEvent,
   schema: FlowDefinition['events'][string] | undefined,
+  ownWords?: string,
 ): string | undefined {
-  const act = `Do "${toWords(type)}" in ${title}`
+  const act = `Do "${eventLabel(type)}" in ${title}`
   const question = ask(
     payload,
     `${act}?`,
     (values) => `${act}, with ${values}?`,
     createWording(schema ? toToolInputSchema(schema) : { type: 'object', properties: {} }),
   )
-  if (question === undefined) return undefined
-
-  const shown = summarize(
-    { ...props, ...context },
-    { maximumText: shortenedText, showsEmpty: false },
-  )
-  const isCut = shown.length > maximumShownLength
-  const reminder = ` It currently shows ${isCut ? `${shown.slice(0, maximumShownLength)}...` : shown}.`
-  return shown && question.length + reminder.length <= maximumQuestionLength
-    ? question + reminder
-    : question
+  if (ownWords?.trim()) return ifItFits(`${question} ${ownWords.trim()}`)
+  const shown = [props, context]
+    .map((values) => summarize(values, { showsEmpty: false }))
+    .filter(Boolean)
+    .join(', ')
+  return ifItFits(shown ? `${question} It currently shows ${shown}.` : question)
 }
 
-/** The question before a Flow opens that opens another one at once, which can run a handler */
+/** The question before a Flow opens that opens another one at once, which can run a handler. Undefined when it does not fit */
 export function describeOpening(
   { title, schema }: { title: string; schema: FlowDefinition['entities'] },
   entities: Record<string, unknown>,
 ): string | undefined {
   const warning = 'This can change something as soon as it opens.'
-  return ask(
-    entities,
-    `Open ${title}? ${warning}`,
-    (values) => `Open ${title}, with ${values}? ${warning}`,
-    createWording(toToolInputSchema(schema)),
+  return ifItFits(
+    ask(
+      entities,
+      `Open ${title}? ${warning}`,
+      (values) => `Open ${title}, with ${values}? ${warning}`,
+      createWording(toToolInputSchema(schema)),
+    ),
   )
 }
 
-/** The question with every value; undefined when it is too long */
+/** The question with every value */
 function ask(
   values: Record<string, unknown>,
   bare: string,
   withValues: (values: string) => string,
   wording: Wording,
-): string | undefined {
+): string {
   if (Object.keys(values).length === 0) return bare
-  return [Infinity, shortenedText]
-    .map((maximumText) => withValues(summarize(values, { maximumText, showsEmpty: true, wording })))
-    .find(({ length }) => length <= maximumQuestionLength)
+  return withValues(summarize(values, { showsEmpty: true, wording }))
 }
+
+const ifItFits = (question: string): string | undefined =>
+  question.length <= maximumQuestionLength ? question : undefined
 
 export function paragraphs(parts: readonly (string | false | undefined)[]): string {
   return parts.filter(Boolean).join('\n\n')
-}
-
-/** `SELECT_PAYMENT` as a user would read it: Select Payment */
-export function toWords(eventType: string): string {
-  return eventType
-    .replaceAll(/([a-z\d])([A-Z])/g, '$1 $2')
-    .split(/[\s._-]+/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
-    .join(' ')
 }
 
 function statusOf({ status, dismissReason }: FlowSnapshot): string {
@@ -220,8 +202,6 @@ function plain(text: string): string {
 }
 
 interface SummaryOptions {
-  /** Characters shown of each text */
-  maximumText: number
   /** Whether a value that is empty is named as such, or left out */
   showsEmpty: boolean
   /** Names the fields as a sentence does: `order number "A1"` in place of `orderId: "A1"` */
@@ -231,7 +211,7 @@ interface SummaryOptions {
 /** Names every value on one line. Texts are in quotes, so that none can pass for another field */
 function summarize(value: unknown, options: SummaryOptions): string {
   if (isEmpty(value)) return options.showsEmpty ? '(empty)' : ''
-  if (typeof value === 'string') return quote(value, options.maximumText)
+  if (typeof value === 'string') return quote(value)
   const { wording } = options
   if (wording && typeof value === 'boolean') return value ? 'yes' : 'no'
   if (typeof value !== 'object' || value === null) return String(value)
@@ -245,7 +225,7 @@ function summarize(value: unknown, options: SummaryOptions): string {
       .join('; ')
   }
   const labelOf = (name: string) =>
-    wording?.nameOf(name) ?? (/^[\w-]+$/.test(name) ? name : quote(name, Infinity))
+    wording?.nameOf(name) ?? (/^[\w-]+$/.test(name) ? name : quote(name))
   return Object.entries(value)
     .map(([name, child]) => {
       const text = summarize(child, { ...options, wording: wording?.of(name) })
@@ -262,9 +242,6 @@ function isEmpty(value: unknown): boolean {
   return value === '' || value === null || value === undefined
 }
 
-function quote(text: string, maximumLength: number): string {
-  const line = text.replaceAll(/\s+/g, ' ')
-  return line.length > maximumLength
-    ? `${JSON.stringify(`${line.slice(0, maximumLength)}...`)} (${line.length} characters)`
-    : JSON.stringify(line)
+function quote(text: string): string {
+  return JSON.stringify(text.replaceAll(/\s+/g, ' '))
 }

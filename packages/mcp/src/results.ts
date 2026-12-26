@@ -1,44 +1,40 @@
-import { FlowError, type FlowErrorPayload, type FlowSnapshot } from '@intentflow/core'
-import type { FlowRegistry } from '@intentflow/server'
+import { FlowError, type FlowSnapshot } from '@intentflow/core'
+import type { FlowRegistry } from '@intentflow/core/runtime'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import type { Answer } from './answer.ts'
 import { createDescriber, paragraphs } from './describe.ts'
-import type { Threads } from './threads.ts'
-import { VIEW_TOKENS_META_KEY } from './ui-protocol.ts'
+import { Refusal } from './refusal.ts'
+import { FOR_MODEL_META_KEY, VIEW_META_KEY, type RunAnswer, type ViewMeta } from './ui-protocol.ts'
 
 export interface ResultsOptions {
-  registry: FlowRegistry
-  threads: Threads
+  registry: Pick<FlowRegistry, 'getFlow'>
   onError: (error: FlowError) => void
 }
 
 /** Claude puts a file in the place of a longer result, and then the view does not open */
 const maximumResultLength = 150_000
 
-/** Turns what the Flow server answered into tool results: text for the model, JSON for the view */
+/** Turns how a call ended into tool results: text for the model, JSON for the view */
 export type Results = ReturnType<typeof createResults>
 
-export function createResults({ registry, threads, onError }: ResultsOptions) {
-  const describer = createDescriber(registry)
+export function createResults({ registry, onError }: ResultsOptions) {
+  const describer = createDescriber((intentId) => registry.getFlow(intentId))
 
-  /** Every Flow that changed and all that went wrong, for the model to read */
-  function describe({ snapshots, errors }: Answer, threadId?: string, advice?: string) {
-    const handle = threadId === undefined ? undefined : threads.handleOf(threadId)
+  function textOf({ snapshots, errors }: Answer, isShown: boolean, advice?: string) {
     const text = paragraphs([
       ...errors.map(describer.describeError),
-      ...snapshots.map((snapshot) => describer.describeInstance(snapshot, handle)),
+      ...snapshots.map((snapshot) => describer.describeInstance(snapshot, isShown)),
       advice,
     ])
     return { content: [{ type: 'text' as const, text }] }
   }
 
   /** Tells the application that its props are too much for a host; the result goes out all the same */
-  function checkLength(result: CallToolResult, { snapshots }: Answer): CallToolResult {
+  function checkLength(result: CallToolResult, intentIds: readonly string[]): CallToolResult {
     const { length } = JSON.stringify(result)
     if (length > maximumResultLength) {
-      const intentIds = snapshots.map(({ intentId }) => intentId).join(', ')
       const cause = new Error(
-        `Flow "${intentIds}": the tool result has ${length} characters, and hosts may not show more than ${maximumResultLength}`,
+        `Flow "${intentIds.join(', ')}": the tool result has ${length} characters, and hosts may not show more than ${maximumResultLength}`,
       )
       onError(new FlowError('INTERNAL_ERROR', 'This is too long to be shown.', { cause }))
     }
@@ -46,59 +42,49 @@ export function createResults({ registry, threads, onError }: ResultsOptions) {
   }
 
   return {
-    /** One Flow as `structuredContent`, with the others that changed beside it in the text */
+    /** An open Flow as `structuredContent`, with its children beside it in the text */
     ofFlow(
       snapshot: FlowSnapshot,
-      answer: Answer,
-      threadId: string,
-      advice?: string,
+      snapshots: readonly FlowSnapshot[],
+      { advice, view }: { advice?: string; view?: ViewMeta },
     ): CallToolResult {
       const result = {
-        ...describe(answer, threadId, advice),
+        ...textOf({ snapshots, errors: [] }, true, advice),
         structuredContent: { ...snapshot },
+        ...(view && { _meta: { [VIEW_META_KEY]: view } }),
       }
-      return checkLength(result, answer)
+      return checkLength(
+        result,
+        snapshots.map(({ intentId }) => intentId),
+      )
     },
 
-    /** Everything that changed as `structuredContent`, for the view */
-    ofView(answer: Answer, threadId?: string): CallToolResult {
-      const result = {
-        ...describe(answer, threadId),
-        ...(answer.errors.length > 0 && { isError: true }),
-        structuredContent: { ...answer },
-      }
-      return checkLength(result, answer)
-    },
-
-    /** A tool error, with the state the Flows are in where that is known */
-    ofFailure(error: FlowErrorPayload, answer?: Answer, threadId?: string): CallToolResult {
+    /** A tool error, with how the Flow stood where that is known, and what the model is to do about it */
+    ofFailure(
+      error: FlowError,
+      { snapshots = [], advice }: { snapshots?: readonly FlowSnapshot[]; advice?: string } = {},
+    ): CallToolResult {
+      const payload = error.toPayload()
+      // The gate and the reading of the input are of core, and speak to the model too
+      const isForModel =
+        error instanceof Refusal || ['NEEDS_CLARIFICATION', 'INVALID_PAYLOAD'].includes(error.code)
       return {
         isError: true,
-        ...describe(answer ?? { snapshots: [], errors: [error] }, threadId),
-        structuredContent: { ...error },
+        // Nobody was shown the Flow of a call that failed
+        ...textOf({ snapshots, errors: [payload] }, false, advice),
+        structuredContent: { ...payload },
+        _meta: { [FOR_MODEL_META_KEY]: isForModel },
       }
     },
 
-    /** The part of a result that lets the view act in the Flows it shows. The model does not get to see it */
-    async viewMeta(
-      snapshots: readonly FlowSnapshot[],
-      threadId: string,
-    ): Promise<Pick<CallToolResult, '_meta'>> {
-      const live = snapshots.filter(({ status }) => status !== 'dismissed')
-      const tokens = await Promise.all(
-        live.map(async ({ instanceId }) => [
-          instanceId,
-          await threads.issueViewToken({ instanceId, threadId }),
-        ]),
-      )
-      return { _meta: { [VIEW_TOKENS_META_KEY]: Object.fromEntries(tokens) } }
-    },
-
-    /** Whatever a tool threw, in the form that is safe to send */
-    toPayload(thrown: unknown): FlowErrorPayload {
-      const error = FlowError.from(thrown)
-      if (error.category === 'internal' || error.cause !== undefined) onError(error)
-      return error.toPayload()
+    /** What the view asked for. Never `isError`, because a host may answer that in words of its own */
+    ofRun(answer: RunAnswer, intentId = ''): CallToolResult {
+      const text = 'error' in answer ? answer.error.message : 'Done.'
+      const result = {
+        content: [{ type: 'text' as const, text }],
+        structuredContent: { ...answer },
+      }
+      return checkLength(result, [intentId])
     },
   }
 }

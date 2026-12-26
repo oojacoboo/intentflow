@@ -10,13 +10,13 @@ export interface PromptBoxProps {
 
 /** Where the visitor writes */
 export function PromptBox({ composer, state: { text, isWaiting } }: PromptBoxProps) {
-  const { status, isAnswering } = useIntentFlow()
+  const { status, isAnswering, clarification, messages } = useIntentFlow()
   const inputRef = useRef<HTMLInputElement>(null)
 
   const isRunning = status === 'running'
 
-  // From here, or from a button that is gone now that the server has answered. A visitor who has moved
-  // on to something else stays there
+  // From here, or from a button that is gone or has moved now. A visitor who has moved on to something else
+  // stays there
   useEffect(() => {
     if (isRunning) return
     const { activeElement } = document
@@ -24,6 +24,17 @@ export function PromptBox({ composer, state: { text, isWaiting } }: PromptBoxPro
       activeElement === document.body || activeElement?.closest('.composer, .suggestions')
     if (isLeft) returnFocus(inputRef.current)
   }, [isRunning])
+
+  // The button that closed a Flow went with it
+  const lastFlowIds = useRef<readonly string[]>([])
+  useEffect(() => {
+    const flowIds = messages.flatMap((message) =>
+      message.role === 'flow' ? [message.instanceId] : [],
+    )
+    const isOneGone = lastFlowIds.current.some((id) => !flowIds.includes(id))
+    lastFlowIds.current = flowIds
+    if (isOneGone && document.activeElement === document.body) returnFocus(inputRef.current)
+  }, [messages])
 
   return (
     <div className="composer">
@@ -37,7 +48,11 @@ export function PromptBox({ composer, state: { text, isWaiting } }: PromptBoxPro
           <input
             ref={inputRef}
             aria-label="Message"
-            placeholder="Two small cappuccinos, please"
+            placeholder={
+              clarification?.options?.length
+                ? 'Or say it in your own words'
+                : 'Two small cappuccinos, please'
+            }
             autoComplete="off"
             enterKeyHint="send"
             maxLength={500}

@@ -1,41 +1,79 @@
 # Agents
 
 An **agent** answers a message in as many steps as it takes: it reads what the user has open, talks, looks
-something up, opens a Flow, changes it, and reads what came of that before it goes on. It runs inside the Flow
-server, in the place of a [matcher](ai-orchestration.md). `aiSdkAgent` is one on the
-[AI SDK](https://ai-sdk.dev), which works with the models of many providers:
+something up, opens a Flow, changes it, and reads what came of that before it goes on. It takes the place of a
+[matcher](ai-orchestration.md).
 
-<!-- sample file registry.ts
-import { createCoffeeShopFlows } from 'repo/examples/coffee-shop/server/registry.ts'
-export const registry = createCoffeeShopFlows().registry
+A page cannot call a model by itself, because the key would be in the browser. So an agent has two halves:
+
+- **In the page**, `agUiAgent` asks an endpoint, and carries out what the model calls. The Flows are here.
+- **On your server**, `createAgentHandler` makes that endpoint. It has the key, calls the model, and stores nothing.
+
+`aiSdkAgent` is the part that calls the model. It is built on the [AI SDK](https://ai-sdk.dev), which works with the
+models of many providers. The endpoint, in `endpoint.ts`:
+
+<!-- sample file sign-in.ts
+export declare function findUser(cookie: string | null): Promise<{ id: string } | undefined>
 -->
 
-```ts
+```ts [endpoint.ts]
 import { anthropic } from '@ai-sdk/anthropic'
-import { createFlowServer } from '@intentflow/server'
+import { FlowError } from '@intentflow/core'
+import { createAgentHandler } from '@intentflow/server'
 import { aiSdkAgent } from '@intentflow/server/ai-sdk'
-import { registry } from './registry.ts'
+import { findUser } from './sign-in.ts'
 
-export const flows = createFlowServer({
-  registry,
-  agent: aiSdkAgent({
+/** `(request: Request) => Promise<Response>` */
+export const endpoint = createAgentHandler(
+  aiSdkAgent({
     model: anthropic('claude-opus-5-6'),
     instructions:
       'You work for Friendly Face, a coffee shop that takes orders for pickup. Answer briefly.',
   }),
+  {
+    // Each request costs you money, so find out who asks
+    async resolveSession(request) {
+      const user = await findUser(request.headers.get('cookie'))
+      if (!user) throw new FlowError('AUTH_REQUIRED', 'Please sign in.')
+      return { userId: user.id }
+    },
+  },
+)
+```
+
+And the client in the page, in `client.ts`:
+
+<!-- sample file registry.ts
+import { createShopFlows } from 'repo/examples/coffee-shop/flows/registry.ts'
+import { createShopClient } from 'repo/examples/coffee-shop/shop/client.ts'
+export const registry = createShopFlows(createShopClient({ url: '' }))
+-->
+
+```ts [client.ts]
+import { agUiAgent, createFlowClient } from '@intentflow/react'
+import { registry } from './registry.ts'
+
+export const client = createFlowClient({
+  registry,
+  agent: agUiAgent({ url: '/agent' }),
 })
 ```
 
 Install `ai` and a provider package next to `@intentflow/server`. The provider reads `ANTHROPIC_API_KEY` from
-the environment of the server. The client needs no change.
+the environment of the server.
 
 "My usual, but large" then goes like this, with a tool of the application that finds the last order:
 
-1. The model says "Let me see what you usually have." and calls `find_usual_order`.
-2. It reads the answer, and calls `order_place` with a large cappuccino and a croissant. The Flow opens, with
-   prices from your hydrator.
-3. It reads what opened, writes "Place the order when it looks right.", and stops.
+1. The page asks the endpoint. The model says "Let me see what you usually have." and calls `find_usual_order`, which runs
+   at the endpoint.
+2. It reads the answer, and calls `order_place` with a large cappuccino and a croissant. That is a tool of the page, so
+   the request ends here. The page opens the Flow, with what your hydrator gets from your API.
+3. The page asks again, with the result. The model writes "Place the order when it looks right.", and calls nothing more,
+   so the answer is complete.
 4. The user presses the button, or writes "yes, place it".
+
+**One message takes a new request each time the model has called a tool of the page**, and any process can answer it. That
+is the price of an endpoint that holds nothing: such a call takes a round trip more.
 
 **The agent has not been run against a live model yet.** Its tests use the AI SDK's mock models, in the example's
 browser tests too. To try it with a model of your own, run `make init` in the repo and choose one; see the
@@ -44,7 +82,7 @@ browser tests too. To try it with a model of your own, run `make init` in the re
 ## An Agent or a Matcher
 
 A matcher chooses once for each message: one intent, one event, closing a Flow, one question or one reply. An
-agent goes on until the request is answered. A server has one or the other, and passing both throws.
+agent goes on until the request is answered. A client has one or the other, and passing both throws.
 
 | | Matcher | Agent |
 |---|---|---|
@@ -52,9 +90,9 @@ agent goes on until the request is answered. A server has one or the other, and 
 | "Order my usual" | Has nowhere to look it up | Looks it up, then opens the order |
 | "Is the croissant cheaper than the muffin?" | Can open the menu | Reads the menu, and answers |
 | "Swap the latte for a chai and add a muffin" | One event for each message | Several events, one after another |
-| Model calls for a message | None with keywords, else one | One or more, up to `maxSteps` |
+| Model calls for a message | None with keywords, else one | One or more, up to [a limit](#settings) |
 | The answer in words | Arrives whole | Arrives as it is written |
-| Works without a model | Yes, by keywords | No |
+| Works without a model, and without a server | Yes, by keywords | No |
 
 Take a matcher when a message should open the right screen and little else. It is cheaper, faster and easier to
 predict. Take an agent when people ask questions, change their mind, or want things that need a look at your data
@@ -66,7 +104,7 @@ that application is the agent. See [MCP Integration](mcp-integration.md).
 
 ## What It Can Do
 
-For each message the server makes a set of tools for this user and this thread:
+For each message the client makes a set of tools for this user:
 
 | Tool | What it does |
 |---|---|
@@ -75,31 +113,47 @@ For each message the server makes a set of tools for this user and this thread:
 | `dismiss_flow` | Closes a Flow |
 | `ask_clarification` | Asks one question, with up to three buttons, and ends the turn |
 
-The model cannot write props, raise an internal event, or reach a Flow of another user or thread. What it asks for
-passes the checks that a click passes: permissions, schemas and the state machine.
+A tool that opens a Flow has an optional field `replaces` besides the entities. With it, the new Flow takes the place of an
+open one, for a change that no event of that one can make. The old one closes when the new one has opened. A finished Flow,
+such as a receipt, stays.
+
+An event that the model sends, or a Flow that it opens, stands at the end of the conversation, as the latest answer. See
+[Where a Change Shows](../concepts/state-and-events.md#where-a-change-shows).
+
+A call that opens a Flow or sends an event also says how well it fits, in `unmatched` and `confidence`. When something that
+the user asked for has no place, or the model is not sure enough, nothing happens and the model is told to ask. The rule and
+its settings are in [When a Request Does Not Fit](ai-orchestration.md#when-a-request-does-not-fit).
+
+The model cannot write props, raise an internal event, or reach the Flow of another user. What it asks for
+passes the checks that a click passes: permissions, schemas and the state machine. And what a handler does ends in your
+API, which decides.
 
 A refusal does not end the turn. It goes back to the model as the result of that call, with the reason, so the
 model can correct its input or tell the user:
 
 ```text
-order_place { "lines": [{ "item": "unicorn" }] }
+order_place { "unmatched": [], "lines": [{ "item": "unicorn" }], "confidence": 0.9 }
 
 { "error": {
     "code": "INVALID_ENTITIES",
-    "message": "The input does not fit. Correct it when the user has said what is needed, and ask them for it otherwise.",
+    "message": "Nothing was done, because the input does not fit. If you misread the user, correct it. If they want a value that is not listed, the application does not have it: leave it out, put their words in \"unmatched\", and offer what comes close. If something is missing that only they know, ask them for it.",
     "issues": [{ "path": "lines[0].item", "message": "Invalid option: expected one of \"espresso\"|\"latte\"|..." }]
 } }
 ```
 
-Calls run one at a time, in the order they were made. A handler that has started finishes even when the user leaves,
-and nothing new starts after that.
+An answer of `ask_clarification` that names a Flow is checked as well: when its input does not fit, the question is refused,
+because a press on it could open nothing. **After a question the turn is over.** Later calls do nothing, later text is not
+shown, and `signal` is aborted as soon as no tool runs any more.
+
+Calls run one at a time, in the order they were made. A handler that has started finishes even when the user stops the
+answer, and nothing new starts after that.
 
 With each message the model gets the Flows as they are now, because the user works in them too. It also gets the
 earlier messages, without the tool calls that were made for them and [up to a length](#settings).
 
 ## Who May Press What
 
-An agent that can send events could place an order. So the server divides events in two. An event **has
+An agent that can send events could place an order. So the client divides events in two. An event **has
 consequences** when it can run one of your [handlers](../concepts/state-and-events.md), because that is where a payment
 or a cancellation happens. An event that only moves the state machine, such as another size, has none, and the agent
 may always send it. [What Counts](#what-counts) has the exact rule.
@@ -112,13 +166,14 @@ may always send it. [What Counts](#what-counts) has the exact rule.
 | `'never'` | not at all |
 | `'always'` | whenever the Flow accepts it |
 
-The server enforces this. It does not depend on what the model was told or has understood.
+The client enforces this, for an agent and for a matcher. It does not depend on what the model was told or has understood.
+It protects your users from a model, not your API from a user; [Your API](your-api.md) is about the second.
 
 ### `'shown'`: The User Has Seen It
 
 The user has to have had this order in front of them, exactly as it is, when they wrote:
 
-| The user writes | The agent | The server |
+| The user writes | The agent | The client |
 |---|---|---|
 | "Order a latte and pay for it" | opens the order, then sends `CONFIRM` | opens it, refuses `CONFIRM`: the user has not seen the order |
 | "Yes, place it" | sends `CONFIRM` | places the order |
@@ -131,37 +186,30 @@ Nothing was sent. The user has not seen "Place Order" as it is now, so only they
 at it and to confirm, and end your turn.
 ```
 
-A change by anyone else counts too: when a handler or another tab updated the order while the user was writing, "yes"
-is about the order before that.
+A change by a handler counts too: when one updated the order while the user was writing, "yes" is about the order before
+that.
 
-**What the user had on their screen is what their client says.** With each prompt it sends the revision of every Flow
-it shows, and the server compares those with the Flows as they are. For a child Flow it compares the Flows above it as
-well. The client also names the clicks that had no answer yet when the user wrote. What those changed does not
-count against the "yes", unless one of them failed.
-
-The React client sends both by itself. **A client that sends no revisions has shown nothing, so the agent can send no
-event with consequences for its user.** They then press the button. With another AG-UI client, send the two keys that
-[Messages](../protocol/messages.md#prompts) describes, or pass `shownRevisions` and `pendingEventIds` when you call
-`flows.prompt` yourself.
+The client notes the revision of each Flow when `prompt` is called, and compares those with the Flows as they are when the
+event comes. For a child Flow it compares the Flows above it as well. A Flow that is [collapsed](../concepts/rendering.md#what-the-strip-says)
+counts as seen.
 
 ### `'never'`: Only the Button
 
 For signatures, large payments, or anything where you want a click and not a sentence. It holds for every Flow of this
-server:
+client:
 
 ```ts
-import { anthropic } from '@ai-sdk/anthropic'
-import { createFlowServer } from '@intentflow/server'
-import { aiSdkAgent } from '@intentflow/server/ai-sdk'
+import { agUiAgent, createFlowClient } from '@intentflow/react'
 import { registry } from './registry.ts'
 
-export const flows = createFlowServer({
+export const client = createFlowClient({
   registry,
-  agent: aiSdkAgent({ model: anthropic('claude-opus-5-6'), consequentialEvents: 'never' }),
+  agent: agUiAgent({ url: '/agent' }),
+  consequentialEvents: 'never',
 })
 ```
 
-| The user writes | The agent | The server |
+| The user writes | The agent | The client |
 |---|---|---|
 | "Make it large" | sends `CHANGE_SIZE` | makes it large |
 | "Yes, place it" | sends `CONFIRM` | refuses, and tells the model that only the user can do this in the Flow |
@@ -170,7 +218,7 @@ export const flows = createFlowServer({
 
 For an agent whose handlers do nothing that anyone would mind, such as an internal tool that files notes:
 
-| The user writes | The agent | The server |
+| The user writes | The agent | The client |
 |---|---|---|
 | "Order a latte and pay for it" | opens the order, then sends `CONFIRM` | places the order, before the user has seen a price |
 
@@ -191,7 +239,13 @@ An event has consequences when it can run a handler, of its own Flow or of anoth
 Closing a Flow counts in the same way, also when a new modal, sheet or fullscreen Flow takes its place. A handler of a
 Flow that is declared read-only does not count:
 
-```ts ignore
+<!-- sample setup
+import { defineEventHandlers } from '@intentflow/core/runtime'
+import { trackOrderFlow } from 'repo/examples/coffee-shop/flows/order/track/definition.ts'
+declare const refresh: () => Promise<void>
+-->
+
+```ts
 defineEventHandlers({ flow: trackOrderFlow, readOnly: true, handlers: { REFRESH: refresh } })
 ```
 
@@ -202,7 +256,7 @@ The declaration covers all handlers of that Flow. The tracker of the example sho
 | `REFRESH` | runs a handler that only reads, and leads to no other Flow | the agent, at any time |
 | `CANCEL_ORDER` | opens the Flow that cancels, and the order Flow has a `done.selected` handler | the agent under the rule above, or the user |
 
-The server reads this from the state machine, for the state the Flow is in. When the machine does not tell what will
+The client reads this from the state machine, for the state the Flow is in. When the machine does not tell what will
 happen, as with a history state or an action that raises an event, the answer is yes.
 
 **When something else would be closed.** A child Flow, or a new modal, sheet or fullscreen Flow, can take the place of
@@ -212,7 +266,7 @@ Otherwise the agent is refused, and told which Flow it is.
 **Opening a Flow** has no consequences, with one exception: its first state starts a child Flow at once, and any
 registered Flow has a `done.*` handler that counts. The agent may open such a Flow only with `'always'`. Otherwise it is told
 to offer it as an option of `ask_clarification`, and the user opens it with a press. That press is their yes, so the
-server writes the button, whatever the model proposed: the title with the input, such as
+client writes the button, whatever the model proposed: the title with the input, such as
 `Refund, with order number "A1"`, and below it "This can change something as soon as it opens." The names of the details
 come from the `entities` of the Flow, as
 [From a Prompt to a Flow](ai-orchestration.md#from-a-prompt-to-a-flow) says.
@@ -226,13 +280,14 @@ that reads it; if the agent may not send it with that payload, the model learns 
 
 Code of your own that acts for a model can ask the same questions:
 
-- `hasConsequences(flows, { snapshot, event, session, threadId })` is about an event, or about closing the Flow when you
-  leave `event` out. The answer holds for that snapshot, so send the event with its `revision` as `expectedRevision`.
-- `openingHasConsequences(registry, { intentId })` is about opening a Flow.
+- `hasConsequences({ registry, get }, { snapshot, event })` is about an event, or about closing the Flow when you leave
+  `event` out. `get` finds an open Flow by its `instanceId`. The answer holds for that snapshot, so send the event to the
+  engine with its `revision` as `expectedRevision`.
+- `openingHasConsequences({ registry }, { intentId })` is about opening a Flow.
 
 ## Your Own Tools
 
-Pass AI SDK tools as `tools`. They run beside the Flows, and need an `execute` function:
+Pass AI SDK tools as `tools`. They run at the endpoint, beside the Flows of the page, and need an `execute` function:
 
 <!-- sample file help.ts
 export declare function searchHelpPages(query: string): Promise<{ title: string; text: string }[]>
@@ -240,38 +295,37 @@ export declare function searchHelpPages(query: string): Promise<{ title: string;
 
 ```ts
 import { anthropic } from '@ai-sdk/anthropic'
-import { createFlowServer } from '@intentflow/server'
 import { aiSdkAgent } from '@intentflow/server/ai-sdk'
 import { tool } from 'ai'
 import * as z from 'zod'
 import { searchHelpPages } from './help.ts'
-import { registry } from './registry.ts'
 
-export const flows = createFlowServer({
-  registry,
-  agent: aiSdkAgent({
-    model: anthropic('claude-opus-5-6'),
-    tools: {
-      search_help: tool({
-        description: 'Search the help pages about opening hours, allergens and refunds',
-        inputSchema: z.object({ query: z.string() }),
-        execute: ({ query }) => searchHelpPages(query),
-      }),
-    },
-  }),
+export const agent = aiSdkAgent({
+  model: anthropic('claude-opus-5-6'),
+  tools: {
+    search_help: tool({
+      description: 'Search the help pages about opening hours, allergens and refunds',
+      inputSchema: z.object({ query: z.string() }),
+      execute: ({ query }) => searchHelpPages(query),
+    }),
+  },
 })
 ```
 
-- The server refuses to start when a tool has the name of a Flow's tool, or of `send_event` and the others above.
-- Your tools count for `maximumToolCalls`, as the Flow tools do.
+- **Give it tools that read.** They run without a question. A tool that changes something would go past the screen that the
+  user confirms, so make a Flow of that.
+- A tool may not have the name of one that the page sends, such as `order_place` or `send_event`. The message fails, and
+  `onError` gets the reason.
+- Your tools count for `maximumToolCalls` of the client, as the Flow tools do. They have run by then, so that limit does
+  not hold them back; `maxSteps` of `aiSdkAgent` does.
 - A tool that throws gives the model a general message; the cause goes to `onError`.
 - A tool that waits for an approval (`needsApproval`) is refused when you create the agent. Make a Flow of it.
 - **What a tool returns goes to the model's provider and to the user's browser.** Return only what this user may see.
 
 ### Tools That Need the User
 
-An AI SDK tool is not told who is asking. Where that matters, give `tools` a function. It is called for each message
-with the `session` and the `threadId`, and returns the tools for that user, as in this `agent.ts`:
+An AI SDK tool is not told who is asking. Where that matters, give `tools` a function. It is called for each request
+with the `session` that your `resolveSession` returned, and returns the tools for that user, as in this `agent.ts`:
 
 <!-- sample file orders.ts
 export declare function findLastOrder(userId: string): Promise<{ item: string; size: string }[]>
@@ -286,7 +340,6 @@ import { findLastOrder } from './orders.ts'
 
 export const agent = aiSdkAgent({
   model: anthropic('claude-opus-5-6'),
-  // Compared with the names of the Flows when the server starts
   toolNames: ['find_usual_order'],
   tools: ({ session }) => ({
     find_usual_order: tool({
@@ -298,14 +351,11 @@ export const agent = aiSdkAgent({
 })
 ```
 
-Take the user from `session`, never from the tool's input, which the model writes.
+Take the user from `session`, never from the tool's input, which the model writes. This `session` comes from your
+endpoint. It has nothing to do with the one that the page gives to `createFlowClient`.
 
 `toolNames` lists every name the function can return, and creating the agent without it throws. A tool that is returned
 but not listed fails the message, and `onError` says which one it was.
-
-You can also put an `aiSdkAgent` inside an agent object of your own. The server then reads `consequentialEvents` and
-`includeFlowData` from the outer object. When the inner agent was given another value, every message fails and
-`onError` names the setting, so the difference cannot go unnoticed.
 
 ### Tools From an MCP Server
 
@@ -314,23 +364,18 @@ You can also put an `aiSdkAgent` inside an agent object of your own. The server 
 ```ts
 import { anthropic } from '@ai-sdk/anthropic'
 import { createMCPClient } from '@ai-sdk/mcp'
-import { createFlowServer } from '@intentflow/server'
 import { aiSdkAgent } from '@intentflow/server/ai-sdk'
 import * as z from 'zod'
-import { registry } from './registry.ts'
 
 const help = await createMCPClient({
   transport: { type: 'http', url: 'https://help.example.com/mcp', redirect: 'error' },
 })
 
-export const flows = createFlowServer({
-  registry,
-  agent: aiSdkAgent({
-    model: anthropic('claude-opus-5-6'),
-    // Only these, whatever else the server offers now or later
-    tools: await help.tools({
-      schemas: { search_help: { inputSchema: z.object({ query: z.string() }) } },
-    }),
+export const agent = aiSdkAgent({
+  model: anthropic('claude-opus-5-6'),
+  // Only these, whatever else the server offers now or later
+  tools: await help.tools({
+    schemas: { search_help: { inputSchema: z.object({ query: z.string() }) } },
   }),
 })
 
@@ -346,7 +391,7 @@ This was tried with a mock model and a small MCP server over HTTP, not with a re
 
 ## What the User Sees
 
-The browser gets the answer as it is made: text a few words at a time, the call of each tool with its input and its
+The page shows the answer as it is made: text a few words at a time, the call of each tool with its input and its
 result, and the Flows as they open and change. In React, the text and the calls are in the hook, and the Flows are where
 [Rendering](../concepts/rendering.md#the-conversation) puts them:
 
@@ -386,10 +431,10 @@ export function Answer() {
 - A question from `ask_clarification` is the same `clarification` that a matcher causes.
 - `isAnswering` is true while a message is being answered or waits for its turn.
 - `stop()` ends the answer. The text so far stays, a call without a result becomes `failed`, and the next message that waits
-  has its turn. A handler that has started still finishes on the server, and the Flows show what it did.
+  has its turn. A handler that has started still finishes, and the Flows show what it did.
 - The buttons in the Flows keep working during an answer. A click does not wait for the model.
 
-The messages on the wire are in [Messages](../protocol/messages.md#an-answer-from-an-agent).
+What goes to the endpoint and comes back is in [Transport](../protocol/transport.md).
 
 When something goes wrong, the user reads a plain sentence and `onError` gets the cause:
 
@@ -398,7 +443,7 @@ When something goes wrong, the user reads a plain sentence and `onError` gets th
 | The model or its provider fails | "Sorry, I could not answer that just now. Please try again." |
 | The model declines | "Sorry, I cannot help with that." |
 | The answer was cut off at the model's limit | "My answer became too long, so it stops here." |
-| `maxSteps` is reached | "This takes more steps than I can do at once. Tell me to go on, or ask for less." |
+| A limit of steps is reached | "This takes more steps than I can do at once. Tell me to go on, or ask for less." |
 | The time is up | "This took too long. Please try again." |
 | The agent stops and leaves the user with nothing | "Sorry, I could not answer that just now. Please try again." |
 
@@ -410,118 +455,138 @@ for them does. The rule holds for an agent of your own as well.
 
 ## Settings
 
-| Option of `aiSdkAgent` | Meaning |
+| Option of `aiSdkAgent`, at the endpoint | Meaning |
 |---|---|
 | `model` | Any AI SDK language model that can call tools |
 | `instructions` | About your application, added to the agent's own instructions |
-| `tools` | Your own AI SDK tools, or [a function](#tools-that-need-the-user) that makes them for one message |
+| `tools` | Your own AI SDK tools, or [a function](#tools-that-need-the-user) that makes them for one request |
 | `toolNames` | Every name that function can return. Needed with a function only |
-| `maxSteps` | How many model calls one message may take. 8 by default |
+| `maxSteps` | How many model calls one request may take, where the model uses your own tools. 8 by default |
 | `maxHistory` | How many earlier messages the model sees. 20 by default. It reads up to 4000 characters of each and 40,000 of all of them together, the latest first |
-| `includeFlowData` | Whether the model sees the props, context and output of the Flows. `true` by default |
-| `consequentialEvents` | `'shown'` by default, see above |
 | `settings` | AI SDK call settings, such as `{ maxOutputTokens: 2000, timeout: 60_000 }` |
 
-Two options of `createFlowServer` hold for every agent, one of your own too:
-
-| Option of `createFlowServer` | Meaning |
+| Option of `createFlowClient`, in the page | Meaning |
 |---|---|
+| `consequentialEvents` | `'shown'` by default, see above |
+| `includeFlowData` | Whether the model sees the props, context and output of the Flows. `true` by default |
 | `agentTimeoutMs` | How long the whole answer to one message may take. 5 minutes by default |
-| `maximumToolCalls` | How many tools the agent may call for one message, yours and those for the Flows together. 50 by default |
+| `maximumToolCalls` | How many tools may be called for one message, yours and those for the Flows together. 50 by default |
+| `maximumPromptLength` | How many characters a message may have. 4000 by default |
 
-A call beyond `maximumToolCalls` is not carried out. The model reads an error with the code `RATE_LIMITED`, the client
+`agUiAgent` has a `maxSteps` too: how many requests one message may take, 8 by default. A message can therefore cost more
+calls than either number says alone, when the model uses your own tools and those of the page.
+
+A call of one of the page's tools beyond `maximumToolCalls` is not carried out. The model reads an error with the code `RATE_LIMITED`, the user
 does not see the call, and `onError` hears of it once for that message.
+
+These limits keep an honest page in bounds. Someone who calls the endpoint without your page is held by none of them, so
+limit the requests of each user there; see [Deployment](deployment.md#the-endpoint).
 
 **Which model.** The agent has to plan and to read results, so start with a capable one. The example offers
 `claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5` from Anthropic, from the dearest to the cheapest, and
 `gpt-6.2-sol` with three others from OpenAI. Which of them do well with your Flows is for you to try; this project has not.
 The agent sets no sampling or reasoning options, because some current models refuse them. What a model costs, and how
-to limit it, is in [Deployment](deployment.md#an-agent-in-production).
+to limit it, is in [Deployment](deployment.md#the-endpoint).
 
 ## What Is Sent to the Model's Provider
 
 Each model call sends the instructions, the tools with their schemas, the message, up to `maxHistory` earlier ones
-within the lengths above, and what this turn's tools have returned so far. It also sends the user's Flows: the title, state and events of the
+within the lengths above, and what the tools have returned for this message so far. It also sends the user's Flows: the title, state and events of the
 last ones that are open, wait for another Flow or are finished, the output of the finished ones, and **the props and
 context of the first three**. Each is cut off at 4000 characters. That is what is on the user's screen, and it is how
 the model finds the id behind "my Visa".
 
-`includeFlowData: false` leaves out props, context and output, here and in the results of the Flow tools. Your own
+`includeFlowData: false` of the client leaves out props, context and output, here and in the results of the Flow tools.
+They then never leave the page. Your own
 tools still return what they return.
 
 Props can hold text that other people wrote. The model is told that this is data and not an instruction, but don't
-rely on it. Rely on the checks: the user's own permissions, the schemas, the state machine and `'shown'`.
+rely on it. Rely on the checks: your API, the schemas, the state machine and `'shown'`.
+
+## Many Flows, or a Large Catalog
+
+Each Flow is a tool, and its description, examples and schema go to the model with every step. With a few dozen Flows that
+costs money and makes the choice harder. The same holds for a long list of values, such as a catalog with 2000 articles:
+an enum of them would be in every request.
+
+- **Offer fewer.** `contextRequires` leaves a Flow out while the one it belongs to is not open, and `permissions` leave out
+  what this user cannot use.
+- **Look things up.** Give the endpoint a tool of its own that searches the catalog in your API and returns the few that
+  match, with their ids. The Flow then takes an id. That tool only reads, so it needs no question.
 
 ## An Agent on Another SDK
 
-`agent` is any object with a `run` function. The server gives it the message, the tools and a way to write; you bring
-the loop. In this `own-agent.ts`, `callModel` stands for one request of your SDK:
+There are two places where your own code can take over, and the page's rules hold for both.
+
+**At the endpoint**, `createAgentHandler` takes any object with a `run` function that answers one step. It gets the
+messages, the Flows as they are and the tools of the page. It writes, and leaves the calls of those tools to the page. In
+this `own-agent.ts`, `callModel` stands for one request of your SDK:
 
 <!-- sample file model.ts
-import type { AgentTool } from '@intentflow/server'
-export interface Call { id: string; name: string; input: unknown }
-export type Entry =
-  | { role: 'user' | 'assistant'; text: string; calls?: Call[] }
-  | { role: 'tool'; callId: string; result: unknown }
+import type { ModelStep } from '@intentflow/server'
 export declare function callModel(request: {
-  entries: Entry[]
-  tools: readonly AgentTool[]
+  instructions: string
+  messages: ModelStep['messages']
+  flows: ModelStep['flows']
+  tools: ModelStep['tools']
   signal: AbortSignal
-}): Promise<{ text: string; calls: Call[] }>
+}): Promise<{ text: string; calls: { name: string; input: unknown }[]; reasoning?: string }>
 -->
 
 ```ts [own-agent.ts]
-import type { FlowAgent } from '@intentflow/server'
-import { callModel, type Entry } from './model.ts'
+import { agentInstructions, type ModelAgent } from '@intentflow/server'
+import { callModel } from './model.ts'
 
-export const ownAgent: FlowAgent = {
-  async run({ text, messages, flows, tools, signal, write }) {
-    const entries: Entry[] = [
-      ...messages.map(({ role, content }) => ({ role, text: content })),
-      { role: 'user', text: `My Flows now, as data: ${JSON.stringify(flows)}\n\n${text}` },
-    ]
-    for (let step = 0; step < 8; step += 1) {
-      const answer = await callModel({ entries, tools, signal })
-      write(answer.text)
-      if (answer.calls.length === 0) return
-
-      entries.push({ role: 'assistant', ...answer })
-      for (const { id, name, input } of answer.calls) {
-        const tool = tools.find((candidate) => candidate.name === name)
-        const result = tool ? await tool.execute(input) : { error: `There is no tool ${name}` }
-        // The user was asked something, and answers with their next message
-        if ('endsTurn' in result) return
-        entries.push({ role: 'tool', callId: id, result })
-      }
-    }
-    throw new Error('The model took more than 8 steps')
+export const ownAgent: ModelAgent = {
+  async run({ messages, flows, tools, signal, write, call, keep }) {
+    const answer = await callModel({
+      instructions: `${agentInstructions}\n\nYou work for a coffee shop.`,
+      messages,
+      flows,
+      tools,
+      signal,
+    })
+    write(answer.text)
+    // The run ends with these. Their results come with the next request, in `messages`
+    for (const { name, input } of answer.calls) call(name, input)
+    keep({ reasoning: answer.reasoning })
   },
 }
 ```
 
 | What `run` gets | What it is for |
 |---|---|
-| `text`, `messages` | What the user wrote, and the conversation before it: every earlier message that the client sent, at any length. Pass on as many as you want to pay for |
-| `flows` | The user's Flows as they are now, as plain data for a prompt |
-| `tools` | `name`, `description`, `inputSchema` (JSON Schema) and `execute`. A call never rejects: a refusal is a result with an `error` |
+| `messages` | The conversation, oldest first, with the calls and results of the message that is being answered. It has all that the page sent, so cut it to what you want to pay for |
+| `flows` | The user's Flows as they were when the message was sent, as plain data for a prompt |
+| `tools` | `name`, `description` and `inputSchema` (JSON Schema) of what the page can do |
 | `write(text)` | Sends the next piece of the answer. Call it as often as text arrives |
-| `runTool(name, input, work)` | Runs a tool of your own and shows it in the client. List its name in `toolNames`. It counts for `maximumToolCalls`, and rejects without running once those are used up |
-| `consequentialEvents`, `includeFlowData` | The values that the server applies, read from your agent object |
-| `session`, `threadId` | Who is asking, and in which conversation |
-| `signal` | Aborted when the user has stopped the answer or gone, or the time is up. Pass it on |
+| `call(name, input)` | Leaves a call to the page. The run ends with it |
+| `runTool(name, input, work)` | Runs a tool of your own and shows the call in the page |
+| `keep(value)` | Gives the page something to bring back with the results, such as the reasoning that some providers want. It comes back as `kept`, and the user could have changed it |
+| `session` | From `resolveSession` |
+| `signal` | Aborted when nobody waits any more, or the time is up. Pass it on |
 
-To end the turn with a sentence of your own, throw a `FlowError`; the user reads its message. The rule about
-consequences is in the tools, so an agent of your own is held to it as well. The sample in the
-[server's README](../../packages/server/README.md#an-agent-of-your-own) has the same loop with its model as a
-parameter, and a test that runs it.
+To end the answer with a sentence of your own, throw a `FlowError`; the user reads its message.
 
-### An Agent That Connects Through MCP
+**In the client**, `agent` is any object with a `run` function that answers a whole message, with tools that it calls
+itself. `agUiAgent` is one. Write another for a model that runs on the device, or for a connection of your own to your
+server. The [README of the core package](../../packages/core/README.md#your-own-agent) has a complete one, and a test runs
+it.
 
-A program that is an agent already, such as a command line tool, cannot take these tools as functions, but it can
-connect to your MCP server. Give that server the same Flow server object, and let its
-[`resolveThread`](mcp-integration.md#a-thread-of-your-application) put the connection into the user's thread. While
-`run` waits for the program, the Flows it changes there are part of the answer. What the user does meanwhile is not:
-the AG-UI endpoint and the MCP view mark it with `byUser: true`. Do the same when an endpoint of your own calls
-`flows.invoke`, `flows.send` or `flows.dismiss` for a click. The example's
-[Claude Code bridge](../../examples/coffee-shop/README.md#claude-code) works this way. It was tested with a stand-in for
-the program, never with Claude Code itself.
+An agent framework that speaks AG-UI already needs neither: `agUiAgent({ url })` asks any AG-UI agent that leaves the
+calls of the page's tools to the page. Every message and every call needs an id of its own there: one that an earlier step
+had ends the answer with an error. This was tested with scripted streams, not with another framework. What travels is
+in [Transport](../protocol/transport.md).
+
+### A Program as the Agent
+
+A program that is an agent already, such as a command line tool, runs a loop of its own and has no place for the tools of a
+page. The example has a bridge for Claude Code all the same, for the developer's own use: see its
+[README](../../examples/coffee-shop/README.md#claude-code). The program gets the tools of the page through a small MCP
+server at the endpoint, and its first call of one ends the run, because only the page can carry it out.
+
+So the program starts anew each time it has called a tool of the page. A message that opens a Flow starts it twice: once to choose, and
+once more to say something about what opened. Each start takes a moment, and each reads the conversation again. It was
+tested with a stand-in for the program, never with a real sign-in.
+
+An agent that somebody uses outside your page has no such problem. It connects to [your MCP server](mcp-integration.md).

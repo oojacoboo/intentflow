@@ -12,6 +12,9 @@ catalog:
   '@ai-sdk/openai': ^4.0.144
   '@babel/core': ^7.29.21
   '@clack/prompts': ^1.9.0
+  # Fonts as .ttf files, which React Native can load and those of @fontsource are not
+  '@expo-google-fonts/covered-by-your-grace': ^0.4.1
+  '@expo-google-fonts/libre-franklin': ^0.4.2
   '@fontsource-variable/libre-franklin': ^5.3.1
   '@fontsource/covered-by-your-grace': ^5.3.1
   '@hono/node-server': ^2.2.0
@@ -22,6 +25,8 @@ catalog:
   '@modelcontextprotocol/server': ^2.6.0
   # Exact: inf/node/Dockerfile installs the browser build of this version
   '@playwright/test': 1.66.1
+  # Exact, with the other react-native packages: what Expo Go 58 contains, by expo/bundledNativeModules.json
+  '@react-native-async-storage/async-storage': 2.2.0
   # Exact, with react-native: the versions of Expo SDK 58
   '@react-native/babel-preset': 0.88.2
   '@testing-library/dom': ^10.4.2
@@ -37,6 +42,9 @@ catalog:
   ai: ^7.1.20
   ajv: ^8.20.0
   ajv-formats: ^3.0.1
+  expo: ~58.1.5
+  expo-crypto: ~58.0.9
+  expo-font: ~58.0.12
   happy-dom: ^21.0.4
   hono: ^5.0.5
   jsdom: ^31.3.0
@@ -49,8 +57,8 @@ catalog:
   react-dom: ^19.3.1
   # Exact: vitest-native covers 0.86 to 0.88 only
   react-native: 0.88.2
-  # Exact: @ag-ui/client pins it, and its agents return Observables of this copy
-  rxjs: 7.8.1
+  react-native-safe-area-context: ~5.11.1
+  react-native-svg: 15.16.0
   test-renderer: ^1.3.4
   tsdown: ^0.23.12
   typescript: ~7.1.2

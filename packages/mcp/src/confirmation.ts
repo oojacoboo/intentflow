@@ -1,9 +1,4 @@
-import {
-  FlowError,
-  type FlowDefinition,
-  type FlowSnapshot,
-  type UntypedEvent,
-} from '@intentflow/core'
+import type { Session } from '@intentflow/core'
 import {
   acceptedContent,
   inputRequired,
@@ -12,46 +7,47 @@ import {
   type ServerContext,
 } from '@modelcontextprotocol/server'
 import * as z from 'zod'
-import { describeConfirmation, describeOpening } from './describe.ts'
+import { hashOf } from './hash.ts'
 import { canAskUser, type HostCapabilities } from './host.ts'
+import { Refusal } from './refusal.ts'
 import type { Signer } from './signer.ts'
-import type { Caller, Threads } from './threads.ts'
-
-/** Something a model wants to do, as the user is asked to confirm it */
-interface Proposal {
-  /** The answer counts for exactly this */
-  subject:
-    | { instanceId: string; event: UntypedEvent }
-    | { intentId: string; entities: Record<string, unknown> }
-  /** Where it would happen */
-  threadId: string
-  /** What the instance shows, at which the user confirms it */
-  revision?: number
-  /** Undefined when it does not fit in one */
-  question: string | undefined
-}
 
 /** What the server signs when it asks, so that the answer can only be for that question. The client can read it */
-interface ConfirmationClaims extends Pick<Proposal, 'subject' | 'revision'> {
-  thread: string
-  eventId: string
+interface ConfirmationClaims {
+  /** Who asked. Null for someone who is not signed in */
+  userId: string | null
+  /** The one the Flow gets after a yes, so that an answer that arrives twice has one idempotency key */
+  instanceId: string
+  /** Hash of everything that the call says */
+  call: string
+  /** Hash of the Flow as the question showed it */
+  flow: string
   /** Milliseconds since the epoch */
   expiresAt: number
 }
 
-export type ConfirmationOutcome =
-  /**
-   * `eventId` is the one of the question, so an answer that arrives twice is applied once. The user
-   * agreed to it at `revision`; the Flow server has to refuse it at any other. `threadId` is where the
-   * question said it would happen
-   */
-  | { type: 'confirmed'; eventId: string; threadId: string; revision?: number }
-  | { type: 'declined' }
-  /** Closed without a yes or a no, by the user or by a program that has nobody to ask */
-  | { type: 'unanswered' }
-  /** The host cannot ask its user */
-  | { type: 'unavailable' }
-  | { type: 'question'; result: InputRequiredResult }
+/** What came back with a call that was asked about */
+export interface ConfirmationAnswer extends Pick<ConfirmationClaims, 'instanceId' | 'flow'> {
+  /** `none` when the question was closed without a yes or a no, by the user or by a program that has nobody to ask */
+  reply: 'yes' | 'no' | 'none'
+}
+
+export interface Proposal {
+  /** The call as it came, with the name of its tool. The yes counts for exactly this */
+  call: unknown
+  instanceId: string
+  /** The Flow as it was built, or nothing when it is only to open. A yes counts for no other */
+  flow: unknown
+  /** Undefined when it does not fit in one */
+  question: string | undefined
+}
+
+/** Who made the call that needs a yes, and through which host */
+export interface Asker {
+  session: Session
+  capabilities: HostCapabilities
+  context: ServerContext
+}
 
 const answerKey = 'confirm'
 const answerSchema = z.object({
@@ -60,98 +56,68 @@ const answerSchema = z.object({
 })
 const tenMinutes = 10 * 60 * 1000
 
-/** Who made the call that needs a confirmation, and through which host */
-interface Asker extends Caller {
-  capabilities: HostCapabilities
-  context: ServerContext
-}
-
-/** Has the user confirm what a model does, through the host: asks, or reads the answer to an earlier question */
+/** Has the user confirm what a model does, through the host. Nothing is stored: the question goes out sealed */
 export type Confirmation = ReturnType<typeof createConfirmation>
 
-export function createConfirmation(signer: Signer, threads: Threads) {
+export function createConfirmation(signer: Signer) {
   return {
-    ofEvent: (
-      {
-        flow,
-        snapshot,
-        event,
-        threadId,
-      }: { flow: FlowDefinition; snapshot: FlowSnapshot; event: UntypedEvent; threadId: string },
-      asker: Asker,
-    ) => {
-      const { instanceId, revision } = snapshot
-      const question = describeConfirmation(snapshot, event, flow.events[event.type])
-      return confirm({ subject: { instanceId, event }, threadId, revision, question }, asker)
-    },
+    /**
+     * The answer that came with a call, or undefined when nobody was asked yet
+     *
+     * Throws PERMISSION_DENIED for one to another call, of somebody else, or that is too old.
+     */
+    async readAnswer(
+      call: unknown,
+      { session, context }: Asker,
+    ): Promise<ConfirmationAnswer | undefined> {
+      const { inputResponses } = context.mcpReq
+      const response = inputResponse(inputResponses, answerKey)
+      if (response.kind === 'missing') return undefined
 
-    ofOpening: (
-      {
-        flow: { intentId, meta, entities: schema },
-        entities,
-        threadId,
-      }: { flow: FlowDefinition; entities: Record<string, unknown>; threadId: string },
-      asker: Asker,
-    ) => {
-      const question = describeOpening({ title: meta.title, schema }, entities)
-      return confirm({ subject: { intentId, entities }, threadId, question }, asker)
-    },
-  }
-
-  async function confirm(
-    { subject, threadId, revision, question }: Proposal,
-    { context, capabilities, ...caller }: Asker,
-  ): Promise<ConfirmationOutcome> {
-    const instanceId = 'instanceId' in subject ? subject.instanceId : undefined
-    const { inputResponses } = context.mcpReq
-    const response = inputResponse(inputResponses, answerKey)
-
-    if (response.kind === 'missing') {
-      if (!canAskUser(capabilities)) return { type: 'unavailable' }
-      if (question === undefined) {
-        throw new FlowError(
-          instanceId === undefined ? 'INVALID_ENTITIES' : 'INVALID_PAYLOAD',
-          'This has more details than the user can be shown to confirm. Send fewer.',
-          { instanceId },
-        )
+      const sealed = context.mcpReq.requestState<string>()
+      const asked =
+        typeof sealed === 'string'
+          ? ((await signer.open('confirmation', sealed)) as ConfirmationClaims | undefined)
+          : undefined
+      const isAnswerToThis =
+        asked !== undefined &&
+        asked.userId === (session.userId ?? null) &&
+        asked.call === (await hashOf(call)) &&
+        asked.expiresAt >= Date.now()
+      if (!isAnswerToThis) {
+        throw new Refusal('PERMISSION_DENIED', 'The confirmation is not valid any more.')
       }
+      const { instanceId, flow } = asked
+      if (response.kind !== 'elicit' || response.action === 'cancel') {
+        return { instanceId, flow, reply: 'none' }
+      }
+      const content = acceptedContent(inputResponses, answerKey, answerSchema)
+      return { instanceId, flow, reply: content?.confirm === true ? 'yes' : 'no' }
+    },
+
+    /** Whether a yes was given to the Flow as it is now */
+    isStillTrue: async ({ flow }: ConfirmationAnswer, now: unknown): Promise<boolean> =>
+      flow === (await hashOf(now)),
+
+    /** The question for the host, or undefined when it cannot ask it: it has no form, or not all of it fits */
+    async ask(
+      { call, instanceId, flow, question }: Proposal,
+      { session, capabilities }: Asker,
+    ): Promise<InputRequiredResult | undefined> {
+      if (!canAskUser(capabilities) || question === undefined) return undefined
       const claims: ConfirmationClaims = {
-        subject,
-        thread: await threads.coverNameOf(threadId),
-        revision,
-        eventId: crypto.randomUUID(),
+        userId: session.userId ?? null,
+        instanceId,
+        call: await hashOf(call),
+        flow: await hashOf(flow),
         expiresAt: Date.now() + tenMinutes,
       }
-      const result = inputRequired({
+      return inputRequired({
         inputRequests: {
           [answerKey]: inputRequired.elicit({ message: question, requestedSchema: answerSchema }),
         },
         requestState: await signer.seal('confirmation', claims),
       })
-      return { type: 'question', result }
-    }
-
-    const sealed = context.mcpReq.requestState<string>()
-    const asked =
-      typeof sealed === 'string'
-        ? ((await signer.open('confirmation', sealed)) as ConfirmationClaims | undefined)
-        : undefined
-    const askedThread = asked && (await threads.uncover(caller, asked.thread))
-    const isAnswerToThis =
-      askedThread !== undefined &&
-      // An anonymous caller gets a new thread for each opening, so there the one of the question counts
-      (instanceId === undefined || askedThread === threadId) &&
-      JSON.stringify(asked?.subject) === JSON.stringify(subject)
-    if (!asked || !isAnswerToThis || asked.expiresAt < Date.now()) {
-      throw new FlowError('PERMISSION_DENIED', 'The confirmation is not valid any more.', {
-        instanceId,
-      })
-    }
-    if (response.kind !== 'elicit' || response.action === 'cancel') return { type: 'unanswered' }
-    if (acceptedContent(inputResponses, answerKey, answerSchema)?.confirm !== true) {
-      return { type: 'declined' }
-    }
-    const { eventId, revision: askedRevision } = asked
-    return { type: 'confirmed', eventId, threadId: askedThread, revision: askedRevision }
+    },
   }
 }

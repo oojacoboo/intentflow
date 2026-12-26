@@ -6,6 +6,8 @@ import { build } from 'vite'
 import { refuseNodeModules } from './refuse-node-modules.ts'
 
 const kilobytes = (size: number) => `${(size / 1000).toFixed(1)} kB`
+/** Of the whole page, gzipped, with React and Zod. A little above the 200.4 kB that it had when this was set */
+const maximumSize = 210_000
 
 test('Vite builds a client from what is published', async (context) => {
   const result = await build({
@@ -30,10 +32,33 @@ test('Vite builds a client from what is published', async (context) => {
       `${fileName}: ${kilobytes(Buffer.byteLength(code))}, gzip ${kilobytes(gzipSync(code).length)}`,
     )
   }
+  const size = chunks.reduce((sum, { code }) => sum + gzipSync(code).length, 0)
+  assert(size < maximumSize, `The page has ${kilobytes(size)}`)
   const bundled = chunks.flatMap(({ moduleIds }) => moduleIds).join('\n')
   for (const name of ['core', 'react', 'ui']) {
     assert.match(bundled, new RegExp(`/@intentflow/${name}/dist/`))
   }
+})
+
+async function modulesOf(page: string): Promise<string[]> {
+  const result = await build({
+    configFile: false,
+    logLevel: 'warn',
+    plugins: [react(), refuseNodeModules],
+    build: { write: false, rolldownOptions: { input: page } },
+  })
+  assert('output' in result)
+  return result.output.flatMap((output) => (output.type === 'chunk' ? output.moduleIds : []))
+}
+
+const isAgUi = (id: string) => id.includes('/@ag-ui/')
+
+test('a page without a model does not load the AG-UI client', async () => {
+  const local = await modulesOf('local.html')
+  assert(local.some((id) => id.includes('/@intentflow/react/dist/')))
+  assert.deepEqual(local.filter(isAgUi), [])
+  // The page with a model does, so the name is the right one to look for
+  assert((await modulesOf('index.html')).some(isAgUi))
 })
 
 test('a React Native app gets the native entry of @intentflow/ui, whole and without the DOM', async () => {

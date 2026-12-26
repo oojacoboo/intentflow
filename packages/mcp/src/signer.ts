@@ -1,10 +1,8 @@
-/** What a signature is for; one made for a purpose is worthless for the others */
-type Purpose = 'thread' | 'thread-name' | 'view' | 'confirmation'
+/** What a signature is for; one made for a purpose is worthless for the other */
+type Purpose = 'view' | 'confirmation'
 
 /** Makes and checks what only this server can have made */
 export interface Signer {
-  /** The same for the same text, and impossible to guess without the secret */
-  digest(purpose: Purpose, text: string): Promise<string>
   /** Signs JSON that goes through the client. The client can read it */
   seal(purpose: Purpose, claims: object): Promise<string>
   /** Undefined for anything this server did not seal for this purpose */
@@ -34,16 +32,15 @@ export function createSigner(secret?: string | Uint8Array): Signer {
   const labelled = (purpose: Purpose, text: string) =>
     encoder.encode(`intentflow.${purpose}:${text}`)
 
-  async function digest(purpose: Purpose, text: string): Promise<string> {
-    const signature = await crypto.subtle.sign('HMAC', await importedKey(), labelled(purpose, text))
-    return toBase64Url(new Uint8Array(signature))
-  }
-
   return {
-    digest,
     async seal(purpose, claims) {
       const body = toBase64Url(encoder.encode(JSON.stringify(claims)))
-      return `${body}.${await digest(purpose, body)}`
+      const signature = await crypto.subtle.sign(
+        'HMAC',
+        await importedKey(),
+        labelled(purpose, body),
+      )
+      return `${body}.${toBase64Url(new Uint8Array(signature))}`
     },
     async open(purpose, sealed) {
       const [body, signature, ...rest] = sealed.split('.')

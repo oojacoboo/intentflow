@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { text } from 'node:stream/consumers'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -17,13 +17,26 @@ if (parameters[0] === 'auth') {
 }
 
 const prompt = await text(process.stdin)
-const { message } = JSON.parse(prompt) as { message: string }
+const { message, steps } = JSON.parse(prompt) as {
+  message: string
+  steps: { tool?: string; result?: { flow?: { instanceId: string } } }[]
+}
 const configurationFile = parameters[parameters.indexOf('--mcp-config') + 1]!
 const configuration = JSON.parse(readFileSync(configurationFile, 'utf8')) as {
   mcpServers: Record<string, { url: string; headers: Record<string, string> }>
 }
 const { url, headers } = configuration.mcpServers['coffee-shop']!
-const record = {
+/** One line for each start, and for each thing worth telling afterwards */
+const record = (entry: object) =>
+  appendFileSync(join(home, 'record.jsonl'), `${JSON.stringify(entry)}\n`)
+
+const client = new Client(
+  { name: 'stub', version: '1.0.0' },
+  { versionNegotiation: { mode: 'auto' } },
+)
+await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))
+const { tools } = await client.listTools()
+record({
   pid: process.pid,
   parameters,
   environment: process.env,
@@ -31,23 +44,8 @@ const record = {
   folder: process.cwd(),
   prompt,
   headers,
-}
-const save = (more?: object) =>
-  writeFileSync(join(home, 'record.json'), JSON.stringify({ ...record, ...more }))
-save()
-
-// What Claude Code declares: https://code.claude.com/docs/en/mcp#elicitation-modes-claude-code-declares
-const client = new Client(
-  { name: 'stub', version: '1.0.0' },
-  {
-    capabilities: { elicitation: { form: {}, url: {} } },
-    versionNegotiation: { mode: 'auto' },
-  },
-)
-// With `--permission-prompts none` it cancels each question
-client.setRequestHandler('elicitation/create', () => ({ action: 'cancel' }))
-await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }))
-const { tools } = await client.listTools()
+  tools,
+})
 say({
   type: 'system',
   subtype: 'init',
@@ -68,20 +66,35 @@ const speak = (words: string) => {
 }
 
 let callCount = 0
-async function callTool(tool: string, input: Record<string, unknown> = {}) {
-  callCount += 1
-  const id = `toolu_${callCount}`
-  const name = `mcp__coffee-shop__${tool}`
-  say({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
-  const { content, isError, structuredContent } = await client.callTool({
-    name: tool,
-    arguments: input,
+interface Call {
+  tool: string
+  input?: Record<string, unknown>
+}
+
+/** Calls tools at the same time, as the program does with those of one message */
+async function callTools(...calls: Call[]) {
+  const blocks = calls.map(({ tool, input = {} }) => {
+    callCount += 1
+    return {
+      type: 'tool_use',
+      id: `toolu_${callCount}`,
+      name: `mcp__coffee-shop__${tool}`,
+      input,
+    }
   })
-  if (isError)
-    save({ refusal: content.map((part) => ('text' in part ? part.text : '')).join('\n') })
-  const block = { type: 'tool_result', tool_use_id: id, content, is_error: isError ?? false }
-  say({ type: 'user', message: { content: [block] } })
-  return structuredContent as { instanceId?: string } | undefined
+  say({ type: 'assistant', message: { content: blocks } })
+  await Promise.all(
+    calls.map(async ({ tool, input = {} }, position) => {
+      const { content, isError } = await client.callTool({ name: tool, arguments: input })
+      const block = {
+        type: 'tool_result',
+        tool_use_id: blocks[position]!.id,
+        content,
+        is_error: isError ?? false,
+      }
+      say({ type: 'user', message: { content: [block] } })
+    }),
+  )
 }
 
 const finish = (result: string, isError = false) =>
@@ -92,15 +105,58 @@ const giveUp = (subtype: string, ...errors: string[]) => {
   process.exitCode = 1
 }
 
+const orderInput = {
+  unmatched: [],
+  lines: [{ item: 'latte', size: 'large' }],
+  confidence: 1,
+}
+
 if (message.includes('order and place')) {
-  speak('One moment.')
-  const order = await callTool('order_place', { lines: [{ item: 'latte', size: 'large' }] })
-  await callTool('flow_send_event', { instanceId: order?.instanceId, event: 'CONFIRM' })
-  speak('Press Place Order on the screen to order it.')
-  finish('Press Place Order on the screen to order it.')
-} else if (message.includes('usual')) {
-  await callTool('find_usual_order')
+  // Each start reads what the ones before it have done
+  const [order, placed] = steps.filter(({ tool }) => tool !== undefined)
+  if (!order) {
+    speak('One moment.')
+    await callTools({ tool: 'order_place', input: orderInput })
+    record({ hasGoneOn: true })
+  } else if (!placed) {
+    const instanceId = order.result?.flow?.instanceId
+    const input = { instanceId, event: 'CONFIRM', unmatched: [], confidence: 1 }
+    await callTools({ tool: 'send_event', input })
+    record({ hasGoneOn: true })
+  } else {
+    speak('Press Place Order on the screen to order it.')
+    finish('Press Place Order on the screen to order it.')
+  }
+} else if (message.includes('usual and the menu')) {
+  if (steps.length === 0) {
+    await callTools({ tool: 'find_usual_order' })
+    await callTools(
+      { tool: 'order_place', input: orderInput },
+      { tool: 'menu_browse', input: { unmatched: [], confidence: 1 } },
+    )
+    record({ hasGoneOn: true })
+  }
+  speak('Both are open.')
+  finish('Both are open.')
+} else if (message.includes('usual in other words')) {
+  const id = 'toolu_1'
+  const name = 'mcp__coffee-shop__find_usual_order'
+  say({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input: {} }] } })
+  const block = { type: 'tool_result', tool_use_id: id, content: 'A cappuccino and a crois...' }
+  say({ type: 'user', message: { content: [block] } })
   finish('That is your usual.')
+} else if (message.includes('usual')) {
+  await callTools({ tool: 'find_usual_order' })
+  finish('That is your usual.')
+} else if (message.includes('stubborn')) {
+  process.on('SIGTERM', () => {})
+  if (steps.length === 0) {
+    await callTools({ tool: 'menu_browse', input: { unmatched: [], confidence: 1 } })
+    speak('I go on all the same.')
+    await wait(60_000)
+  }
+  speak('Here is the menu.')
+  finish('Here is the menu.')
 } else if (message.includes('signed out')) {
   say({ type: 'assistant', error: 'authentication_failed', message: { content: [] } })
   finish('Not logged in · Please run /login', true)

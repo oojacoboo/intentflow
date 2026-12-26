@@ -7,26 +7,26 @@ list, so you may be looking for it.
 
 | Left out | Why | Instead |
 |---|---|---|
-| WebSocket transport, and push from the server between runs | AG-UI's bindings are HTTP, and every action is a short request, so nothing has to stay open | Send a `sync` on a timer, or give the Flow a `REFRESH` event, as `order.track` has |
-| Protobuf encoding | AG-UI defines it, but server-sent events are enough for snapshots of this size, and can be read in the browser's tools | Server-sent events, whatever the `Accept` header asks for |
-| Version negotiation | A snapshot has a version (`v`), and a client refuses one it does not know. Nothing has needed more yet | Release servers that older clients can still read: add optional props, do not rename them |
-| Migrations of props and state | Converting old props is not enough when the state machine has changed too | Instances whose state is gone are hidden and reported to `onError`. Keep old states while instances live |
-| Registry change events, reloading at runtime | The registry cannot change after it is created, so every process offers the same Flows | Restart the process |
-| Finding Flows by scanning folders | It needs a file system, which edge workers and browsers do not have, and types do not survive it | Import each Flow and list it, in two places |
-| A2A, the protocol between agents | The original design named it beside MCP and HTTP, without saying what a Flow would be there | An agent can open Flows through [MCP](../guides/mcp-integration.md), or speak AG-UI to the [endpoint](../protocol/transport.md) |
-| Pictures and files in a message | No matcher takes them, and an entity is JSON. The parts of a message that are not text are [dropped](../protocol/messages.md#prompts) | Upload the file through your own application, and give the Flow its id |
+| News from your API without being asked | How your API tells a page that something has changed is up to the API | Hear of it in your own way, and [send the Flow an event](../concepts/state-and-events.md#news-from-outside), or give it a `REFRESH` event, as `order.track` has |
+| Protobuf encoding of the endpoint | AG-UI defines it, but server-sent events are enough, and can be read in the browser's tools | Server-sent events, whatever the `Accept` header asks for |
+| One Flow in two tabs or on two devices | A Flow is in one client | What must be found again elsewhere is in your API: a second device opens a Flow about the order, such as `order.track` |
+| Migrations of props and state | Converting old props is not enough when the state machine has changed too | Only a client with a `storage` has old Flows. One whose state is gone is left out and reported to `onError`. When props change their shape, [give the Flow another `version`](../concepts/state-and-events.md#after-a-reload), and the kept ones are left out too |
+| Changing a registry while it is used | Everything that reads it can rely on it | Make another client with another registry, for example after a sign-in |
+| Finding Flows by scanning folders | It needs a file system, which browsers do not have, and types do not survive it | Import each Flow and list it, in two places |
+| A2A, the protocol between agents | The original design named it beside MCP and HTTP, without saying what a Flow would be there | An agent can open Flows through [MCP](../guides/mcp-integration.md) |
+| Pictures and files in a message | No matcher takes them, and an entity is JSON. `prompt` takes text | Upload the file through your own application, and give the Flow its id |
 | Labels, descriptions and icons of categories | A category is a name that groups Flows. How it looks belongs to the application | Map the names of `getCategories()` to your own labels and icons, and list the Flows of one with `getFlows({ category })` |
-| Metrics | The original design counted and timed matches and events. What to count, and where to send it, is the application's | `onError` receives every fault of your code. The outputs of `flows.prompt` have the choice of the matcher with its confidence (`selection`), and the start and end of each step (`step`) |
+| Metrics | What to count, and where to send it, is the application's | `onDecision` receives [how each request was judged](../guides/ai-orchestration.md#tuning-it), with its confidence and what had no place. `onError` receives every fault. Each client has its own, so send them to your log if you want to see them together |
 | Render `priority` | The design never said what a client should do with it | Choose the `displayMode`: an overlay takes the user's attention, an inline Flow does not |
-| Platform actions: biometrics, camera, location, share, haptics | They belong to the application, and each platform asks for permission in its own way | Call the platform in your component, then send an event with the result. The server must not trust that a check was made on the device |
-| AG-UI interrupts, which demand an answer | While one is open, the client can send nothing else in that thread, not even a prompt | A Flow in a waiting state, or a [child Flow](../concepts/state-and-events.md#child-flows). The user can answer it or do something else |
+| Platform actions: biometrics, camera, location, share, haptics | They belong to the application, and each platform asks for permission in its own way | Call the platform in your component, then send an event with the result. Your API must not trust that a check was made on the device |
+| AG-UI interrupts, which demand an answer | A Flow is what asks the user here, and they can answer it or do something else | A Flow in a waiting state, or a [child Flow](../concepts/state-and-events.md#child-flows) |
+| Closing or moving a card in an MCP host from outside | A host draws one view for each call, and MCP Apps has no way to reach an earlier one | A card [closes or collapses itself](../guides/mcp-integration.md#older-cards), when the host lets the cards of one app hear each other |
 | An agent that starts by itself, after a click or at a time | A run of the agent answers what a user wrote. A click goes to the Flow and costs no model call | The agent reads the Flows as they are with the next message. For a next step, give the Flow a [follow-up](../concepts/state-and-events.md#follow-ups) |
-| A running shop on [intentflow.ing](https://intentflow.ing) | The website has the home page and the documentation, and nothing that needs a server or a model | Run [the example](../../examples/coffee-shop/README.md) on your computer, with `make init` and `make start` |
+| A running shop on [intentflow.ing](https://intentflow.ing) | The website has the home page and the documentation, and no API and no model | Run [the example](../../examples/coffee-shop/README.md) on your computer, with `make init` and `make start` |
 | Codex as what answers in the example's web page | It has no documented option that takes away all its own tools, such as the one that edits files | Codex can use the shop [through MCP](../../examples/coffee-shop/README.md#connect-your-agent) |
 | Tools that ask for approval (`needsApproval`) in `aiSdkAgent` | A Flow is what asks the user here | Make a Flow of what needs a yes |
 | XState 6 | It was still in beta when this was written | XState 5, from 5.33 |
-| Store adapters for databases | Only the interface and the memory store exist | Implement [five methods](../guides/deployment.md#the-store) |
-| Clients in Swift and Kotlin | The React client came first | The [protocol](../protocol/overview.md) is written for whoever builds one |
+| Clients in Swift and Kotlin | One would need the state machines of the Flows, and not only a screen for each state. XState runs in JavaScript | [React Native, or a web view](../guides/react-native-and-native-apps.md) |
 
 Timers and actors inside a Flow's machine (`after`, `invoke`) are not on this list, because they are refused on
 purpose: no machine runs between two events. Work belongs in an event handler.
@@ -35,17 +35,21 @@ purpose: no machine runs between two events. Work belongs in an event handler.
 
 | What | What was done instead |
 |---|---|
-| Matching with a live model (`llmMatcher`) | Mock models and stubbed provider responses. No request has gone to a provider |
+| Matching with a live model (`llmMatcher`) | Mock models and prepared provider responses. No request has gone to a provider |
 | The agent loop with a live model (`aiSdkAgent`) | Mock models, and a scripted one in the example's browser tests. How well a real model works with the tools and the instructions is not known |
 | The example with an Anthropic or OpenAI key | The key goes to a local server that stands in for the provider |
-| Claude Code with a Claude subscription, in the example's web page | A stand-in program that prints the output Anthropic documents. The real one was asked for its version and its `--help`; nobody has signed in, and it has answered nothing |
+| Claude Code with a real sign-in, answering in the example's web page | A stand-in program that prints the output Anthropic documents. The real one was asked for its version and its `--help`; nobody has signed in, and it has answered nothing |
 | Claude Code and Codex as MCP hosts of the example | Claude Code 2.1.358 and Codex 0.180.0 accept the commands that `make start` prints, an address for the first and a stdio command for the second. Neither has used the shop |
 | Claude Desktop as an MCP host of the example | Nothing. The entry that `make start` prints follows the documentation |
 | MCP Apps in a real host, such as Claude or ChatGPT | The official MCP SDK as the client, and the view in Chromium, Firefox and WebKit inside a small host page of our own |
+| [Older cards](../guides/mcp-integration.md#older-cards) that close or collapse, in a real host | The views in one browser, in a small host page of our own. No host promises that its cards hear each other |
+| [A card that is drawn again](../guides/mcp-integration.md#when-a-host-draws-a-card-again), and the view state of a real host | The same small host page |
 | Safari on a Mac or a phone, and Firefox on a phone | The browser tests run in Chromium, Firefox and WebKit, Safari's engine, on Linux, also in the size of a phone |
-| React Native on a device or in a simulator | See [React Native and Native Apps](../guides/react-native-and-native-apps.md) for what the native entry was tested with |
-| More than one server process | One process. Tests run two Flow servers in it that share a store, and one that takes over where the other stopped |
-| Runtimes other than Node | The server uses nothing from Node, but Bun, Deno, edge workers and Next.js were not run |
+| React Native on a device, and on Android | The [app](../../examples/coffee-shop-native/README.md) ran in the iPhone simulator on December 26, 2026, with keywords. It also runs in Node, on React Native's own JavaScript and against the shop's real API, and Metro bundles it. [React Native and Native Apps](../guides/react-native-and-native-apps.md#what-was-tested) has the details |
+| The runtime, the keyword matcher and the texts of IntentFlow on Hermes, past that one run | In the simulator an order was opened, changed and placed in words, and a question was answered. The rest runs in Node and in browsers, and the source is checked for functions that Hermes lacks |
+| A screen reader | The roles, names, focus and live regions, in tests. Nobody has listened to a Flow |
+| An AG-UI agent that is not ours, behind `agUiAgent` | Our own endpoint, and scripted streams |
+| Runtimes other than Node, for the endpoint and the MCP server | They use nothing from Node, but Bun, Deno, edge workers and Next.js were not run |
 
 The packages are not on npm yet.
 

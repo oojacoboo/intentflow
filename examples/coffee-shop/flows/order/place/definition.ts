@@ -1,13 +1,24 @@
 import { defineFlow, type EventUnion, type FlowStateMeta } from '@intentflow/core'
 import { assign, setup } from 'xstate'
 import * as z from 'zod'
-import { ITEM_IDS, SIZES, type ItemId } from '../../../shop/menu.ts'
+import {
+  EXTRA_IDS,
+  isDrink,
+  ITEM_IDS,
+  SIZES,
+  type ExtraId,
+  type ItemId,
+} from '../../../shop/menu.ts'
+import { paymentMethodSchema } from '../../../shop/customer.ts'
 import {
   addLine,
   addToOrder,
   draftLineSchema,
   itemChoiceSchema,
   MAXIMUM_QUANTITY,
+  orderSchema,
+  pricedExtras,
+  refuseExtras,
   requestedLineSchema,
   type DraftLine,
 } from '../../../shop/order.ts'
@@ -17,22 +28,15 @@ const props = z.object({
   lines: z.array(draftLineSchema),
   /** What the customer should know about the lines */
   notice: z.string().nullable(),
-  paymentMethods: z
-    .array(z.object({ id: z.string(), label: z.string(), note: z.string().optional() }))
-    .min(1),
+  paymentMethods: z.array(paymentMethodSchema).min(1),
+  /** The one that is chosen when the order opens; the first without it */
+  paymentMethodId: z.string().optional(),
   pickupPlace: z.string(),
 })
 
-const request = {
-  lines: z
-    .array(requestedLineSchema)
-    .meta({ title: 'Items', description: 'Every item that was asked for' }),
-  /** Filled by the keyword matcher with the words it could not read, and by a model from the description */
-  leftOut: z.string().meta({ 'x-unread': true }).optional().meta({
-    title: 'Not on the menu',
-    description: 'What was asked for and is not on the menu, in the words of the customer',
-  }),
-}
+const requestedLines = z
+  .array(requestedLineSchema)
+  .meta({ title: 'Items', description: 'Every item that was asked for' })
 
 /** The line that an event is about: the last one of the item, or the last one of all without it */
 const lineReference = {
@@ -40,12 +44,26 @@ const lineReference = {
   index: z.int().min(0).optional().describe('Position of the line in the order, from 0'),
 }
 
+/** The drink that an event is about, and what goes into it or out of it */
+const extraReference = {
+  extra: z.enum(EXTRA_IDS).meta({ title: 'Extra' }),
+  item: z.enum(ITEM_IDS).optional().describe('Drink of the line; the last drink without it'),
+  index: lineReference.index,
+}
+
 const events = {
   CHANGE_SIZE: z.object({ size: z.enum(SIZES), ...lineReference }),
   CHANGE_QUANTITY: z.object({ quantity: z.int().min(1).max(MAXIMUM_QUANTITY), ...lineReference }),
   REMOVE_ITEM: z.object({ ...lineReference, item: z.enum(ITEM_IDS) }),
   /** Adds items by name; ADD_ITEM opens the menu to pick one */
-  ADD_TO_ORDER: z.object({ ...request, lines: request.lines.min(1) }),
+  ADD_TO_ORDER: z.object({ lines: requestedLines.min(1) }),
+  ADD_EXTRA: z
+    .object(extraReference)
+    .superRefine(refuseExtras('extra', ({ item, extra }) => ({ itemId: item, extras: [extra] })))
+    .describe(
+      'Puts an extra into a drink of the order, and into every cup of that line. Nothing changes if it is in already',
+    ),
+  REMOVE_EXTRA: z.object(extraReference).describe('Takes an extra out of a drink of the order'),
   SELECT_PAYMENT: z.object({ id: z.string() }),
   ADD_ITEM: null,
   CONFIRM: null,
@@ -56,8 +74,14 @@ const events = {
 const receiptSchema = z.object({
   orderId: z.string(),
   customerFirstName: z.string(),
+  /** What the shop makes, and what it costs in cents */
+  lines: orderSchema.shape.lines,
   total: z.int(),
+  /** The label of what was charged */
+  paidWith: z.string(),
   readyAt: z.iso.datetime(),
+  /** Why this is not the order that was sent */
+  notice: z.string().optional(),
 })
 
 const internalEvents = {
@@ -65,7 +89,10 @@ const internalEvents = {
   'done.dismissed': null,
   ITEM_ADDED: z.object({ line: draftLineSchema }),
   SUCCESS: receiptSchema,
-  FAILURE: z.object({ message: z.string() }),
+  /** With what was charged in vain, when a payment is what failed */
+  FAILURE: z.object({ message: z.string(), paymentMethodId: z.string().optional() }),
+  /** The order with the prices of now, which the customer has to see first */
+  REPRICED: z.object({ lines: z.array(draftLineSchema), message: z.string() }),
 }
 
 interface Context {
@@ -73,9 +100,9 @@ interface Context {
   notice: string | null
   paymentMethodIds: string[]
   paymentMethodId: string | null
-  /** Why the last payment failed */
+  /** Why the shop did not take the order */
   failure: string | null
-  /** What that payment was made with */
+  /** What was declined then */
   failedPaymentMethodId: string | null
   /** Set once the shop has taken the order */
   receipt: z.infer<typeof receiptSchema> | null
@@ -89,7 +116,14 @@ export const placeOrderFlow = defineFlow({
     description: 'Order drinks and pastries for pickup, and pay for them',
     category: 'orders',
   },
-  entities: z.object({ ...request, lines: request.lines.optional() }),
+  entities: z.object({
+    lines: requestedLines.optional(),
+    paymentMethodId: z.string().optional().meta({
+      title: 'How to Pay',
+      description:
+        "How to pay: the id of one of the customer's payment methods, as an open order shows it. Leave it out unless they chose one",
+    }),
+  }),
   schema: props,
   events,
   internalEvents,
@@ -111,7 +145,7 @@ export const placeOrderFlow = defineFlow({
       lines: input.lines,
       notice: input.notice,
       paymentMethodIds: input.paymentMethods.map(({ id }) => id),
-      paymentMethodId: input.paymentMethods[0]?.id ?? null,
+      paymentMethodId: input.paymentMethodId ?? input.paymentMethods[0]?.id ?? null,
       failure: null,
       failedPaymentMethodId: null,
       receipt: null,
@@ -149,13 +183,32 @@ export const placeOrderFlow = defineFlow({
             }),
           },
           ADD_TO_ORDER: {
-            actions: assign(({ context, event }) =>
-              addToOrder(context.lines, event.lines, event.leftOut),
-            ),
+            actions: assign(({ context, event }) => addToOrder(context.lines, event.lines)),
+          },
+          ADD_EXTRA: {
+            guard: ({ context, event }) => drinkOf(context.lines, event) !== undefined,
+            actions: assign({
+              notice: null,
+              lines: ({ context: { lines }, event }) => {
+                const drink = drinkOf(lines, event)
+                return withExtras(lines, drink, [...extrasOf(drink), event.extra])
+              },
+            }),
+          },
+          REMOVE_EXTRA: {
+            guard: ({ context, event }) => drinkOf(context.lines, event) !== undefined,
+            actions: assign({
+              notice: null,
+              lines: ({ context: { lines }, event }) => {
+                const drink = drinkOf(lines, event)
+                const extras = extrasOf(drink).filter((extra) => extra !== event.extra)
+                return withExtras(lines, drink, extras)
+              },
+            }),
           },
           SELECT_PAYMENT: {
             guard: 'isOffered',
-            actions: assign({ paymentMethodId: ({ event }) => event.id }),
+            actions: assign({ notice: null, paymentMethodId: ({ event }) => event.id }),
           },
           ADD_ITEM: 'choosingItem',
           ITEM_ADDED: {
@@ -169,7 +222,7 @@ export const placeOrderFlow = defineFlow({
       },
       choosingItem: {
         meta: { child: { intentId: 'menu.browse', displayMode: 'sheet' } },
-        // The server looks the item up and adds it with ITEM_ADDED
+        // The handler looks the item up and adds it with ITEM_ADDED
         on: { 'done.selected': 'reviewing', 'done.dismissed': 'reviewing' },
       },
       processing: {
@@ -178,14 +231,24 @@ export const placeOrderFlow = defineFlow({
           SUCCESS: {
             target: 'confirmed',
             actions: assign({
+              notice: null,
               receipt: ({ event: { type: _type, ...receipt } }) => receipt,
+            }),
+          },
+          REPRICED: {
+            target: 'reviewing',
+            actions: assign({
+              lines: ({ event }) => event.lines,
+              notice: ({ event }) => event.message,
+              failure: null,
+              failedPaymentMethodId: null,
             }),
           },
           FAILURE: {
             target: 'failed',
             actions: assign({
               failure: ({ event }) => event.message,
-              failedPaymentMethodId: ({ context }) => context.paymentMethodId,
+              failedPaymentMethodId: ({ event }) => event.paymentMethodId ?? null,
             }),
           },
         },
@@ -220,12 +283,34 @@ interface LineReference {
   index?: number
 }
 
-function lineOf(lines: DraftLine[], { item, index }: LineReference): DraftLine | undefined {
-  const isMeant = (line: DraftLine) => item === undefined || line.itemId === item
+function lineOf(
+  lines: DraftLine[],
+  { item, index }: LineReference,
+  isMeant = ({ itemId }: DraftLine) => item === undefined || itemId === item,
+): DraftLine | undefined {
   if (index === undefined) return lines.findLast(isMeant)
   const line = lines[index]
   return line && isMeant(line) ? line : undefined
 }
+
+/** The line that an extra can go into. An index that names a pastry means none */
+const drinkOf = (lines: DraftLine[], reference: LineReference): DraftLine | undefined =>
+  lineOf(
+    lines,
+    reference,
+    ({ itemId }) => isDrink(itemId) && (reference.item === undefined || itemId === reference.item),
+  )
+
+const extrasOf = (line: DraftLine | undefined): ExtraId[] => line?.extras.map(({ id }) => id) ?? []
+
+const withExtras = (
+  lines: DraftLine[],
+  drink: DraftLine | undefined,
+  extras: ExtraId[],
+): DraftLine[] =>
+  lines.map((line) =>
+    line === drink ? { ...line, extras: pricedExtras(line.itemId, extras) } : line,
+  )
 
 function changeLine(
   lines: DraftLine[],

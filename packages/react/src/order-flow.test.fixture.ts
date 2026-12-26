@@ -27,7 +27,7 @@ const orderInternalEvents = {
   FAILURE: z.object({ message: z.string() }),
 }
 
-interface OrderContext {
+export interface OrderContext {
   paymentId: string | null
   quantity: number
   orderId: string | null
@@ -112,9 +112,6 @@ export const orderFlow = defineFlow({
 })
 export type OrderFlow = typeof orderFlow
 
-/** The order as a server has it that needs no hydrator: whoever opens it supplies the props */
-export const openOrderFlow = { ...orderFlow, entities: orderFlow.schema }
-
 const menuProps = z.object({ drinks: z.array(z.string()) })
 const menuEvents = { SELECT: z.object({ drink: z.string() }) }
 
@@ -165,7 +162,7 @@ export const latte: OrderProps = {
   ],
 }
 
-/** What a server sends for an order that was just started */
+/** What the client has for an order that was just started */
 export function orderSnapshot(changes: Partial<FlowSnapshot> = {}): FlowSnapshot {
   return {
     v: 1,

@@ -2,10 +2,10 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import {
-  createAgUiClient,
   createClientRegistry,
   FlowHost,
   IntentFlowProvider,
+  type FlowClient,
 } from '@intentflow/react'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -57,38 +57,21 @@ function readFigure() {
 }
 
 test('the code on the home page does what the figure above it shows', async () => {
-  const { handler } = (await import(/* @vite-ignore */ join(folder, 'server.ts'))) as {
-    handler: (request: Request) => Promise<Response>
+  const { client } = (await import(/* @vite-ignore */ join(folder, 'client.ts'))) as {
+    client: FlowClient
   }
   const { PlaceOrder } = (await import(/* @vite-ignore */ join(folder, 'place-order.tsx'))) as {
     PlaceOrder: ComponentType
   }
-  const answers: Promise<string>[] = []
-  const client = createAgUiClient({
-    url: 'https://shop.test/agent',
-    fetch: async (url, init) => {
-      const response = await handler(new Request(url, init))
-      answers.push(response.clone().text())
-      return response
-    },
-  })
   const figure = readFigure()
 
   await client.prompt(figure.message)
 
-  const { flows } = client.getState()
+  const { flows, toolCalls } = client.getState()
   expect(flows).toHaveLength(1)
+  expect(toolCalls).toHaveLength(1)
   const [flow] = flows
-  const answer = (await Promise.all(answers)).join('')
-  const events = [...answer.matchAll(/^data: ?(.*)$/gm)].map(
-    ([, text = '']) => JSON.parse(text) as { type: string; delta?: string },
-  )
-  const entities = JSON.parse(
-    events
-      .filter(({ type }) => type === 'TOOL_CALL_ARGS')
-      .map(({ delta }) => delta)
-      .join(''),
-  ) as Record<string, unknown>
+  const entities = toolCalls[0]?.input as Record<string, unknown>
 
   expect(figure.facts).toEqual({
     Intent: flow?.intentId,

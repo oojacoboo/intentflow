@@ -5,7 +5,8 @@ import { expect, test } from 'vitest'
 import viewConfig from './vite.config.test-d.ts'
 
 test.each([
-  ['ts', 'flows.test-d.ts'],
+  ['ts', 'booking-flow.test-d.ts'],
+  ['ts', 'registry.test-d.ts'],
   ['ts', 'mcp.test-d.ts'],
   ['ts', 'stdio.test-d.ts'],
   ['ts', 'http.test-d.ts'],
@@ -19,8 +20,8 @@ test.each([
     .replaceAll(/\.test(-d)?\./g, '.')
     // The view has a folder of its own there
     .replace(
-      "import type { bookingFlow } from './flows.ts'",
-      "import type { bookingFlow } from '../flows.ts'",
+      "import { bookingFlow } from './booking-flow.ts'\n\nfunction",
+      "import { bookingFlow } from '../booking-flow.ts'\n\nfunction",
     )
   expect(readme).toContain(`\`\`\`${language}\n${shown}\`\`\`\n`)
 })

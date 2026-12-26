@@ -4,14 +4,14 @@ import { Button } from '../../../components/button.tsx'
 import { CardActions } from '../../../components/card.tsx'
 import { NamePanel } from '../../../components/name-panel.tsx'
 import { OrderedLines } from '../../../components/ordered-lines.tsx'
-import { StatusStrip, type StatusStep } from '../../../components/status-strip.tsx'
+import { StatusStrip } from '../../../components/status-strip.tsx'
 import { StatusText } from '../../../components/status-text.tsx'
 import { Total } from '../../../components/total.tsx'
 import { formatMoney } from '../../../shop/money.ts'
-import { ORDER_STATUSES, statusNames, type Order, type OrderStatus } from '../../../shop/order.ts'
+import { statusNames } from '../../../shop/order.ts'
 import { FlowFrame } from '../../shared/flow-frame.tsx'
 import { useFollowUp } from '../../shared/use-follow-up.ts'
-import { itemText, timeText } from '../../shared/format.ts'
+import { explainStatus, extrasText, itemText, stepsUntil, timeText } from '../../shared/format.ts'
 import type { TrackOrderFlow } from './definition.ts'
 
 export function TrackOrder() {
@@ -22,6 +22,8 @@ export function TrackOrder() {
   const isFinished = matches('finished')
   const isAskingToCancel = matches('cancelling')
   const isRefreshing = pending && !isFinished && !isAskingToCancel
+  useRefreshOnReturn(can('REFRESH') && !pending ? () => void dispatch('REFRESH') : undefined)
+
   // It stays behind the question, which gives focus back to it when the order is kept
   const hasCancel = can('CANCEL_ORDER') || isAskingToCancel
 
@@ -48,11 +50,12 @@ export function TrackOrder() {
           ) : (
             <StatusStrip steps={stepsUntil(order.status)} />
           )}
-          <StatusText status={statusNames[order.status]}>{explain(order)}</StatusText>
+          <StatusText status={statusNames[order.status]}>{explainStatus(order)}</StatusText>
           <OrderedLines
             lines={order.lines.map((line) => ({
               quantity: line.quantity,
               description: itemText(line),
+              note: extrasText(line.extras),
               amount: formatMoney(line.amount),
             }))}
           />
@@ -66,6 +69,7 @@ export function TrackOrder() {
           ref={firstButtonRef}
           variant="secondary"
           busy={isRefreshing || (isFinished && orderAgain.isOpening)}
+          disabled={isAskingToCancel}
           onClick={() => void press()}
         >
           {label}
@@ -86,32 +90,18 @@ export function TrackOrder() {
   )
 }
 
-const steps = ORDER_STATUSES.filter((status) => status !== 'cancelled')
-
-function stepsUntil(status: Exclude<OrderStatus, 'cancelled'>): StatusStep[] {
-  const current = steps.indexOf(status)
-  return steps.map((step, position) => {
-    const name = statusNames[step]
-    if (position > current) return { name, progress: 'later' }
-    if (position < current) return { name, progress: 'done' }
-    // The only step that takes a while; the others are done once they are reached
-    return { name, progress: step === 'preparing' ? 'now' : 'done', isCurrent: true }
+/** An order goes on while nobody looks: refreshes when the card appears, and when the page is in front again */
+function useRefreshOnReturn(refresh: (() => void) | undefined): void {
+  const latest = useRef(refresh)
+  useEffect(() => {
+    latest.current = refresh
   })
-}
-
-function explain({ status, readyAt, pickupPlace, paidWith }: Order): string {
-  switch (status) {
-    case 'received':
-      return `We start on it in a moment. It should be ready at ${timeText(readyAt)}.`
-    case 'preparing':
-      return `We are making it now. It should be ready at ${timeText(readyAt)}.`
-    case 'ready':
-      return `It is waiting for you at ${pickupPlace}.`
-    case 'picked_up':
-      return 'You have it. Enjoy!'
-    case 'cancelled':
-      return `The payment went back to ${paidWith}.`
-    default:
-      return status satisfies never
-  }
+  useEffect(() => {
+    const refreshInFront = () => {
+      if (document.visibilityState === 'visible') latest.current?.()
+    }
+    refreshInFront()
+    document.addEventListener('visibilitychange', refreshInFront)
+    return () => document.removeEventListener('visibilitychange', refreshInFront)
+  }, [])
 }

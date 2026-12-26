@@ -1,7 +1,7 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 import { FlowError } from '@intentflow/core'
-import type { FlowAgent } from '@intentflow/server'
+import type { ModelAgent } from '@intentflow/server'
 import { aiSdkAgent } from '@intentflow/server/ai-sdk'
 import { APICallError, RetryError, tool, type LanguageModel } from 'ai'
 import * as z from 'zod'
@@ -16,6 +16,8 @@ import {
 import { defaultModels } from '../setup/models.ts'
 import { describeAgent } from '../setup/start-message.ts'
 import { programAgent, type ProgramAgentOptions } from './program/program-agent.ts'
+import type { ConnectToShop } from './session.ts'
+import { shopRules } from './shop-rules.ts'
 import { findUsualOrder, usualOrderTool } from './usual-order.ts'
 
 /** What answers the customer in the browser */
@@ -23,37 +25,31 @@ export interface ChosenAgent {
   name: AgentName
   /** For people, such as "Claude Opus 5.6 (claude-opus-5-6)" */
   description: string
-  /** Undefined for keywords, which the Flow server matches by itself */
-  agent?: FlowAgent
+  /** Undefined for keywords, which the page matches by itself */
+  agent?: ModelAgent
 }
-
-export const shopInstructions = `You work for Friendly Face, a coffee shop that takes orders for pickup. The customer is signed in.
-
-- Amounts in Flows are in cents. Write them as dollars: 525 is $5.25.
-- When the customer names a drink without a size, or asks for their usual, open the order with what you know. They can change it there.
-- Write plain text without Markdown, because the chat shows it as it is.`
 
 /**
  * Reads INTENTFLOW_AGENT, INTENTFLOW_MODEL and the key of the provider that the first one names
  *
- * `programs` is what a vendor's program needs to reach the shop.
+ * `connection` is how the model reaches the shop, and a vendor's program the tools of the page.
  */
 export function chooseAgent(
   environment: Record<string, string | undefined>,
-  programs: Pick<ProgramAgentOptions, 'runs' | 'mcpUrl' | 'places'>,
+  connection: Pick<ProgramAgentOptions, 'connect' | 'runs' | 'toolsUrl' | 'places'>,
 ): ChosenAgent {
   const settings = settingsFrom(environment)
   const { agent: name, model } = settings
   const chosen = { name, description: describeAgent(settings) }
   if (name === 'keywords') return chosen
-  if (!isProvider(name)) return { ...chosen, agent: programAgent({ ...programs, model }) }
+  if (!isProvider(name)) return { ...chosen, agent: programAgent({ ...connection, model }) }
 
   const apiKey = environment[keyVariables[name]]
   if (!apiKey) return { ...chosen, agent: unavailableAgent(`${keyVariables[name]} is not set.`) }
   const modelId = model ?? defaultModels[name]
-  const agent = modelAgent(providers[name](apiKey)(modelId))
+  const agent = modelAgent(providers[name](apiKey)(modelId), connection.connect)
   const explain = (error: unknown) => explainRefusal(error, { provider: name, modelId, apiKey })
-  return { ...chosen, agent: { ...agent, run: (turn) => agent.run(turn).catch(explain) } }
+  return { ...chosen, agent: { run: (step) => agent.run(step).catch(explain) } }
 }
 
 const providers: Record<Provider, (apiKey: string) => (model: string) => LanguageModel> = {
@@ -97,24 +93,24 @@ function explainRefusal(
   }
 }
 
-/** A model that works in the shop: it has the Flows, and the shop's own tool */
-export const modelAgent = (model: LanguageModel): FlowAgent =>
+/** A model that works in the shop: it has the tools of the page, and the shop's own */
+export const modelAgent = (model: LanguageModel, connect: ConnectToShop): ModelAgent =>
   aiSdkAgent({
     model,
-    instructions: shopInstructions,
+    instructions: shopRules,
     toolNames: [usualOrderTool.name],
-    // Made for each message, so the tool looks up the customer who wrote it
+    // Made for each request, so the tool looks up the customer who wrote
     tools: ({ session }) => ({
       [usualOrderTool.name]: tool({
         description: usualOrderTool.description,
         inputSchema: z.object({}),
-        execute: () => findUsualOrder(session),
+        execute: (_input, { abortSignal: signal }) => findUsualOrder(connect(session), { signal }),
       }),
     }),
   })
 
 /** Answers every message with what the developer has to do first */
-export const unavailableAgent = (problem: string): FlowAgent => ({
+export const unavailableAgent = (problem: string): ModelAgent => ({
   run: () =>
     Promise.reject(
       new FlowError(

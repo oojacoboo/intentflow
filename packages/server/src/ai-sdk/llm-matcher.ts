@@ -1,7 +1,19 @@
+import {
+  askToDo,
+  askToOpen,
+  MAXIMUM_SCREEN,
+  notPossibleNow,
+  readClarification,
+  recordOf,
+  shorten,
+  takeReading,
+  type ActiveFlow,
+  type IntentMatcher,
+  type MatchInput,
+  type MatchResult,
+  type Reading,
+} from '@intentflow/core/runtime'
 import { generateText, type LanguageModel, type LanguageModelCallOptions } from 'ai'
-import { readClarification, recordOf } from '../matching/clarification.ts'
-import type { ActiveFlow, IntentMatcher, MatchResult } from '../matching/types.ts'
-import { MAXIMUM_SCREEN, shorten } from '../shorten.ts'
 import { assertMaxHistory, recentTurns } from './history.ts'
 import { offerTools, type OfferedTools, type ToolTarget } from './tools.ts'
 
@@ -33,19 +45,21 @@ interface MadeCall {
   target?: ToolTarget
   /** Absent when the call cannot be used */
   input?: Record<string, unknown>
+  /** Absent when the model gave none that can be used */
+  reading?: Reading
 }
 
 const ownInstructions = `You connect a user's message to the features of an application. Each tool opens a feature or acts on the one that is open.
 - Call the one tool that does what the user asks for. Never call more than one.
 - Give a tool only what the user said in this conversation. Leave out everything else; do not guess and do not fill in defaults.
-- When the request fits several tools, or is too vague to choose, call ask_clarification.
+- When the request fits several tools, is too vague to choose, or has a part that no tool takes, call ask_clarification. In the last case say what is not offered, and give the closest that is as the answers.
 - When no tool fits, or the user only wants to talk, answer in one or two sentences without a tool. Never say that you did something: only a tool does.`
 
 /**
  * Asks a language model what the message means, in one call
  *
- * Rejects when the model fails or its answer cannot be used; the Flow server reports that and asks
- * the user to try again.
+ * Rejects when the model fails or its answer cannot be used; the client reports that and asks the
+ * user to try again.
  */
 export function llmMatcher({
   model,
@@ -79,16 +93,16 @@ export function llmMatcher({
       })
 
       const { finishReason, toolCalls } = answer
-      // A refusal: the server says what is possible instead
+      // A refusal: the client says what is possible instead
       if (finishReason === 'content-filter') return { type: 'reply', text: '' }
 
       // With any other reason, the input of a call may be cut off
       if (finishReason === 'tool-calls') {
         const made = toolCalls.map(({ toolName, input: given, invalid }): MadeCall => {
           const target = targets.get(toolName)
-          return { target, ...(target && !invalid && { input: recordOf(given) }) }
+          return { target, ...(target && !invalid && splitInput(recordOf(given))) }
         })
-        const result = resultOf(made, targets)
+        const result = resultOf(made, targets, input)
         if (result) return result
       }
       if (toolCalls.length > 0) {
@@ -124,7 +138,11 @@ function describeScreen({ context, props }: ActiveFlow): string {
  *
  * A call that cannot be used still counts: it was part of what the user asked for.
  */
-function resultOf(calls: MadeCall[], targets: OfferedTools['targets']): MatchResult | undefined {
+function resultOf(
+  calls: MadeCall[],
+  targets: OfferedTools['targets'],
+  offered: MatchInput,
+): MatchResult | undefined {
   const intentOf = (name: string) => {
     const target = targets.get(name)
     return target?.type === 'intent' ? target.intentId : undefined
@@ -138,31 +156,59 @@ function resultOf(calls: MadeCall[], targets: OfferedTools['targets']): MatchRes
   const event = calls.find(({ target }) => target?.type === 'event')
   if (event?.target?.type === 'event') {
     if (calls.length > 1) return askWhatFirst()
-    return event.input && { type: 'event', event: { ...event.input, type: event.target.eventType } }
+    if (!event.input) return undefined
+    const action = {
+      type: 'event',
+      event: { ...event.input, type: event.target.eventType },
+    } as const
+    const title = offered.activeFlow?.title ?? ''
+    const refusal = offered.activeFlow?.refusalOf?.(action.event)
+    // There is no second turn in which it could choose again
+    if (refusal !== undefined && refusal !== 'INVALID_PAYLOAD') {
+      return { type: 'reply', text: notPossibleNow(title) }
+    }
+    // The client says what is wrong with the values, so nobody is asked about them
+    if (event.reading || refusal) return { ...action, ...event.reading }
+    return { type: 'clarify', clarify: askToDo(title, action) }
   }
 
   if (calls.some(({ target, input }) => target?.type === 'dismiss' && input)) {
-    return dismissalOf(calls, targets)
+    return dismissalOf(calls, targets, offered)
   }
 
   const selections = new Map<string, Selection>()
-  for (const { target, input } of calls) {
-    if (target?.type === 'intent' && input && !selections.has(target.intentId)) {
-      selections.set(target.intentId, { intentId: target.intentId, entities: input })
-    }
+  const readings = new Map<string, Reading>()
+  let isReadingMissing = false
+  for (const { target, input, reading } of calls) {
+    if (target?.type !== 'intent' || !input) continue
+    const { intentId } = target
+    if (!selections.has(intentId)) selections.set(intentId, { intentId, entities: input })
+    if (reading) readings.set(intentId, joinReadings(reading, readings.get(intentId)))
+    else isReadingMissing = true
   }
   if (selections.size === 0) return undefined
-  // Equally sure of each, so with several the server asks which one the user means
+  if (isReadingMissing) return askWhetherToOpen([...selections.values()], offered)
+  // With their own numbers the surest would open, and the rest of the request would be dropped
+  const confidence = Math.min(...[...readings.values()].map((reading) => reading.confidence ?? 1))
   return {
     type: 'candidates',
-    candidates: [...selections.values()].map((selection) => ({ ...selection, confidence: 1 })),
+    candidates: [...selections.values()].map((selection) => ({
+      ...selection,
+      ...readings.get(selection.intentId),
+      confidence,
+    })),
   }
 }
 
 /** Closing the Flow loses what the user did in it, so what follows must be clear before that */
-function dismissalOf(calls: MadeCall[], targets: OfferedTools['targets']): MatchResult {
+function dismissalOf(
+  calls: MadeCall[],
+  targets: OfferedTools['targets'],
+  offered: MatchInput,
+): MatchResult {
   let next: Selection | undefined
-  for (const { target, input } of calls) {
+  let nextReading: Reading | undefined
+  for (const { target, input, reading } of calls) {
     if (!input) return askWhatFirst()
     if (target?.type === 'dismiss' && (input.next_tool ?? '') === '') continue
 
@@ -171,10 +217,39 @@ function dismissalOf(calls: MadeCall[], targets: OfferedTools['targets']): Match
     if (following?.type !== 'intent' || following.needsActiveFlow) return askWhatFirst()
     if (next && next.intentId !== following.intentId) return askWhatFirst()
     next = { intentId: following.intentId, entities: { ...next?.entities, ...entities } }
+    nextReading = reading ? joinReadings(reading, nextReading) : nextReading
   }
+  if (!next) return { type: 'dismiss' }
+  if (!nextReading) return askWhetherToOpen([next], offered)
   // Not a promise: `then` holds data here
   // oxlint-disable-next-line unicorn/no-thenable
-  return { type: 'dismiss', ...(next && { then: next }) }
+  return { type: 'dismiss', then: { ...next, ...nextReading } }
+}
+
+/** There is no second turn in which the model could say how well its call fits, so the user says it */
+function askWhetherToOpen(selections: Selection[], { tools }: MatchInput): MatchResult {
+  const flows = selections.map(({ intentId, entities }) => {
+    const { title, inputSchema } = tools.find((tool) => tool.intentId === intentId)!
+    return { intentId, title, inputSchema, entities }
+  })
+  return { type: 'clarify', clarify: askToOpen(flows) }
+}
+
+function splitInput(given: Record<string, unknown>): Pick<MadeCall, 'input' | 'reading'> {
+  try {
+    return takeReading(given)
+  } catch {
+    const { unmatched: _unmatched, confidence: _confidence, ...input } = given
+    return { input }
+  }
+}
+
+/** Of two calls for one thing: all that has no place, and the lower number */
+function joinReadings(first: Reading, second: Reading = first): Reading {
+  return {
+    confidence: Math.min(first.confidence ?? 1, second.confidence ?? 1),
+    unmatched: [...new Set([...(first.unmatched ?? []), ...(second.unmatched ?? [])])],
+  }
 }
 
 function askWhatFirst(): MatchResult {

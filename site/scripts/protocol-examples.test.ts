@@ -2,14 +2,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { EventSchemas, RunAgentInputSchema } from '@ag-ui/core/schemas'
 import {
-  CLARIFY_EVENT,
   clarifyPayloadSchema,
-  CLIENT_MESSAGE_KEY,
-  clientMessageSchema,
   ERROR_CODES,
   errorStatus,
-  FLOW_ACTIVITY_TYPE,
-  FLOW_ERROR_EVENT,
   FlowError,
   flowErrorPayloadSchema,
   flowSnapshotSchema,
@@ -24,72 +19,38 @@ type Schema = {
 const read = (name: string) =>
   readFileSync(resolve(import.meta.dirname, `../../docs/protocol/${name}.md`), 'utf8')
 
-/** Fills the snapshots of which a page shows only a few fields */
-const snapshot = {
-  v: 1,
-  instanceId: 'order-1',
-  intentId: 'order.place',
-  title: 'Place Order',
-  revision: 1,
-  status: 'active',
-  state: 'reviewing',
-  context: {},
-  tags: [],
-  events: [],
-  props: {},
-  displayMode: 'inline',
-  dismissable: true,
-  updatedAt: '2026-01-01T09:00:00.000Z',
+/** The schema that an example has to fit, by the fields it has */
+function schemaOf(example: Json): Schema {
+  if ('threadId' in example && 'messages' in example) return RunAgentInputSchema
+  if ('code' in example && 'category' in example) return flowErrorPayloadSchema
+  if (typeof example['type'] === 'string') return EventSchemas
+  if ('revision' in example) return flowSnapshotSchema
+  return clarifyPayloadSchema
 }
 
-function eventChecks(event: Json): [Schema, unknown][] {
-  const checks: [Schema, unknown][] = [[EventSchemas, event]]
-  if (event['activityType'] === FLOW_ACTIVITY_TYPE)
-    checks.push([flowSnapshotSchema, event['content']])
-  if (event['name'] === FLOW_ERROR_EVENT) checks.push([flowErrorPayloadSchema, event['value']])
-  if (event['name'] === CLARIFY_EVENT) checks.push([clarifyPayloadSchema, event['value']])
-  return checks
-}
-
-/** The schemas that an example has to fit, by the fields it has */
-function checksOf(example: Json): [Schema, unknown][] {
-  if ('threadId' in example && 'messages' in example) {
-    const message = (example['forwardedProps'] as Json | undefined)?.[CLIENT_MESSAGE_KEY]
-    return [
-      [RunAgentInputSchema, example],
-      ...(message ? [[clientMessageSchema, message] as [Schema, unknown]] : []),
-    ]
-  }
-  if ('code' in example && 'category' in example) return [[flowErrorPayloadSchema, example]]
-  if (typeof example['type'] === 'string') return eventChecks(example)
-  if ('revision' in example) return [[flowSnapshotSchema, { ...snapshot, ...example }]]
-  return [[clarifyPayloadSchema, example]]
-}
-
-/** Every JSON value in the code blocks of a page: whole blocks, streams, HTTP bodies and curl commands */
+/** Every JSON value in the code blocks of a page: whole blocks, streams and HTTP bodies */
 function examplesIn(page: string): Json[] {
-  return [...page.matchAll(/^```(json|text|http|sh)\n([^]*?)^```$/gm)].flatMap(
+  return [...page.matchAll(/^```(json|text|http)\n([^]*?)^```$/gm)].flatMap(
     ([, language, code = '']): Json[] => {
-      if (language === 'json') return [JSON.parse(code)].flat()
+      if (language === 'json') return [JSON.parse(code)]
       if (language === 'http')
         return code
           .split('\n\n')
           .slice(1, 2)
           .map((body) => JSON.parse(body))
-      const pattern = language === 'text' ? /^data: (.*)$/gm : /--data '([^]*?)'/g
-      return [...code.matchAll(pattern)].map(([, json = '']) => JSON.parse(json))
+      return [...code.matchAll(/^data: (.*)$/gm)].map(([, json = '']) => JSON.parse(json))
     },
   )
 }
 
-test.each(['overview', 'messages', 'transport', 'errors'])(
+test.each(['overview', 'transport', 'errors'])(
   'the examples in %s.md are valid messages',
   (name) => {
     const examples = examplesIn(read(name))
     expect(examples.length).toBeGreaterThan(0)
-    const problems = examples.flatMap(checksOf).flatMap(([schema, value]) => {
-      const { error } = schema.safeParse(value)
-      return error ? [{ value, issues: error.issues }] : []
+    const problems = examples.flatMap((example) => {
+      const { error } = schemaOf(example).safeParse(example)
+      return error ? [{ example, issues: error.issues }] : []
     })
     expect(problems).toEqual([])
   },

@@ -5,6 +5,8 @@ export interface OrderedLine {
   quantity: number
   /** "Latte, large" */
   description: string
+  /** Printed below it, "with honey and oat milk" */
+  note?: string
   /** As text, "$9.50" */
   amount: string
 }
@@ -13,13 +15,16 @@ export interface OrderedLine {
 export function OrderedLines({ lines }: { lines: readonly OrderedLine[] }) {
   return (
     <ul className="ordered-lines" aria-label="Items">
-      {lines.map(({ quantity, description, amount }, position) => (
+      {lines.map(({ quantity, description, note, amount }, position) => (
         // oxlint-disable-next-line react/no-array-index-key -- the lines have no id and stay where they are
         <li key={position}>
           <WhiteBox>
             <Handwriting tilt={tiltOfLine(position)}>{quantity}</Handwriting>
           </WhiteBox>
-          <span className="ordered-lines-name">{`×\u00a0${description}`}</span>
+          <span className="ordered-lines-name">
+            {`×\u00a0${description}`}
+            {note && <span className="ordered-lines-note">{note}</span>}
+          </span>
           <span className="ordered-lines-amount">{amount}</span>
         </li>
       ))}

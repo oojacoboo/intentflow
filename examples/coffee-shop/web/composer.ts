@@ -6,8 +6,6 @@ export interface ComposerState {
   /** Whether the text was sent off during an answer. It goes out after that, unless it is changed before */
   isWaiting: boolean
   isStopping: boolean
-  /** The last message of each answer that the visitor stopped */
-  stoppedAt: ReadonlySet<string>
 }
 
 export type Composer = ReturnType<typeof createComposer>
@@ -15,15 +13,11 @@ export type Composer = ReturnType<typeof createComposer>
 /**
  * What the visitor writes, and when it goes out
  *
- * The next message waits for the answer to the one before, so the conversation reads in that order.
+ * The next message waits for the answer to the one before, so the conversation reads in that order. `onStop` is
+ * called once an answer has been stopped, before the next message goes out.
  */
-export function createComposer(client: FlowClient) {
-  let state: ComposerState = {
-    text: '',
-    isWaiting: false,
-    isStopping: false,
-    stoppedAt: new Set(),
-  }
+export function createComposer(client: FlowClient, onStop: () => void) {
+  let state: ComposerState = { text: '', isWaiting: false, isStopping: false }
   const listeners = new Set<() => void>()
 
   function update(changes: Partial<ComposerState>): void {
@@ -72,16 +66,13 @@ export function createComposer(client: FlowClient) {
   async function stopAnswer(): Promise<void> {
     update({ isStopping: true })
     await client.stop()
-    const last = client.getState().messages.at(-1)
-    update({
-      isStopping: false,
-      ...(last && { stoppedAt: new Set(state.stoppedAt).add(last.id) }),
-    })
+    onStop()
+    update({ isStopping: false })
     sendWaiting()
   }
 }
 
-export function useComposer(client: FlowClient): [ComposerState, Composer] {
-  const [composer] = useState(() => createComposer(client))
+export function useComposer(client: FlowClient, onStop: () => void): [ComposerState, Composer] {
+  const [composer] = useState(() => createComposer(client, onStop))
   return [useSyncExternalStore(composer.subscribe, composer.getState, composer.getState), composer]
 }

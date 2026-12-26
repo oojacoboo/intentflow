@@ -8,6 +8,21 @@ export const DRINK_SIZES = ['small', 'medium', 'large'] as const
 export const SIZES = [...DRINK_SIZES, 'regular'] as const
 export type Size = (typeof SIZES)[number]
 
+/** What can go into a drink. Prices are in cents */
+export const EXTRAS = [
+  { id: 'honey', name: 'Honey', price: 0 },
+  { id: 'sugar', name: 'Sugar', price: 0 },
+  { id: 'vanilla', name: 'Vanilla Syrup', price: 0 },
+  { id: 'caramel', name: 'Caramel Syrup', price: 0 },
+  { id: 'oat-milk', name: 'Oat Milk', price: 75 },
+  { id: 'extra-shot', name: 'Extra Shot', price: 100 },
+] as const
+export type ExtraId = (typeof EXTRAS)[number]['id']
+export const EXTRA_IDS: readonly ExtraId[] = EXTRAS.map(({ id }) => id)
+
+export const extraSchema = z.object({ id: z.enum(EXTRA_IDS), name: z.string(), price: z.int() })
+export type Extra = z.infer<typeof extraSchema>
+
 const drink = (small: number, medium: number, large: number) =>
   [
     { size: 'small', price: small },
@@ -109,13 +124,29 @@ export const menuItemSchema = z.object({
   category: z.enum(CATEGORIES),
   description: z.string(),
   sizes: z.array(itemSizeSchema).min(1),
+  /** What can go into it; none for a pastry */
+  extras: z.array(extraSchema),
 })
 export type MenuItem = z.infer<typeof menuItemSchema>
 
-export const MENU: readonly MenuItem[] = items.map((item) => ({ ...item, sizes: [...item.sizes] }))
+export const MENU: readonly MenuItem[] = items.map((item) => ({
+  ...item,
+  sizes: [...item.sizes],
+  extras: item.category === 'pastries' ? [] : [...EXTRAS],
+}))
 
 export function findMenuItem(itemId: ItemId): MenuItem {
   const item = MENU.find(({ id }) => id === itemId)
   if (!item) throw new Error(`"${itemId}" is not on the menu`)
   return item
+}
+
+/** Whether extras can go into it */
+export const isDrink = (itemId: ItemId): boolean => findMenuItem(itemId).extras.length > 0
+
+/** "honey, sugar and oat milk" */
+export function extraNames(extras: readonly ExtraId[]): string {
+  const names = extras.map((extra) => EXTRAS.find(({ id }) => id === extra)!.name.toLowerCase())
+  const last = names.at(-1) ?? ''
+  return names.length < 2 ? last : `${names.slice(0, -1).join(', ')} and ${last}`
 }

@@ -1,36 +1,67 @@
 import { AppBridge, type McpUiHostContext } from '@modelcontextprotocol/ext-apps/app-bridge'
-import { InMemoryTransport, type CallToolResult, type Client } from '@modelcontextprotocol/client'
+import {
+  InMemoryTransport,
+  type CallToolRequest,
+  type CallToolResult,
+  type Client,
+} from '@modelcontextprotocol/client'
 import { vi } from 'vitest'
+
+type ToolCall = CallToolRequest['params']
 
 export interface HostOptions {
   /** Connected to the MCP server; the host passes the tool calls of the view on to it */
   client: Client
   context?: McpUiHostContext
-  /** What the host showed the model of the Flow, latest last */
-  modelContext?: string[]
+  /** Whether the host takes news for the model. Defaults to true */
+  takesModelContext?: boolean
+  /** Set for a host that keeps the state of its views */
+  viewState?: { maxBytes: number; readOnly?: boolean }
+  /** What the host kept of this view the last time */
+  keptState?: Record<string, unknown> | null
 }
 
 /** The host's side of the iframe, with the bridge that real hosts are built with */
-export async function createHost({ client, context, modelContext }: HostOptions) {
+export async function createHost({
+  client,
+  context,
+  takesModelContext = true,
+  viewState,
+  keptState = null,
+}: HostOptions) {
   const [hostSide, viewSide] = InMemoryTransport.createLinkedPair()
   const bridge = new AppBridge(
-    client,
+    null,
     { name: 'test host', version: '1.0.0' },
     {
       serverTools: {},
       message: { text: {} },
-      ...(modelContext && { updateModelContext: { text: {} } }),
+      ...(takesModelContext && { updateModelContext: { text: {} } }),
+      ...(viewState && { viewState }),
     },
-    { hostContext: context ?? {} },
+    { hostContext: { ...context, ...(viewState && { viewState: keptState }) } },
   )
   const isInitialized = new Promise<void>((resolve) => {
     bridge.addEventListener('initialized', () => resolve())
   })
-  if (modelContext) {
-    bridge.onupdatemodelcontext = async ({ content = [] }) => {
-      modelContext.push(content.map((block) => (block.type === 'text' ? block.text : '')).join())
-      return {}
-    }
+  /** The calls of the view for a tool, in their order */
+  const calls: ToolCall[] = []
+  const toServer = (call: ToolCall): Promise<CallToolResult> => client.callTool(call)
+  let answerCall = toServer
+  bridge.oncalltool = async (call) => {
+    calls.push(call)
+    return answerCall(call)
+  }
+  /** What the host was told for its model, latest last */
+  const modelContext: string[] = []
+  bridge.onupdatemodelcontext = async ({ content = [] }) => {
+    modelContext.push(content.map((block) => (block.type === 'text' ? block.text : '')).join())
+    return {}
+  }
+  const states: unknown[] = []
+  bridge.onsetviewstate = async ({ state }) => {
+    states.push(state)
+    return {}
   }
   const messages: unknown[] = []
   let isRefusing = false
@@ -45,6 +76,14 @@ export async function createHost({ client, context, modelContext }: HostOptions)
     bridge,
     /** Give it to the view */
     transport: viewSide,
+    calls,
+    /** Stands between the view and the MCP server from now on */
+    answerCalls(answer: (call: ToolCall, pass: typeof toServer) => Promise<CallToolResult>) {
+      answerCall = (call) => answer(call, toServer)
+    },
+    modelContext,
+    /** What the view had the host keep, latest last */
+    states,
     /** What the view said in the conversation for the user */
     messages,
     refuseMessages() {

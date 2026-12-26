@@ -1,0 +1,93 @@
+.extra-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--cup-white);
+  border: 0;
+  border-radius: var(--corner);
+}
+
+.extra-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--print-blue);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-family: var(--printed-font);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+}
+
+.extra-option > span {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.extra-option .printed-box {
+  width: 28px;
+  height: 31px;
+}
+
+.extra-option-note {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.extra-option:nth-child(even) {
+  border-left: 1.5px solid var(--print-blue-line);
+}
+
+.extra-option:nth-child(n + 3) {
+  border-top: 1.5px solid var(--print-blue-line);
+}
+
+.extra-option:hover:not(:disabled) {
+  background: var(--print-blue-tint);
+}
+
+.extra-option:disabled {
+  color: var(--print-blue-faded);
+  background: var(--print-blue-tint);
+  cursor: default;
+}
+
+/* Inside, as its neighbours touch it */
+button.extra-option:focus-visible {
+  outline: 3px solid var(--print-blue);
+  outline-offset: -3px;
+}
+
+/* Below each other where two do not fit */
+@container (max-width: 20rem) {
+  .extra-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .extra-option:nth-child(even) {
+    border-left: 0;
+  }
+
+  .extra-option + .extra-option {
+    border-top: 1.5px solid var(--print-blue-line);
+  }
+}
+
+@media (forced-colors: active) {
+  .extra-options {
+    border: 1px solid;
+  }
+}

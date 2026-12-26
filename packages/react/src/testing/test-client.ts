@@ -1,16 +1,10 @@
 import {
-  acceptedEvents,
-  applyEvent,
   applyPatch,
-  FlowError,
-  parseClientEvent,
+  canAccept,
   parseHandlerResult,
   restoreFromSnapshot,
-  SNAPSHOT_VERSION,
   startMachine,
-  stateMeta,
   type BareEvent,
-  type ErrorCode,
   type FlowContext,
   type FlowDefinition,
   type FlowEvent,
@@ -20,24 +14,31 @@ import {
   type FlowSnapshot,
   type FlowStateValue,
   type MachineState,
+  type Session,
   type StateValue,
   type UntypedEvent,
 } from '@intentflow/core'
-import type { FlowClient, FlowTransport, TransportOutput } from '../client.ts'
-import { createFlowClient } from '../flow-client.ts'
+import {
+  createFlowClient,
+  type FlowClient,
+  type FlowRecord,
+  type FlowRunner,
+} from '@intentflow/core/runtime'
+import * as z from 'zod'
+import { createChildStandIns } from './child-flow.ts'
 
 /** An internal event, or its name when it needs no payload */
 type RaisedEvent<Flow extends FlowDefinition> =
   | FlowInternalEvent<Flow>
   | BareEvent<FlowInternalEvent<Flow>>
 
-/** What a server handler may answer: an internal event to raise, changed props, or both */
+/** What an event handler may answer: an internal event to raise, changed props, or both */
 export interface TestHandlerResult<Flow extends FlowDefinition = FlowDefinition> {
   event?: RaisedEvent<Flow>
   props?: Partial<FlowProps<Flow>>
 }
 
-/** Plays the server's part after the machine accepted an event; one that throws rolls the event back */
+/** Runs in place of the application's event handler; one that throws takes the event back */
 export type TestHandler<
   Flow extends FlowDefinition = FlowDefinition,
   Event = FlowEvent<Flow> | FlowInternalEvent<Flow>,
@@ -75,179 +76,146 @@ export interface TestFlowOptions<Flow extends FlowDefinition = FlowDefinition> {
   handlers?: TestHandlers<Flow>
   /** Starts somewhere else than in the machine's initial state */
   state?: TestFlowState<Flow>
-  /**
-   * Shows the result of an event before it is answered. Defaults to false
-   *
-   * Set it when the application gives this Flow's definition to `createAgUiClient` as one of its `flows`.
-   */
-  predict?: boolean
+  /** Who the user is, for a Flow whose `permissions` ask for one. Nobody is signed in without it */
+  session?: Session
 }
 
 export interface TestFlowClient<Flow extends FlowDefinition = FlowDefinition> extends FlowClient {
-  /** The one instance this client holds */
+  /** The Flow that the test is about */
   readonly instanceId: string
-  /** Raises an internal event, as the server does when a child Flow ends or its own data changes */
+  /**
+   * Raises an internal event, as the end of a child Flow or the answer of a handler does
+   *
+   * A state that opens a child Flow has a stand-in for it here, which ends with `done.<state>`.
+   */
   raise: (event: RaisedEvent<Flow>) => Promise<void>
 }
 
-interface Instance {
-  machine: MachineState
-  props: Record<string, unknown>
-}
-
-/** A FlowClient that runs one Flow in memory, with handlers in place of the server's */
+/** Runs one Flow with the client of an application, and with the test's props and handlers */
 export function createTestClient<Flow extends FlowDefinition>({
   flow,
   props,
   handlers = {},
   state,
-  predict = false,
+  session,
 }: TestFlowOptions<Flow>): TestFlowClient<Flow> {
-  const instanceId = `${flow.intentId}#test`
-  const initialProps = patchProps(flow, {}, props as Record<string, unknown>)
-  let instance: Instance = {
-    machine: startAt(flow, initialProps, state as TestFlowState | undefined),
-    props: initialProps,
+  const { intentId } = flow
+  const instanceId = `${intentId}#test`
+  const initialProps = parseProps(flow, props as Record<string, unknown>)
+  const machine = startAt(flow, initialProps, state as TestFlowState | undefined)
+  let { events }: FlowDefinition = flow
+  const own: FlowDefinition = {
+    ...(flow as FlowDefinition),
+    get events() {
+      return events
+    },
   }
-  let revision = 1
-  let isDismissed = false
-  const acknowledged: string[] = []
+  const standIns = createChildStandIns(own)
 
-  function currentSnapshot(): FlowSnapshot {
-    const { machine, props: currentProps } = instance
-    const { followUp } = stateMeta<FlowDefinition>(flow, machine, currentProps)
-    return {
-      v: SNAPSHOT_VERSION,
-      instanceId,
-      intentId: flow.intentId,
-      title: flow.meta.title,
-      ...(flow.version !== undefined && { flowVersion: flow.version }),
-      revision,
-      status: isDismissed ? 'dismissed' : machine.status,
-      state: machine.value,
-      context: machine.context,
-      tags: machine.tags,
-      events: acceptedEvents(flow, machine),
-      props: currentProps,
-      ...(machine.output !== undefined && { output: machine.output }),
-      displayMode: flow.meta.displayMode,
-      dismissable: flow.meta.dismissable,
-      ...(followUp && { followUp }),
-      ...(isDismissed && {
-        dismissReason: machine.status === 'done' ? 'completed' : 'cancelled',
-      }),
-      ackEventIds: [...acknowledged],
-      updatedAt: new Date().toISOString(),
-    }
+  const handlerOf = (type: string) => (handlers as Record<string, TestHandler | undefined>)[type]
+  const runner: FlowRunner = {
+    hydrate: async (request) => ({ props: request.intentId === intentId ? initialProps : {} }),
+    handles: (id, type) => id === intentId && handlerOf(type) !== undefined,
+    handle: async ({ event, props: current, context, state: value }) => {
+      const answer = await handlerOf(event.type)?.({ event, props: current, context, state: value })
+      return answer as Awaited<ReturnType<FlowRunner['handle']>>
+    },
+    isReadOnly: () => true,
   }
-
-  type Receive = (output: TransportOutput) => void
-
-  function change(next: Partial<Instance>, receive: Receive) {
-    instance = { ...instance, ...next }
-    revision += 1
-    receive({ type: 'flow', snapshot: currentSnapshot() })
-  }
-
-  async function runHandler(event: UntypedEvent, receive: Receive) {
-    const handler = (handlers as Record<string, TestHandler | undefined>)[event.type]
-    if (!handler) return
-    const { machine, props: currentProps } = instance
-    const returned: unknown = await handler({
-      event,
-      props: currentProps,
-      context: machine.context,
-      state: machine.value,
-    })
-    const result = readResult(flow, returned, `The handler of ${event.type}`)
-    const next = { ...instance }
-    if (result.event) {
-      next.machine = applyInternalEvent(flow, instance.machine, result.event, event.type)
-    }
-    if (result.props) next.props = patchProps(flow, currentProps, result.props)
-    change(next, receive)
-  }
-
-  async function handleEvent(sent: UntypedEvent, eventId: string, receive: Receive) {
-    const refuse = (code: ErrorCode, message: string, details?: Record<string, unknown>) => {
-      const error = new FlowError(code, message, { instanceId, eventId, details })
-      receive({ type: 'error', error: error.toPayload() })
-    }
-    const parsed = parseClientEvent<FlowDefinition>(flow, sent)
-    if (!parsed.ok) {
-      if (parsed.code === 'INVALID_EVENT') refuse(parsed.code, 'This is not possible here.')
-      else {
-        const { issues } = parsed
-        refuse(parsed.code, 'Some of the details are missing or not valid.', { issues })
-      }
-      return
-    }
-    const { event } = parsed
-    const before = instance
-    const step = applyEvent(flow, before.machine, event)
-    if (!step.changed) {
-      refuse('INVALID_TRANSITION', 'This is not possible right now.')
-      return
-    }
-    acknowledged.push(eventId)
-    change({ machine: step.state }, receive)
-    try {
-      await runHandler(event, receive)
-    } catch (error) {
-      change(before, receive)
-      receive({ type: 'error', error: toHandlerError(error, instanceId, eventId) })
-    }
-  }
-
-  function dismiss(eventId: string, receive: Receive) {
-    if (instance.machine.status === 'active' && !flow.meta.dismissable) {
-      const message = 'This cannot be closed before it is finished.'
-      const error = new FlowError('INVALID_EVENT', message, { instanceId, eventId })
-      receive({ type: 'error', error: error.toPayload() })
-      return
-    }
-    isDismissed = true
-    acknowledged.push(eventId)
-    change({}, receive)
-  }
-
-  const transport: FlowTransport = async (request, receive) => {
-    switch (request.type) {
-      case 'event':
-        await handleEvent(request.event, request.eventId, receive)
-        return
-      case 'dismiss':
-        dismiss(request.eventId, receive)
-        return
-      case 'sync':
-        receive({ type: 'flow', snapshot: currentSnapshot() })
-        return
-      case 'invoke': {
-        const message = `The test client runs only ${flow.intentId}, not ${request.intentId}.`
-        const error = new FlowError('FLOW_NOT_FOUND', message, { eventId: request.eventId })
-        receive({ type: 'error', error: error.toPayload() })
-        return
-      }
-      case 'prompt':
-        // There is no matcher to answer it
-        return
-    }
-  }
-
-  const { client, receive } = createFlowClient(transport, {
-    flows: predict ? [flow] : undefined,
-    snapshots: [currentSnapshot()],
+  const client = createFlowClient({
+    registry: [own, ...[...standIns.values()].map((standIn) => standIn.flow)],
+    runner,
+    session,
+    records: [createRecord(own, { instanceId, machine, props: initialProps })],
   })
+
+  const find = (matches: (snapshot: FlowSnapshot) => boolean) =>
+    client.getState().flows.find(matches)
+
+  /** The child that the Flow waits for. It opens a moment after the state that names it */
+  async function findChild(): Promise<FlowSnapshot | undefined> {
+    const child = find(({ parentInstanceId }) => parentInstanceId === instanceId)
+    if (child || client.getState().status === 'idle') return child
+    await nextChange(client)
+    return findChild()
+  }
+
+  function assertAccepts(event: UntypedEvent): void {
+    const snapshot = find((other) => other.instanceId === instanceId)
+    if (!snapshot) throw new Error(`${intentId} is closed, so it does not accept ${event.type}`)
+    if (canAccept(own, restoreFromSnapshot(own, snapshot), event)) return
+    throw new Error(
+      `${intentId} does not accept ${event.type} in the state ${JSON.stringify(snapshot.state)}`,
+    )
+  }
+
   return {
     ...client,
     instanceId,
     async raise(raised) {
-      const { event } = readResult(flow, { event: raised }, 'The test')
-      if (!event) throw new TestSetupError('raise() needs an event')
-      change({ machine: applyInternalEvent(flow, instance.machine, event) }, receive)
-      await runHandler(event, receive)
+      const event = readEvent(own, raised)
+      assertAccepts(event)
+      const ending = /^done\.(.+)$/.exec(event.type)?.[1]
+      if (ending === undefined) {
+        // It is taken as an event of the user, which is parsed before `send` returns
+        events = withHidden(flow.events, event.type, flow.internalEvents[event.type])
+        const sent = client.send(instanceId, event)
+        ;({ events } = flow)
+        await sent
+        return
+      }
+      const child = await findChild()
+      if (!child) throw new Error(`${intentId} has no child Flow open that could end`)
+      if (ending === 'dismissed') {
+        await client.dismiss(child.instanceId)
+        return
+      }
+      standIns.get(child.intentId)?.endIn(ending)
+      await client.send(child.instanceId, { type: 'END', output: event.output })
     },
   }
+}
+
+function createRecord(
+  flow: FlowDefinition,
+  {
+    machine: { persisted, status },
+    ...changes
+  }: Pick<FlowRecord, 'instanceId' | 'props'> & { machine: MachineState },
+): FlowRecord {
+  const openedAt = new Date().toISOString()
+  return {
+    ...changes,
+    intentId: flow.intentId,
+    ...(flow.version !== undefined && { flowVersion: flow.version }),
+    revision: 1,
+    machine: persisted,
+    status,
+    displayMode: flow.meta.displayMode,
+    dismissable: flow.meta.dismissable,
+    answered: {},
+    openedAt,
+    updatedAt: openedAt,
+  }
+}
+
+function nextChange(client: FlowClient): Promise<void> {
+  return new Promise((resolve) => {
+    const unsubscribe = client.subscribe(() => {
+      unsubscribe()
+      resolve()
+    })
+  })
+}
+
+/** The events with one more that is found by its name but listed nowhere, such as in what the Flow accepts */
+function withHidden(
+  events: FlowDefinition['events'],
+  type: string,
+  // An event that only the machine knows has no schema
+  schema: FlowDefinition['events'][string] = z.looseObject({}),
+): FlowDefinition['events'] {
+  return Object.defineProperty({ ...events }, type, { value: schema, enumerable: false })
 }
 
 function startAt(
@@ -264,57 +232,17 @@ function startAt(
   })
 }
 
-function patchProps(
-  flow: FlowDefinition,
-  current: Record<string, unknown>,
-  patch: Record<string, unknown>,
-): Record<string, unknown> {
-  const result = applyPatch(flow.schema, current, patch)
-  if (!result.ok) {
-    const issues = result.issues.map(({ path, message }) => `${path}: ${message}`).join('; ')
-    throw new TestSetupError(`The props do not fit the schema of ${flow.intentId}: ${issues}`)
-  }
-  return result.props
+function parseProps(flow: FlowDefinition, props: Record<string, unknown>): Record<string, unknown> {
+  const result = applyPatch(flow.schema, {}, props)
+  if (result.ok) return result.props
+  const issues = result.issues.map(({ path, message }) => `${path}: ${message}`).join('; ')
+  throw new Error(`The props do not fit the schema of ${flow.intentId}: ${issues}`)
 }
 
-/** Refuses what the server's engine refuses in the result of a handler */
-function readResult(flow: FlowDefinition, returned: unknown, source: string) {
-  const result = parseHandlerResult(flow, returned)
-  if (!result.ok) throw new TestSetupError(`${source} ${result.reason}`)
-  return result
-}
-
-function applyInternalEvent(
-  flow: FlowDefinition,
-  machine: MachineState,
-  event: UntypedEvent,
-  handledType?: string,
-): MachineState {
-  const step = applyEvent(flow, machine, event)
-  if (!step.changed) {
-    const state = JSON.stringify(machine.value)
-    throw new TestSetupError(
-      `${flow.intentId} does not accept ${event.type} in the state ${state}.${describeSource(handledType)}`,
-    )
-  }
-  return step.state
-}
-
-const describeSource = (handledType: string | undefined) =>
-  handledType === undefined ? '' : ` The handler of ${handledType} returned it.`
-
-/** A mistake in the test itself, which no real server would answer with */
-class TestSetupError extends Error {
-  override readonly name = 'TestSetupError'
-}
-
-function toHandlerError(error: unknown, instanceId: string, eventId: string) {
-  const action = { instanceId, eventId }
-  if (error instanceof TestSetupError) {
-    console.error(error)
-    return new FlowError('INTERNAL_ERROR', error.message, action).toPayload()
-  }
-  if (error instanceof FlowError) return { ...error.toPayload(), ...action }
-  const message = 'Something went wrong. Please try again.'
-  return new FlowError('MUTATION_FAILED', message, action).toPayload()
+/** Refuses what a handler could not raise either */
+function readEvent(flow: FlowDefinition, raised: unknown): UntypedEvent {
+  const result = parseHandlerResult(flow, { event: raised })
+  if (!result.ok) throw new Error(`The test ${result.reason}`)
+  if (!result.event) throw new Error('raise() needs an event')
+  return result.event
 }

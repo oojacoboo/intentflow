@@ -2,7 +2,7 @@
 layout: home
 title: 'IntentFlow: Your App’s Own Screens, Opened by Asking'
 titleTemplate: false
-description: A framework that finds the intent a message asks for and opens its Flow, a screen of your own application that the server fills and controls.
+description: A framework that finds the intent a message asks for and opens its Flow, a screen of your own application that runs in your page and calls your API.
 pageClass: home-page
 markdownStyles: false
 ---
@@ -16,7 +16,7 @@ markdownStyles: false
 
 <p class="lede">
 An intent is one thing people can ask your application for. IntentFlow finds the one a message asks for
-and opens its Flow: a typed screen with a state machine, which the server fills with data and controls.
+and opens its Flow: a typed screen with a state machine, which runs in your page and calls your API.
 Your own components render it, so a model can choose a screen but never write one.
 </p>
 
@@ -37,13 +37,13 @@ The example is a coffee shop that you order from in your own words. It runs on y
 
 </div>
 
-<figure class="exchange" role="img" aria-label="Someone writes: I would like two lattes. The server finds the intent order.place and opens its Flow with a latte, a quantity of 2 and a total of 9 dollars. The application's own order component shows it, with a Place Order button, in the state review.">
+<figure class="exchange" role="img" aria-label="Someone writes: I would like two lattes. IntentFlow finds the intent order.place in the page and opens its Flow with a latte, a quantity of 2 and a total of 9 dollars, by the prices of the API. The application's own order component shows it, with a Place Order button, in the state review.">
 <div class="station">
 <p class="station-name">Someone writes</p>
 <p class="bubble">I would like two lattes</p>
 </div>
 <div class="station">
-<p class="station-name">The server finds the intent and fills its Flow</p>
+<p class="station-name">The page finds the intent, your API fills its Flow</p>
 <dl class="filled">
 <dt>Intent</dt><dd>order.place</dd>
 <dt>Asked for</dt><dd>drink: latte, quantity: 2</dd>
@@ -69,17 +69,17 @@ The example is a coffee shop that you order from in your own words. It runs on y
 <section class="code">
 <div class="code-text">
 
-<h2>Define, Serve, Render</h2>
+<h2>Define, Connect, Render</h2>
 
 <p>
 <strong>The Flow</strong> is the screen that answers an intent. It says what can be read from the request,
 what the screen shows, and which events are possible in each state.
 </p>
 <p>
-<strong>The server</strong> defines the intent with <code>defineIntent</code>: how people ask for it, in
-examples and keywords. It turns the request into complete data, runs the state machine and does the
-work. Swap the keyword matcher for a language model, or for <a href="/docs/guides/agents">an agent</a> that
-answers in several steps.
+<strong>The client</strong> knows how people ask for the Flow, in examples and keywords, and what to call: your
+API for the price, and your API to place the order. It runs in the page. Swap the keyword matcher for a language
+model, or for <a href="/docs/guides/agents">an agent</a> that answers in several steps, behind one route of
+your server.
 </p>
 <p>
 <strong>The component</strong> is ordinary React. It reads the Flow through hooks and sends events back.
@@ -88,11 +88,12 @@ answers in several steps.
 </div>
 <div class="vp-doc">
 
-<!-- sample file shop.ts
-// Stands in for your own database and payment provider
-export const drinks = { latte: { name: 'Latte', price: 4.5 }, mocha: { name: 'Mocha', price: 5 } }
-export const payments = {
-  charge: async (_payment: { amount: number; idempotencyKey: string }) => ({ id: 'order-1042' }),
+<!-- sample file api.ts
+// Stands in for the requests to your own API
+const drinks = { latte: { name: 'Latte', price: 4.5 }, mocha: { name: 'Mocha', price: 5 } }
+export const api = {
+  getDrink: async (id: 'latte' | 'mocha') => drinks[id],
+  placeOrder: async (_order: { drink: string; total: number }, _key: string) => ({ id: '1042' }),
 }
 -->
 
@@ -104,7 +105,7 @@ import { assign, setup } from 'xstate'
 import * as z from 'zod'
 
 const events = { CONFIRM: null, CANCEL: null }
-// Only the server can raise these
+// Only a handler can raise these
 const internalEvents = { SUCCESS: z.object({ orderId: z.string() }) }
 
 export const orderFlow = defineFlow({
@@ -144,17 +145,17 @@ export const orderFlow = defineFlow({
 })
 ```
 
-```ts [server.ts]
+```ts [client.ts]
 import {
-  createAgentHandler,
-  createFlowServer,
+  createFlowClient,
   createRegistry,
   defineEventHandlers,
   defineHydrator,
   defineIntent,
-} from '@intentflow/server'
+  keywordMatcher,
+} from '@intentflow/core/runtime'
+import { api } from './api.ts'
 import { orderFlow } from './flow.ts'
-import { drinks, payments } from './shop.ts'
 
 const registry = createRegistry({
   name: 'coffee-shop',
@@ -171,17 +172,17 @@ const registry = createRegistry({
       // Turns what was asked for into complete props
       hydrator: defineHydrator({
         flow: orderFlow,
-        hydrate: ({ entities: { drink, quantity = 1 } }) => {
-          const { name, price } = drinks[drink]
+        async hydrate({ entities: { drink, quantity = 1 } }) {
+          const { name, price } = await api.getDrink(drink)
           return { drink: name, quantity, total: price * quantity }
         },
       }),
-      // Runs after the state machine accepted the event
+      // Runs after the state machine accepted the event. Your API checks the total
       handlers: defineEventHandlers({
         flow: orderFlow,
         handlers: {
           CONFIRM: async ({ props, idempotencyKey }) => {
-            const order = await payments.charge({ amount: props.total, idempotencyKey })
+            const order = await api.placeOrder(props, idempotencyKey)
             return { event: { type: 'SUCCESS', orderId: order.id } }
           },
         },
@@ -190,8 +191,8 @@ const registry = createRegistry({
   ],
 })
 
-/** (request: Request) => Promise<Response>, for any runtime with fetch-style handlers */
-export const handler = createAgentHandler(createFlowServer({ registry }))
+/** Holds the conversation and its Flows, in the page */
+export const client = createFlowClient({ registry, matcher: keywordMatcher() })
 ```
 
 ```tsx [place-order.tsx]
@@ -227,17 +228,17 @@ export function PlaceOrder() {
 
 <section class="reasons">
 <div>
-<h2>The Server Owns the State</h2>
+<h2>The API Decides</h2>
 <p>
-A client can only ask for the events a Flow declares. The server checks each one against the state
-machine and the person’s permissions, runs your handler, and answers with the whole new state.
+A Flow lives in the page, so it protects nothing by itself. Your API checks prices, stock and permissions, as
+it does for any client. An event that only changes the screen makes no request.
 </p>
 </div>
 <div>
 <h2>The User Places the Order</h2>
 <p>
 An agent can open an order and change it. Unless you allow more, it cannot place one that the user has not
-had in front of them, whatever the model was told: the server refuses.
+had in front of them, whatever the model was told: the page refuses.
 </p>
 </div>
 <div>
@@ -250,8 +251,8 @@ Native is experimental, and nobody has run it on a device yet.
 <div>
 <h2>Built on Open Protocols</h2>
 <p>
-Flows travel over <a href="https://docs.ag-ui.com">AG-UI</a>, so other AG-UI clients can talk to the
-server. MCP Apps bring them into a chat host, and an optional adapter offers them to
+The page asks a model over <a href="https://docs.ag-ui.com">AG-UI</a>, so an AG-UI agent you have can
+answer. MCP Apps bring Flows into a chat host, and an optional adapter offers them to
 <a href="https://a2ui.org">A2UI</a> hosts.
 </p>
 </div>
@@ -284,7 +285,7 @@ make start
 <h3>Tested</h3>
 <ul>
 <li>Every package, with unit and integration tests</li>
-<li>The example in Chromium, Firefox and WebKit, on keywords and on a scripted model</li>
+<li>The example in Chromium, Firefox and WebKit, on keywords and with a scripted model</li>
 <li>The MCP server, with the official SDK and a small host page of our own</li>
 </ul>
 </div>
@@ -294,10 +295,10 @@ make start
 <li>A live model, in a matcher or in the agent; the tests use prepared answers</li>
 <li>Claude Code with a subscription behind the example’s web page; the tests use a stand-in</li>
 <li>A real MCP host, such as Claude or ChatGPT</li>
-<li>The server on a runtime other than Node, such as Bun or Deno</li>
+<li>The endpoint and the MCP server on a runtime other than Node, such as Bun or Deno</li>
 <li>Safari on a Mac or a phone; the tests use its engine on Linux</li>
 <li>React Native on a device</li>
-<li>More than one server process</li>
+<li>A screen reader</li>
 </ul>
 </div>
 </section>

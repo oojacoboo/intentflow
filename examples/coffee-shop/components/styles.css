@@ -11,6 +11,8 @@
 @import './quantity.css';
 @import './menu-items.css';
 @import './item-choice.css';
+@import './extra-options.css';
+@import './extras-bar.css';
 @import './order-line.css';
 @import './ordered-lines.css';
 @import './payment-options.css';
@@ -20,3 +22,4 @@
 @import './status-text.css';
 @import './problem.css';
 @import './notice.css';
+@import './flow-strip.css';

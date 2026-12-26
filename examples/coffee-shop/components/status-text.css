@@ -14,3 +14,10 @@
   line-height: 1.2;
   letter-spacing: -0.025em;
 }
+
+/* Large text on a small screen */
+@container (max-width: 16rem) {
+  .status-text h3 {
+    font-size: 1.375rem;
+  }
+}

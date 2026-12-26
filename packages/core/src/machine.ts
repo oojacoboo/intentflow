@@ -28,7 +28,7 @@ export interface MachineState {
   persisted: unknown
 }
 
-/** A Flow that the current state asks the server to run as a child */
+/** A Flow that the current state wants to run as a child */
 export interface ChildFlow {
   intentId: string
   entities?: Record<string, unknown>
@@ -95,9 +95,9 @@ export function restoreMachine(flow: FlowDefinition, persisted: unknown): Machin
 }
 
 /**
- * Rebuilds the machine from what a client knows, so it can predict its own events
+ * Rebuilds the machine from a FlowSnapshot, such as one that a test puts together
  *
- * A wire snapshot has no history, so a history target resolves to its default state.
+ * A FlowSnapshot has no history, so a history target resolves to its default state.
  */
 export function restoreFromSnapshot(
   flow: FlowDefinition,
@@ -359,7 +359,7 @@ function hasEffect({ target, actions }: Pick<AnyTransitionDefinition, 'target' |
 function descriptorsFor(node: AnyStateNode, type: string): string[] {
   const wildcards = [...node.transitions.keys()]
     .filter((descriptor) => descriptor !== type && matchesDescriptor(type, descriptor))
-    .toSorted((first, second) => second.length - first.length)
+    .sort((first, second) => second.length - first.length)
   return [type, ...wildcards]
 }
 

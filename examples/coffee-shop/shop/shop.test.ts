@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
-import { draftLine } from './order.ts'
-import { createShop, type PlaceOrderInput, type ShopError } from './shop.ts'
+import type { ShopError } from './shop-error.ts'
+import { createShop, type PlaceOrderInput } from './shop.ts'
 
 function openShop() {
   let time = Date.parse('2026-05-04T08:00:00Z')
@@ -8,10 +8,11 @@ function openShop() {
   const input: PlaceOrderInput = {
     customerId: 'alex',
     lines: [
-      { itemId: 'latte', size: 'large', quantity: 2 },
-      { itemId: 'croissant', size: 'regular', quantity: 1 },
+      { itemId: 'latte', size: 'large', quantity: 2, extras: [] },
+      { itemId: 'croissant', size: 'regular', quantity: 1, extras: [] },
     ],
     paymentMethodId: 'visa-4242',
+    total: 1425,
     idempotencyKey: 'first',
   }
   const pass = (seconds: number) => {
@@ -69,7 +70,7 @@ test('an order can be cancelled until it is ready', async () => {
   await shop.placeOrder({ ...input, idempotencyKey: 'second' })
   pass(45)
   expect(shop.cancelOrder('alex', '1001').status).toBe('cancelled')
-  expect(() => shop.cancelOrder('alex', '1001')).toThrow('Order 1001 is already cancelled.')
+  expect(shop.cancelOrder('alex', '1001')).toMatchObject({ id: '1001', status: 'cancelled' })
   pass(45)
   expect(() => shop.cancelOrder('alex', '1002')).toThrow('ready for pickup')
   pass(300)
@@ -100,9 +101,4 @@ test("a customer sees only the customer's own orders", async () => {
   expect(shop.findOrder('sam')).toBeUndefined()
   expect(shop.findOrder('sam', '1001')).toBeUndefined()
   expect(() => shop.cancelOrder('sam', '1001')).toThrow('You have no order 1001.')
-})
-
-test('a size the item does not come in becomes one it does', () => {
-  expect(draftLine('croissant', 'large').size).toBe('regular')
-  expect(draftLine('latte').size).toBe('medium')
 })

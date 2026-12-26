@@ -29,7 +29,7 @@ export function FlowTestProvider<Flow extends FlowDefinition>({
   const [client] = useState(() => (source.client ? source.client : createTestClient(source)))
   const { instanceId } = client
   return (
-    <IntentFlowProvider client={client} registry={registry} platform={platform} syncOnMount={false}>
+    <IntentFlowProvider client={client} registry={registry} platform={platform}>
       {children === undefined ? (
         <FlowRenderer instanceId={instanceId} />
       ) : (

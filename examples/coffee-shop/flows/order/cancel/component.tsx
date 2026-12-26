@@ -14,7 +14,7 @@ export function CancelOrder() {
   const dispatch = useFlowDispatch<CancelOrderFlow>()
   const { dismiss } = useFlow()
 
-  // Opened from the tracked order, the server closes this itself; asked for in words, nobody else does
+  // Opened from the tracked order, this closes by itself; asked for in words, nobody else closes it
   const isKept = matches('kept')
   useEffect(() => {
     if (isKept) void dismiss()

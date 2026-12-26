@@ -4,16 +4,22 @@ import * as z from 'zod'
 import {
   CATEGORIES,
   DRINK_SIZES,
+  EXTRA_IDS,
   findMenuItem,
+  isDrink,
   ITEM_IDS,
   menuItemSchema,
   SIZES,
   type Category,
+  type ExtraId,
 } from '../../../shop/menu.ts'
 import {
   draftLine,
   itemChoiceSchema,
   MAXIMUM_QUANTITY,
+  refuseExtras,
+  requestedExtrasSchema,
+  requestedItem,
   requestFor,
   roomFor,
   type ItemChoice,
@@ -42,19 +48,27 @@ const events = {
         .optional()
         .describe('Size of a drink, medium without it; pastries have one size'),
       quantity: quantity.optional().describe('How many, 1 without it'),
+      extras: requestedExtrasSchema,
     })
-    .describe('Shows one item with its size, quantity and price. CONFIRM takes it'),
+    .superRefine(refuseExtras('extras', ({ itemId, extras }) => ({ itemId, extras })))
+    .describe('Shows one item with its size, extras, quantity and price. CONFIRM takes it'),
   CHANGE_SIZE: z.object({ size: z.enum(SIZES) }).describe('Sets the size of the item shown'),
   CHANGE_QUANTITY: z
     .object({ quantity })
     .describe(
-      `Sets how many of the item shown. An order holds at most ${MAXIMUM_QUANTITY} of an item in one size, with those it has already`,
+      `Sets how many of the item shown. An order holds at most ${MAXIMUM_QUANTITY} of an item in one size with the same extras, with those it has already`,
     ),
+  ADD_EXTRA: z
+    .object({ extra: z.enum(EXTRA_IDS) })
+    .describe('Puts an extra into the drink shown. Nothing changes if it is in already'),
+  REMOVE_EXTRA: z
+    .object({ extra: z.enum(EXTRA_IDS) })
+    .describe('Takes an extra out of the drink shown'),
   BACK_TO_MENU: z.object({}).describe('Goes from the item back to the list, and takes nothing'),
   CONFIRM: z
     .object({})
     .describe(
-      'Takes the item as it is shown and closes the menu. An order that opened the menu gets it as a line, or counts up the line it has of that item and size; without one, the menu ends with an offer to order it',
+      'Takes the item as it is shown and closes the menu. An order that opened the menu gets it as a line, or counts up the line it has of that item, size and extras; without one, the menu ends with an offer to order it',
     ),
 }
 
@@ -70,7 +84,20 @@ function withinLimit(ordered: ItemChoice[], choice: ItemChoice): ItemChoice {
   return { ...choice, quantity: Math.max(1, Math.min(choice.quantity, roomFor(ordered, choice))) }
 }
 
-/** Shows the menu, then one item of it, and ends with that item in the size and quantity chosen */
+/** The drink shown with other extras, in the order of the menu */
+const withExtras = (
+  { choice, ordered }: Context,
+  change: (extras: ExtraId[]) => ExtraId[],
+): ItemChoice | null =>
+  choice &&
+  withinLimit(
+    ordered,
+    requestedItem(draftLine(choice.itemId, choice.size, choice.quantity, change(choice.extras))),
+  )
+
+const showsDrink = ({ choice }: Context) => choice !== null && isDrink(choice.itemId)
+
+/** Shows the menu, then one item of it, and ends with that item as it was chosen */
 export const browseMenuFlow = defineFlow({
   intentId: 'menu.browse',
   meta: {
@@ -111,14 +138,11 @@ export const browseMenuFlow = defineFlow({
       SELECT_ITEM: {
         target: '.configuring',
         actions: assign(({ context, event }) => {
-          const {
-            itemId,
-            size,
-            quantity: chosen,
-          } = draftLine(event.itemId, event.size, event.quantity)
+          const { itemId, size, quantity: chosen, extras } = event
+          const choice = requestedItem(draftLine(itemId, size, chosen, extras))
           return {
             category: findMenuItem(itemId).category,
-            choice: withinLimit(context.ordered, { itemId, size, quantity: chosen }),
+            choice: withinLimit(context.ordered, choice),
           }
         }),
       },
@@ -140,6 +164,20 @@ export const browseMenuFlow = defineFlow({
             actions: assign({
               choice: ({ context: { choice, ordered }, event }) =>
                 choice && withinLimit(ordered, { ...choice, quantity: event.quantity }),
+            }),
+          },
+          ADD_EXTRA: {
+            guard: ({ context }) => showsDrink(context),
+            actions: assign({
+              choice: ({ context, event }) =>
+                withExtras(context, (extras) => [...extras, event.extra]),
+            }),
+          },
+          REMOVE_EXTRA: {
+            guard: ({ context }) => showsDrink(context),
+            actions: assign({
+              choice: ({ context, event }) =>
+                withExtras(context, (extras) => extras.filter((extra) => extra !== event.extra)),
             }),
           },
           BACK_TO_MENU: { target: 'browsing', actions: assign({ choice: null }) },

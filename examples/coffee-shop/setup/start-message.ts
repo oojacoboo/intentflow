@@ -83,7 +83,7 @@ Then ask it: "Order a large latte from the coffee shop", "What is on the menu?" 
 
 Placing the order takes your yes, in the order itself or in a question from your agent. Over the address, an agent
 can only ask with MCP 2026-07-28, which Claude Code has from 2.1.323 on. Codex ${triedCodexVersion} has it switched off, so it gets the
-stdio command. That one starts a shop of its own, with its own orders.
+stdio command. Both use the shop that runs here, so an order made with one is there with the other.
 
 Claude Code ${programs['claude-code'].version} and Codex ${triedCodexVersion} accept the commands above. The Claude Desktop entry was not tried,
 and none of the three has used this shop yet.

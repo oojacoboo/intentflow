@@ -48,7 +48,6 @@
   },
   "dependencies": {
     "@intentflow/core": "workspace:^",
-    "@intentflow/server": "workspace:^",
     "@modelcontextprotocol/client": "catalog:",
     "@modelcontextprotocol/core": "catalog:",
     "@modelcontextprotocol/ext-apps": "catalog:"
@@ -59,7 +58,6 @@
     "@modelcontextprotocol/server": "catalog:",
     "@testing-library/dom": "catalog:",
     "@testing-library/react": "catalog:",
-    "@testing-library/user-event": "catalog:",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

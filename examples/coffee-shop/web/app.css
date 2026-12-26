@@ -212,9 +212,9 @@ main {
   scroll-margin-block: 5rem 1rem;
 }
 
-/* What is left of a Flow that was put away */
-.inline-flow:empty {
-  display: none;
+/* The card joins its strip */
+.inline-flow > [aria-live] + div:not([hidden]) {
+  margin-top: 8px;
 }
 
 .choices {
@@ -454,6 +454,12 @@ main {
   font-family: var(--code-font);
 }
 
+aside .mode-note {
+  padding: 0 0 12px;
+  background: none;
+  text-align: start;
+}
+
 /* Under the hood: the same inks at a reading size, with nothing written by hand */
 
 aside {
@@ -574,11 +580,6 @@ aside summary {
   background: var(--red-pen);
 }
 
-.facts .tool-calls-row {
-  display: block;
-  grid-column: 1 / -1;
-}
-
 .tool-calls {
   list-style: '';
   margin: 0;
@@ -626,9 +627,9 @@ aside pre {
   border-top: 1.5px solid var(--print-blue-line);
 }
 
-.log-entry summary {
+.log-entry > summary {
   display: grid;
-  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
   gap: 0 8px;
   align-content: center;
   align-items: baseline;
@@ -637,29 +638,43 @@ aside pre {
   list-style: none;
 }
 
-.log-entry summary::-webkit-details-marker {
+.log-entry > summary::-webkit-details-marker {
   display: none;
 }
 
-.log-direction {
+.log-kind {
   color: var(--print-blue-faded);
   font-size: 0.8125rem;
 }
 
-.log-entry-sent .log-direction,
-.log-entry-sent .log-name {
-  color: var(--print-blue);
-  font-weight: 800;
-}
-
-.log-entry-predicted .log-direction,
-.log-entry-predicted .log-name {
-  color: var(--print-blue-pressed);
-  font-style: italic;
-  font-weight: 700;
-}
-
 .log-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+/* What was written is no name of anything */
+.log-entry-message .log-name {
+  font-family: inherit;
+  font-size: 0.875rem;
+}
+
+.log-entry .facts,
+.requests {
+  margin-bottom: 12px;
+}
+
+.requests {
+  list-style: '';
+  padding: 0;
+}
+
+.requests li + li {
+  margin-top: 8px;
+}
+
+.requests li > span:last-child:not(.badge) {
+  display: block;
+  color: var(--print-blue-faded);
   overflow-wrap: anywhere;
 }
 
@@ -671,10 +686,8 @@ aside pre {
 
 .log-summary {
   grid-column: 2 / -1;
-  overflow: hidden;
   color: var(--print-blue-faded);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 @media (min-width: 40rem) {
@@ -744,6 +757,18 @@ aside pre {
   }
 }
 
+/* Safari on a phone: an item of the menu fits between the two, with its extras and its button */
+
+@media (max-height: 42rem) {
+  .masthead {
+    padding-block: 4px;
+  }
+
+  main:has(.message) .mode-note {
+    display: none;
+  }
+}
+
 /* A phone on its side has little height, which the conversation needs more than the rest */
 
 @media (max-height: 30rem) {
@@ -752,7 +777,7 @@ aside pre {
   }
 
   .masthead p,
-  .mode-note,
+  main .mode-note,
   main:has(.message) .suggestions {
     display: none;
   }

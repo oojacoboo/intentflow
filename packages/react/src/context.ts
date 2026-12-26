@@ -1,4 +1,5 @@
 import type { FlowErrorPayload, FlowSnapshot } from '@intentflow/core'
+import type { FlowClient, FlowClientState } from '@intentflow/core/runtime'
 import {
   createContext,
   useCallback,
@@ -6,7 +7,6 @@ import {
   useSyncExternalStore,
   type ComponentType,
 } from 'react'
-import type { FlowClient, FlowClientState } from './client.ts'
 import type { ClientRegistry } from './registry.ts'
 
 /** Where the Flows are rendered; `mcp` is the view inside an MCP host */

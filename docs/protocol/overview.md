@@ -1,354 +1,268 @@
 # Protocol Overview
 
-These pages specify what an IntentFlow client and server say to each other, so that you can build
-either side in another language: a Swift or Kotlin app, a Python agent, a test tool. If you use
-`@intentflow/react` with `@intentflow/server`, both sides are built already and you do not need them.
+**A Flow does not travel.** It lives in the client: the page, the app, or the view in an MCP host. The client runs its state
+machine and calls your API, in the form that your API has. There is no protocol of ours between the two, and none that a
+client in another language could follow to show Flows: it would have to run the machines itself.
 
-One exchange is one HTTP request. The client posts what the user wrote or did, and the server streams
-back what changed. With the [coffee shop](../../examples/coffee-shop/README.md) running (`make start`):
+What these pages specify is the little that has a fixed form:
 
-```sh
-curl --no-buffer http://localhost:4101/agent \
-  --header 'content-type: application/json' \
-  --data '{
-    "threadId": "thread-1",
-    "runId": "run-1",
-    "messages": [{ "id": "message-1", "role": "user", "content": "Order a large latte" }]
-  }'
-```
+- [`FlowSnapshot`](#flowsnapshot): how a Flow stands, as plain data. Components, tests, a model and an MCP host read it.
+- [Questions](#questions): what the user is asked when a message could mean several things.
+- [Errors](errors.md): every code, and who shows it.
+- [Transport](transport.md): the request to an endpoint that asks a model, which is
+  [AG-UI](https://docs.ag-ui.com) with nothing added.
 
-The answer is a stream of events. One of them carries a snapshot of the order Flow that was opened. These
-are the fields a client acts on first; [Messages](messages.md#flowsnapshot) has a snapshot in full.
+| Between | What travels | Specified by |
+|---|---|---|
+| The client and your API | Your own requests, such as `POST /api/orders` | You. [Your API](../guides/your-api.md) has what it must do |
+| The client and the [endpoint](../guides/agents.md) for a model | The conversation, the tools, and the open Flows as a text for the model | [Transport](transport.md) |
+| An MCP host and your MCP server | Tool calls. A result has the snapshot as `structuredContent` | MCP, and [MCP Integration](../guides/mcp-integration.md) |
+| The client and its component | The snapshot, taken apart by the hooks | This page |
+
+The snapshots that go to a model or an MCP host are for reading. Nobody sends one back, and nothing that is sent back would be
+believed: your API decides by what it knows itself.
+
+## FlowSnapshot
+
+Everything that is needed to show one open Flow, always complete and never a change to an earlier one. The state of a client,
+`getState().flows`, is a list of them, and `useFlow` gives a component its own. This one is an order after it was paid:
 
 ```json
 {
-  "instanceId": "66fdd0dd-c3ef-4234-a5d9-3306fff40bc4",
+  "v": 1,
+  "instanceId": "31c606b87db32abb910cda93246f2b42",
   "intentId": "order.place",
   "title": "Place Order",
-  "revision": 1,
-  "status": "active",
-  "state": "reviewing",
-  "events": [
-    "CHANGE_SIZE",
-    "CHANGE_QUANTITY",
-    "REMOVE_ITEM",
-    "ADD_TO_ORDER",
-    "SELECT_PAYMENT",
-    "ADD_ITEM",
-    "CONFIRM"
+  "revision": 4,
+  "status": "done",
+  "state": "confirmed",
+  "context": {
+    "lines": [
+      {
+        "itemId": "latte",
+        "name": "Latte",
+        "size": "small",
+        "quantity": 1,
+        "extras": [],
+        "sizes": [
+          { "size": "small", "price": 425 },
+          { "size": "medium", "price": 475 },
+          { "size": "large", "price": 525 }
+        ]
+      }
+    ],
+    "notice": null,
+    "paymentMethodIds": ["visa-4242", "gift-card"],
+    "paymentMethodId": "visa-4242",
+    "failure": null,
+    "failedPaymentMethodId": null,
+    "receipt": {
+      "orderId": "1001",
+      "customerFirstName": "Alex",
+      "lines": [
+        {
+          "itemId": "latte",
+          "name": "Latte",
+          "size": "small",
+          "quantity": 1,
+          "extras": [],
+          "amount": 425
+        }
+      ],
+      "total": 425,
+      "paidWith": "Visa ending 4242",
+      "readyAt": "2026-12-26T10:45:38.831Z"
+    }
+  },
+  "tags": [],
+  "events": [],
+  "props": {
+    "lines": [
+      {
+        "itemId": "latte",
+        "name": "Latte",
+        "size": "large",
+        "quantity": 1,
+        "extras": [],
+        "sizes": [
+          { "size": "small", "price": 425 },
+          { "size": "medium", "price": 475 },
+          { "size": "large", "price": 525 }
+        ]
+      }
+    ],
+    "notice": null,
+    "paymentMethods": [
+      { "id": "visa-4242", "label": "Visa ending 4242" },
+      { "id": "gift-card", "label": "Gift Card" }
+    ],
+    "pickupPlace": "Friendly Face, 12 Market Street"
+  },
+  "output": { "orderId": "1001" },
+  "displayMode": "inline",
+  "dismissable": true,
+  "followUp": {
+    "intentId": "order.track",
+    "label": "Track Order",
+    "entities": { "orderId": "1001" }
+  },
+  "updatedAt": "2026-12-26T10:44:08.835Z"
+}
+```
+
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `v` | `1` | always | Version of this format |
+| `instanceId` | string | always | Name of this open Flow. The client makes it up at random |
+| `intentId` | string | always | The intent that the Flow answers, and so the component to draw |
+| `title` | string | always | The Flow's title, for a heading, a dialog's name or a notice |
+| `flowVersion` | string | when the Flow has a `version` | Version of the definition. A client with a `storage` [leaves out a Flow of another one](../concepts/state-and-events.md#after-a-reload) |
+| `revision` | integer | always | 1 when the Flow opens, and 1 more with each change that can be seen |
+| `status` | string | always | `active`, `done` or `dismissed`. See below |
+| `state` | string, object | always | Where the state machine stands. See below |
+| `context` | object | always | The state machine's data, such as the lines of the order. Can be empty |
+| `tags` | string[] | always | Labels of the current state, such as `busy`. Can be empty |
+| `events` | string[] | always | Events the user can send now. Empty unless the status is `active` |
+| `props` | object | always | What the hydrator loaded for the Flow, valid by its `schema` |
+| `output` | any | when finished, if it has one | Result of the Flow |
+| `displayMode` | string | always | `inline`, `modal`, `sheet` or `fullscreen` |
+| `dismissable` | boolean | always | Whether the user may close it before it is finished |
+| `collapseOn` | string | when it is not `same-flow` | What collapses it to a line: `any-flow` or `never`. See [When a Flow Collapses](../concepts/flows.md#when-a-flow-collapses) |
+| `parentInstanceId` | string | for a child Flow | The Flow that waits for this one |
+| `followUp` | object | when finished, if it has one | A Flow to offer next: `intentId`, and maybe `label` and `entities` |
+| `dismissReason` | string | when `dismissed` | Why it ended. See below |
+| `updatedAt` | string | always | Time of the change, ISO 8601, by the clock of the client |
+
+Optional fields are left out when they do not apply. They are never `null`.
+
+**`status`.** An `active` Flow goes on. A `done` one has reached its end and stays on screen, for example as
+a receipt, until it is closed. A `dismissed` one is gone; you see it in a result or an event that says so, and not among
+`getState().flows`.
+
+**`state`.** A string such as `"reviewing"` for a simple machine. For a machine with states inside states it is
+an object: `{ "payment": "choosing" }` is the state `choosing` in the state `payment`, and an object with several
+keys has several regions at once, each in its own state. A machine that has no states gives `{}`.
+
+**`events`.** An event without a payload is listed only when it is possible now. An event with a payload is
+listed when it could be, because the answer can depend on the payload; that is decided when it arrives.
+The list has names only. What the payload looks like is in the Flow's definition.
+
+**`dismissReason`** is one of:
+
+| Reason | Meaning |
+|---|---|
+| `completed` | A finished Flow was closed, or a child gave its result to its parent |
+| `cancelled` | The user closed it, or its parent went on without it |
+| `replaced` | Another Flow took its place |
+| `expired` | Your page closed it with the reason `timeout` |
+| `error` | It started one child Flow after another without end, which is a mistake in its definition |
+
+**Whoever reads the snapshot sees the whole context and all props.** What a user, or the model of an MCP host, must not know
+does not belong in either, whether a component shows it or not.
+
+## Questions
+
+When a message can mean several things, or something is missing, the user is asked. The client has the open question in
+`getState().clarification`, and its text is the last message of the conversation too. [Clarification](../guides/ai-orchestration.md#clarification) shows a
+component for it.
+
+```json
+{
+  "message": "Which of these do you mean?",
+  "options": [
+    {
+      "label": "Track Order",
+      "description": "Show the status of an order and when it is ready for pickup",
+      "intentId": "order.track"
+    },
+    {
+      "label": "Cancel Order",
+      "description": "Cancel an order that is not ready yet, after asking for confirmation",
+      "intentId": "order.cancel"
+    }
   ]
 }
 ```
 
-When the user presses a button, the client posts again:
+| Field | Type | Present | Meaning |
+|---|---|---|---|
+| `message` | string | always | The question |
+| `field` | string | sometimes | The entity, or the field of an event, that it is about |
+| `options` | array | sometimes | Answers to offer. Without them, the user answers in words |
+| `options[].label` | string | always | Text of the button |
+| `options[].description` | string | sometimes | A sentence about it |
+| `options[].intentId` | string | sometimes | The intent whose Flow this answer opens. Call `invoke` with it |
+| `options[].entities` | object | sometimes | Entities for that `invoke` |
+| `options[].replaces` | string | sometimes, with an `intentId` | The open Flow that this answer takes the place of. Pass it to `invoke`, or a second Flow opens beside the first |
+| `options[].text` | string | sometimes | What to send as the user's next message, when there is no `intentId` |
 
-```sh
-curl --no-buffer http://localhost:4101/agent \
-  --header 'content-type: application/json' \
-  --data '{
-    "threadId": "thread-1",
-    "runId": "run-2",
-    "messages": [],
-    "forwardedProps": {
-      "intentflow": {
-        "type": "event",
-        "eventId": "event-1",
-        "instanceId": "<the instanceId from the first answer>",
-        "event": { "type": "CONFIRM" },
-        "expectedRevision": 1
-      }
-    }
-  }'
+An option with neither `intentId` nor `text` is answered with its `label` as a message. "What happens if I
+confirm?" gets a question whose option has a `text`:
+
+```json
+{
+  "message": "I have not changed anything in Place Order. Do you want to do this now?",
+  "options": [{ "label": "Confirm", "text": "confirm" }]
+}
 ```
 
-`expectedRevision` is the `revision` that the user was looking at. If something else has changed the order since, it is not
-placed, and the answer shows how it is now.
+An agent's question can offer a Flow that may change something as soon as it opens. The client writes that option itself:
+the `label` is the title with the input, such as `Refund, with order number "A1"`, and the `description` is "This can
+change something as soon as it opens." Show both as they are, because the press is the user's yes to exactly that.
 
-That is the whole protocol: a post, a stream of events, and a full snapshot of each Flow that changed.
+When part of a message has no place in a Flow, nothing opens and nothing changes. The question names that part, and the
+`description` of an answer says what a press would open:
 
-- [Messages](messages.md): what a client sends, what a server sends, and in what order.
-- [Transport](transport.md): the request, the stream, lost connections, retries and reloads.
-- [Errors](errors.md): every error code, and what a client does about it.
+```json
+{
+  "message": "I do not know what to do with \"cinnamon\". Do you want to go on without it?",
+  "options": [
+    {
+      "label": "Go On Without It",
+      "description": "Place Order, with items (item \"latte\")",
+      "intentId": "order.place",
+      "entities": { "lines": [{ "item": "latte" }] }
+    }
+  ]
+}
+```
 
-## AG-UI Underneath
+Show the description. A press is an `invoke` like any other, and the user is not asked again. The question is gone when they
+write or press something else.
 
-The envelope is [AG-UI](https://docs.ag-ui.com) 1.0 over HTTP. The request body is AG-UI's
-`RunAgentInput`, the answer is a stream of AG-UI events, and an IntentFlow server works with a stock AG-UI
-client such as `HttpAgent` from `@ag-ui/client`. IntentFlow adds six names to it and changes nothing:
+## Schemas for Other Languages
 
-| Name                       | Where                                         | Carries                                                |
-| -------------------------- | --------------------------------------------- | ------------------------------------------------------ |
-| `forwardedProps.intentflow` | In the request                                | What the user did, a [client message](messages.md#client-messages) |
-| `forwardedProps.intentflowShownRevisions`, `forwardedProps.intentflowPendingEventIds` | In the request, with a prompt | [What the user had on the screen](messages.md#what-the-user-had-on-the-screen) when they wrote |
-| `intentflow.flow`          | `activityType` of an `ACTIVITY_SNAPSHOT` event | A [`FlowSnapshot`](messages.md#flowsnapshot)            |
-| `intentflow.error`         | `name` of a `CUSTOM` event                    | An [error](errors.md)                                  |
-| `intentflow.clarify`       | `name` of a `CUSTOM` event                    | A [question to the user](messages.md#questions)        |
+A program in another language that reads snapshots, such as a test tool, a log or your API, can get JSON Schemas for them, and
+for the schemas of your Flows:
 
-Other names that start with `intentflow.` are reserved. A client ignores the ones it does not know.
-
-The first version of this specification had the client answer inside an open run, with events such as
-`intentflow.render` and `intentflow.transition`. AG-UI has no channel from the client into a run, so every
-click is a run of its own, and the server sends whole snapshots instead of transitions and patches.
-
-## Terms
-
-| Term        | Meaning                                                                                            |
-| ----------- | -------------------------------------------------------------------------------------------------- |
-| Thread      | One conversation, named by a `threadId` that the client makes up and keeps                         |
-| Run         | One request and its answer, named by a `runId` that the client makes up for each request           |
-| Intent      | One thing a user can ask for, named by an `intentId` such as `order.place`                         |
-| Flow        | The screen that answers an intent. The server has its definition, under the same `intentId`        |
-| Instance    | One Flow that was opened for a user in a thread, named by an `instanceId` that the server makes up |
-| Revision    | Number of an instance's state. It grows by 1 with each change. A client sends back the one it shows |
-| Event       | Something a user does in an instance, such as `CONFIRM`                                            |
-| `eventId`   | Name the client gives to one act of the user, so that a repeated request is not applied twice      |
-
-## Who Owns What
-
-The server owns the state. A client shows the last snapshot and asks for changes; it never sends state
-back, and a server never reads any from it. A client that has lost track of things asks for the current
-snapshots with a `sync`.
-
-The client owns the screen. A snapshot says which Flow is open, with what data and in which state. It does
-not say what that looks like. A client has a component for each `intentId` it supports, and shows the
-snapshot's `title` with a notice for one that it does not.
-
-A run that carries a client message never reaches a language model. Only a prompt does, when the server has a matcher
-or an agent that uses one. Either can open a registered Flow and suggest its entities, and act in one that is open; an
-agent can do several of these in one run. The props always come from the server. Which of the two a server has makes no
-difference to a client: the same events come, in more or fewer pieces.
-
-## Writing a Client in Another Language
-
-`@intentflow/react` is the only client there is today, for the web and, untested on a device, for
-[React Native](../guides/react-native-and-native-apps.md). Nobody has written one in Swift or Kotlin yet.
-This is what it takes. A client must:
-
-1. Keep a random `threadId` for the conversation, and make a new `runId` for each request.
-2. Post a JSON body and read the stream of `data:` lines until `RUN_FINISHED` or `RUN_ERROR`. A stream that
-   ends without either was cut off. [Transport](transport.md) has the details.
-3. Keep the instances in a map by `instanceId`. Put each `intentflow.flow` snapshot in the place of the one
-   before, unless its `revision` is lower or the same, and remove the instance when its `status` is
-   `dismissed`. [Client Rules](messages.md#client-rules) has them all.
-4. Draw a component for the `intentId`, from `props`, `context` and `state`. Offer only the events listed in
-   `events`.
-5. Send what the user does as an `event` or `dismiss` message with a new `eventId`, one of them at a time.
-6. Say what the user was looking at: the `revision` on the screen as `expectedRevision` with each `event` and `dismiss`,
-   and the revisions of all Flows on the screen as `intentflowShownRevisions` with each prompt.
-7. Show the text messages, the questions and the errors.
-8. Send a `sync` when it starts with a `threadId` it had before, and after a connection that broke off.
-
-A server takes requests without the revisions of step 6, and the difference shows only when something goes wrong:
-
-| The client sends no | What it gets |
-| --- | --- |
-| `expectedRevision` | Its events apply to whatever the Flow has become. "Confirm" can place an order that an agent, a handler or another tab changed a moment before |
-| `intentflowShownRevisions` | With an [agent](../guides/agents.md#who-may-press-what) on its default setting, "yes, place it" never places the order. The agent is told to ask the user to press the button |
-
-It can leave out:
-
-- **Prediction.** `@intentflow/react` can run a Flow's state machine to show the result of a click before
-  the server answers. That needs an XState machine in the client. Without it, the user waits for one round
-  trip: show that something is under way, and take no second click for the same instance until the run is
-  over.
-- **Pending events.** `pendingEventIds` and `intentflowPendingEventIds` are for a client in which the user can click or
-  write again before the last click has its answer. One that waits, as the client below expects of its screen, has
-  nothing to name.
-- **Schemas and state machines.** `events` tells what is possible now, and the server checks everything
-  again. Types for a Flow's props can be made from its Zod schema with `z.toJSONSchema(flow.schema)`, and
-  the payloads of its events from `flow.events`, by any generator that reads JSON Schema.
-- **Steps and tool calls.** They tell of progress, and of what the matcher chose or the agent did. Nothing depends on
-  them.
-- **Display modes.** An app may show every Flow in the same way.
-
-This is a complete client without any of those, in TypeScript but with nothing from a library, so it
-can be carried over line by line:
+<!-- sample setup
+import { placeOrderFlow } from 'repo/examples/coffee-shop/flows/order/place/definition.ts'
+-->
 
 ```ts
-import type { ClarifyPayload, ClientMessage, FlowErrorPayload, FlowSnapshot } from '@intentflow/core'
+import { clarifyPayloadSchema, flowErrorPayloadSchema, flowSnapshotSchema } from '@intentflow/core'
+import * as z from 'zod'
 
-const url = 'http://localhost:4101/agent'
-/** Store it, to find the same Flows after a restart */
-const threadId = crypto.randomUUID()
-/** What the user sees */
-export const flows = new Map<string, FlowSnapshot>()
-export const messages: { id: string; role: 'user' | 'assistant'; content: string }[] = []
-
-interface Answer {
-  instanceIds: Set<string>
-  errors: FlowErrorPayload[]
-  clarify?: ClarifyPayload
-  isFinished: boolean
+const schemas = {
+  FlowSnapshot: z.toJSONSchema(flowSnapshotSchema),
+  FlowError: z.toJSONSchema(flowErrorPayloadSchema),
+  Clarify: z.toJSONSchema(clarifyPayloadSchema),
+  // Of one Flow: its props, what may be asked for, and the payload of one event
+  PlaceOrderProps: z.toJSONSchema(placeOrderFlow.schema),
+  PlaceOrderEntities: z.toJSONSchema(placeOrderFlow.entities),
+  PlaceOrderChangeSize: z.toJSONSchema(placeOrderFlow.events.CHANGE_SIZE),
 }
-
-/** The events a client needs. All others can be skipped */
-type ServerEvent =
-  | { type: 'ACTIVITY_SNAPSHOT'; activityType: string; content: FlowSnapshot }
-  | { type: 'CUSTOM'; name: 'intentflow.error'; value: FlowErrorPayload }
-  | { type: 'CUSTOM'; name: 'intentflow.clarify'; value: ClarifyPayload }
-  | { type: 'TEXT_MESSAGE_START'; messageId: string }
-  | { type: 'TEXT_MESSAGE_CONTENT'; messageId: string; delta: string }
-  | { type: 'RUN_FINISHED' }
-  | { type: 'RUN_ERROR'; message: string; code?: string }
-
-/** Sends what the user did, or the conversation when that was to write something */
-async function run(message?: ClientMessage): Promise<Answer> {
-  const shown = [...flows.values()].map(({ instanceId, revision }) => [instanceId, revision])
-  const response = await fetch(url, {
-    method: 'POST',
-    redirect: 'error',
-    headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify({
-      threadId,
-      runId: crypto.randomUUID(),
-      messages: message ? [] : messages,
-      forwardedProps: message
-        ? { intentflow: message }
-        : { intentflowShownRevisions: Object.fromEntries(shown) },
-    }),
-  })
-  // The body is an error payload, not a stream
-  if (!response.ok || !response.body) throw new Error(await response.text())
-
-  const answer: Answer = { instanceIds: new Set(), errors: [], isFinished: false }
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let received = ''
-  for (let part = await reader.read(); !part.done; part = await reader.read()) {
-    received += part.value
-    const frames = received.split('\n\n')
-    received = frames.pop() ?? ''
-    for (const frame of frames) {
-      // Anything else is a comment that keeps the connection open
-      if (frame.startsWith('data: ')) receive(JSON.parse(frame.slice(6)) as ServerEvent, answer)
-    }
-  }
-  if (!answer.isFinished) throw new Error('The connection broke off')
-  return answer
-}
-
-function receive(event: ServerEvent, answer: Answer): void {
-  switch (event.type) {
-    case 'ACTIVITY_SNAPSHOT': {
-      if (event.activityType !== 'intentflow.flow') return
-      const snapshot = event.content
-      const { instanceId, revision, status } = snapshot
-      answer.instanceIds.add(instanceId)
-      if (status === 'dismissed') flows.delete(instanceId)
-      else if (revision > (flows.get(instanceId)?.revision ?? 0)) flows.set(instanceId, snapshot)
-      return
-    }
-    case 'CUSTOM':
-      if (event.name === 'intentflow.error') answer.errors.push(event.value)
-      else if (event.name === 'intentflow.clarify') answer.clarify = event.value
-      return
-    case 'TEXT_MESSAGE_START':
-      messages.push({ id: event.messageId, role: 'assistant', content: '' })
-      return
-    case 'TEXT_MESSAGE_CONTENT': {
-      const message = messages.find(({ id }) => id === event.messageId)
-      if (message) message.content += event.delta
-      return
-    }
-    case 'RUN_FINISHED':
-      answer.isFinished = true
-      return
-    case 'RUN_ERROR':
-      throw new Error(event.message)
-  }
-}
-
-export async function prompt(content: string): Promise<Answer> {
-  messages.push({ id: crypto.randomUUID(), role: 'user', content })
-  return run()
-}
-
-export async function send(
-  instanceId: string,
-  event: { type: string } & Record<string, unknown>,
-): Promise<Answer> {
-  const message: ClientMessage = {
-    type: 'event',
-    eventId: crypto.randomUUID(),
-    instanceId,
-    event,
-    // What the user is looking at. When something else has changed it since, the event is refused
-    expectedRevision: flows.get(instanceId)?.revision,
-  }
-  try {
-    return await run(message)
-  } catch {
-    // The event may have arrived. With the same eventId, it is not applied a second time
-    return run(message)
-  }
-}
-
-/** After a restart, or when a connection broke off */
-export async function sync(): Promise<void> {
-  const { instanceIds, errors } = await run({ type: 'sync' })
-  if (errors.length > 0) return
-  for (const instanceId of flows.keys()) {
-    if (!instanceIds.has(instanceId)) flows.delete(instanceId)
-  }
-}
+console.log(JSON.stringify(schemas, null, 2))
 ```
 
-A client that also validates what it receives fails earlier and more clearly.
-[Schemas for Other Languages](messages.md#schemas-for-other-languages) shows how to get JSON Schemas of the
-messages.
-
-## Security Rules for Implementers
-
-A server must:
-
-- Take the user from the request's own credentials, such as a cookie or a token. Nothing in the body says
-  who is asking.
-- Read state, props and permissions from its own store, and never from the request. `RunAgentInput` has a
-  `state` field; an IntentFlow server ignores it.
-- Let an instance be read or changed only in the thread it was opened in and by the user who opened it, and
-  answer `INSTANCE_NOT_FOUND` for all others, the same as for one that never existed.
-- Refuse an event that the Flow does not declare for clients, with `INVALID_EVENT`. A Flow's internal events,
-  such as `SUCCESS` after a payment, are among those: only the server's own code raises them.
-- Validate the payload of each event, then ask the state machine whether the event is possible now.
-- Check the user's permissions for each event, and not only when the Flow opens.
-- Apply an `eventId` once.
-- Refuse an event whose `expectedRevision` is not the instance's own, apart from what the events in `pendingEventIds`
-  changed. Compare the two in the same step that saves the change, or another change can come in between.
-- Never take a model's word for a user's yes. An event that may change something outside the Flow is sent for the
-  user only when they saw the Flow as it is, or not at all.
-- Accept only `application/json`, because a form on another site can post anything as `text/plain` with the
-  user's cookies.
-
-A client must:
-
-- Make `threadId` long and random (128 bits or more). For a user who is not signed in, it is all that
-  protects their Flows.
-- Treat props and context as data. Never render a string from them as HTML, and check a URL before opening it.
-- Refuse redirects. Following one sends the headers and the body, credentials included, to wherever it leads.
-- Never start a follow-up, an option or a recovery action by itself. They are offers to the user.
-
-**The client sees the whole context and all props of a Flow.** What a user must not know does not belong in
-either, whether a component shows it or not.
+The first three let unknown fields through, so a validator made from them does not break when a later version adds one. The
+messages of AG-UI are specified at [docs.ag-ui.com](https://docs.ag-ui.com); `@ag-ui/core/schemas` has their schemas.
 
 ## Versions
 
-- Every snapshot has `v: 1`. A change that old clients cannot read will have another number. The TypeScript
-  client refuses a snapshot with any other `v`.
-- New fields can appear in any message without a new `v`. Ignore the ones you do not know.
-- `RUN_STARTED` carries `protocolVersion`, which is the version of AG-UI, not of IntentFlow. It is `"1.0"`.
-- `flowVersion` in a snapshot is the `version` in the Flow's definition, if it has one. It is there for logs
-  and for a client that wants to compare it. Nothing in IntentFlow does.
+- Every snapshot has `v: 1`. A change that old readers cannot read will have another number.
+- New fields can appear without a new `v`. Ignore the ones you do not know.
+- `RUN_STARTED` of an endpoint carries `protocolVersion`, which is the version of AG-UI, not of IntentFlow. It is `"1.0"`.
 
-Nothing is negotiated. A client does not say which versions it understands, a server does not adapt to one,
-and the props of a stored instance are not converted when their schema changes. So release a server that old
-apps in the field can still read: add optional props rather than changing or removing them. What happens to
-instances that were open during a deployment is under [Reloads](transport.md#reloads-and-sync), and
-[what version 0.1 leaves out](../reference/deferred.md) has the list.
-
-## MCP Hosts
-
-An MCP host such as Claude does not speak this protocol. There, each Flow is a tool, and the snapshot comes
-as the `structuredContent` of the tool result, with a text for the model beside it. Only the page that shows
-Flows inside the host uses the same [client messages](messages.md#client-messages), wrapped in a tool call, and sends
-the revision it shows as well.
-[MCP Integration](../guides/mcp-integration.md) describes that side, which has been tested with the official SDK
-and not yet in a real host.
+A page and your API can be of different versions, because a tab or an app stays open over your deploys. That is a matter of
+your API, as for any client; see [Deployment](../guides/deployment.md#the-page).

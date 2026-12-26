@@ -1,33 +1,21 @@
-import type { ItemId, Size } from './menu.ts'
+import type { Customer, PaymentMethod } from './customer.ts'
 import {
   amountOf,
+  cancellationRefusal,
   draftLine,
-  isCancellable,
+  extrasRefusal,
+  MAXIMUM_QUANTITY,
+  overLimitNotice,
   PICKUP_PLACE,
+  requestedItem,
+  totalOf,
+  type DraftLine,
   type Order,
+  type OrderInput,
   type OrderStatus,
 } from './order.ts'
-
-export interface PaymentMethod {
-  id: string
-  label: string
-  note?: string
-}
-
-export interface OrderedItem {
-  itemId: ItemId
-  size: Size
-  quantity: number
-}
-
-export interface Customer {
-  id: string
-  firstName: string
-  lastName: string
-  paymentMethods: PaymentMethod[]
-  /** What they order most often; empty for somebody who has no habit yet */
-  usualOrder: OrderedItem[]
-}
+import { formatMoney } from './money.ts'
+import { ShopError } from './shop-error.ts'
 
 const declinedCard = 'mastercard-0002'
 
@@ -35,7 +23,6 @@ const customers: readonly Customer[] = [
   {
     id: 'alex',
     firstName: 'Alex',
-    lastName: 'Rivera',
     paymentMethods: [
       { id: 'visa-4242', label: 'Visa ending 4242' },
       { id: 'gift-card', label: 'Gift Card' },
@@ -46,14 +33,13 @@ const customers: readonly Customer[] = [
       },
     ],
     usualOrder: [
-      { itemId: 'cappuccino', size: 'medium', quantity: 1 },
-      { itemId: 'croissant', size: 'regular', quantity: 1 },
+      { itemId: 'cappuccino', size: 'medium', quantity: 1, extras: ['honey'] },
+      { itemId: 'croissant', size: 'regular', quantity: 1, extras: [] },
     ],
   },
   {
     id: 'sam',
     firstName: 'Sam',
-    lastName: 'Okafor',
     paymentMethods: [{ id: 'amex-1005', label: 'Amex ending 1005' }],
     usualOrder: [],
   },
@@ -68,16 +54,9 @@ const preparingAfter = 30
 const readyAfter = 90
 const pickedUpAfter = 5 * 60
 
-/** A refusal in words for the customer */
-export class ShopError extends Error {
-  override readonly name = 'ShopError'
-}
-
-export interface PlaceOrderInput {
+export interface PlaceOrderInput extends OrderInput {
   customerId: string
-  lines: readonly OrderedItem[]
-  paymentMethodId: string
-  /** The same key never charges twice; it gets the first answer again */
+  /** The same key of the same customer never charges twice; it gets the first answer again */
   idempotencyKey: string
 }
 
@@ -96,43 +75,57 @@ export interface ShopOptions {
 
 export type Shop = ReturnType<typeof createShop>
 
+/** Two customers can have the same key */
+const answerKey = ({
+  customerId,
+  idempotencyKey,
+}: Pick<PlaceOrderInput, 'customerId' | 'idempotencyKey'>) =>
+  JSON.stringify([customerId, idempotencyKey])
+
 /** The coffee shop's orders and its payment provider, kept in memory */
 export function createShop({ now = Date.now, paymentDelay = 900 }: ShopOptions = {}) {
   const orders: StoredOrder[] = []
+  /** What was answered to each key, an order or a refusal, by customer and key */
   const answers = new Map<string, Promise<Order>>()
 
-  async function charge(customer: Customer, paymentMethodId: string): Promise<PaymentMethod> {
-    const paymentMethod = customer.paymentMethods.find(({ id }) => id === paymentMethodId)
-    if (!paymentMethod) throw new ShopError('Please choose how to pay.')
+  async function charge({ id, label }: PaymentMethod): Promise<void> {
     await new Promise((resolve) => {
       setTimeout(resolve, paymentDelay)
     })
-    if (paymentMethod.id === declinedCard) {
+    if (id === declinedCard) {
       throw new ShopError(
-        `${paymentMethod.label} was declined, and nothing was charged. Choose another way to pay and try again.`,
+        'declined',
+        `${label} was declined, and nothing was charged. Choose another way to pay and try again.`,
+        { paymentMethodId: id },
       )
     }
-    return paymentMethod
   }
 
-  async function place(input: PlaceOrderInput): Promise<Order> {
-    const customer = findCustomer(input.customerId)
-    if (!customer) throw new ShopError('Please sign in to order.')
-    if (input.lines.length === 0) throw new ShopError('There is nothing in this order.')
-    // The price comes from the menu, whatever the order says
-    const lines = input.lines.map(({ itemId, size, quantity }) => {
-      const { name, ...line } = draftLine(itemId, size, quantity)
-      return { itemId, name, size: line.size, quantity, amount: amountOf(line) }
-    })
-    const { label } = await charge(customer, input.paymentMethodId)
+  async function place(customer: Customer, input: PlaceOrderInput): Promise<Order> {
+    const drafts = draftsOf(input)
+    const paymentMethod = customer.paymentMethods.find(({ id }) => id === input.paymentMethodId)
+    if (!paymentMethod) throw new ShopError('invalid_order', 'Please choose how to pay.')
+    const total = totalOf(drafts)
+    if (input.total !== total) {
+      throw new ShopError(
+        'total_changed',
+        `The prices have changed, and the order now costs ${formatMoney(total)}. Please look at it again.`,
+        { lines: drafts },
+      )
+    }
+    await charge(paymentMethod)
     const placedAt = now()
     const stored: StoredOrder = {
       id: String(1001 + orders.length),
       customerId: customer.id,
       customerFirstName: customer.firstName,
-      lines,
-      total: lines.reduce((total, { amount }) => total + amount, 0),
-      paidWith: label,
+      lines: drafts.map((line) => ({
+        ...requestedItem(line),
+        name: line.name,
+        amount: amountOf(line),
+      })),
+      total,
+      paidWith: paymentMethod.label,
       placedAt,
       readyAt: new Date(placedAt + readyAfter * 1000).toISOString(),
       isCancelled: false,
@@ -163,10 +156,25 @@ export function createShop({ now = Date.now, paymentDelay = 900 }: ShopOptions =
   }
 
   return {
-    placeOrder(input: PlaceOrderInput): Promise<Order> {
-      const answer = answers.get(input.idempotencyKey) ?? place(input)
-      answers.set(input.idempotencyKey, answer)
-      return answer
+    /** What this key was answered before, whatever is asked with it now */
+    findAnswer: (key: Pick<PlaceOrderInput, 'customerId' | 'idempotencyKey'>) =>
+      answers.get(answerKey(key)),
+
+    async placeOrder(input: PlaceOrderInput): Promise<Order> {
+      const customer = findCustomer(input.customerId)
+      if (!customer) throw new ShopError('unknown_customer', 'Please sign in to order.')
+      const key = answerKey(input)
+      const kept = answers.get(key)
+      if (kept) return kept
+      const answer = place(customer, input)
+      answers.set(key, answer)
+      try {
+        return await answer
+      } catch (error) {
+        // A fault is no answer: the next try with the key may go through
+        if (!(error instanceof ShopError)) answers.delete(key)
+        throw error
+      }
     },
 
     /** One of the customer's own orders, the latest without an id */
@@ -175,22 +183,26 @@ export function createShop({ now = Date.now, paymentDelay = 900 }: ShopOptions =
       return order && toOrder(order)
     },
 
+    /** An order that is cancelled already comes back as it is */
     cancelOrder(customerId: string, orderId: string): Order {
       const order = find(customerId, orderId)
-      if (!order) throw new ShopError(`You have no order ${orderId}.`)
+      if (!order) throw new ShopError('not_found', `You have no order ${orderId}.`)
+      if (order.isCancelled) return toOrder(order)
       const refusal = cancellationRefusal(toOrder(order))
-      if (refusal) throw new ShopError(refusal)
+      if (refusal) throw new ShopError('not_cancellable', refusal)
       order.isCancelled = true
       return toOrder(order)
     },
   }
 }
 
-/** Why an order cannot be cancelled; undefined when it can */
-export function cancellationRefusal({ id, status }: Order): string | undefined {
-  if (isCancellable(status)) return undefined
-  if (status === 'cancelled') return `Order ${id} is already cancelled.`
-  return status === 'ready'
-    ? `Order ${id} is ready for pickup, so it can no longer be cancelled.`
-    : `Order ${id} was already picked up, so it can no longer be cancelled.`
+/** The lines with the prices of the menu, whatever the order says */
+function draftsOf({ lines }: OrderInput): DraftLine[] {
+  if (lines.length === 0) throw new ShopError('invalid_order', 'There is nothing in this order.')
+  return lines.map(({ itemId, size, quantity, extras }) => {
+    if (quantity > MAXIMUM_QUANTITY) throw new ShopError('invalid_order', overLimitNotice)
+    const refusal = extrasRefusal(itemId, extras)
+    if (refusal) throw new ShopError('invalid_order', refusal)
+    return draftLine(itemId, size, quantity, extras)
+  })
 }

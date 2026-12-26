@@ -2,7 +2,7 @@ import type { FlowDefinition } from '@intentflow/core'
 import { lazy, type ComponentType, type ReactNode } from 'react'
 import { expectTypeOf } from 'vitest'
 import {
-  createAgUiClient,
+  agUiAgent,
   createClientRegistry,
   FlowHost,
   useFlowDispatch,
@@ -77,16 +77,17 @@ export function sending(client: FlowClient, selected: Selected) {
   void client.send('order-1', { id: 'visa' })
 }
 
-export function connecting(agent: Parameters<typeof createAgUiClient>[0]['agent'] & object) {
-  createAgUiClient({ url: '/agent', headers: { a: 'b' }, flows: [orderFlow] })
-  createAgUiClient({ agent, threadId: 'thread-1' })
-  createAgUiClient({ url: '/agent', fetch, fetchHonorsManualRedirect: true })
+export function connecting(agent: Parameters<typeof agUiAgent>[0]['agent'] & object) {
+  agUiAgent({ url: '/agent', headers: { a: 'b' }, maxSteps: 3 })
+  agUiAgent({ url: '/agent', headers: async () => ({ a: 'b' }) })
+  agUiAgent({ agent, maxSteps: 3 })
+  agUiAgent({ url: '/agent', fetch, fetchHonorsManualRedirect: true })
   // @ts-expect-error the agent has its own connection
-  createAgUiClient({ agent, url: '/agent' })
+  agUiAgent({ agent, url: '/agent' })
   // @ts-expect-error the agent would not send them
-  createAgUiClient({ agent, headers: { Authorization: 'Bearer token' } })
+  agUiAgent({ agent, headers: { Authorization: 'Bearer token' } })
   // @ts-expect-error it needs a url or an agent
-  createAgUiClient({ threadId: 'thread-1' })
+  agUiAgent({ maxSteps: 3 })
 }
 
 const Order = () => null
@@ -165,7 +166,7 @@ export function testing(untypedFlow: FlowDefinition) {
   })
   return (
     <>
-      <FlowTestProvider flow={orderFlow} props={latte} handlers={{ CONFIRM: () => {} }} predict />
+      <FlowTestProvider flow={orderFlow} props={latte} handlers={{ CONFIRM: () => {} }} />
       <FlowTestProvider client={createTestClient({ flow: orderFlow, props: latte })} />
       {/* @ts-expect-error the drink has the wrong type */}
       <FlowTestProvider flow={orderFlow} props={{ ...latte, drink: 1 }} />

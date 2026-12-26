@@ -1,42 +1,82 @@
 // @vitest-environment happy-dom
-import { createAgUiClient, IntentFlowProvider } from '@intentflow/react'
-import { createLocalAgent, type FlowAgent } from '@intentflow/server'
-import { act, render, screen } from '@testing-library/react'
-import { expect, test, vi } from 'vitest'
-import { components, definitions } from '../../flows/index.ts'
-import { createCoffeeShopFlows } from '../../server/registry.ts'
-import { demoSession } from '../../server/session.ts'
-import { createShop } from '../../shop/shop.ts'
+import { IntentFlowProvider } from '@intentflow/react'
+import { act, render, screen, within } from '@testing-library/react'
+import { userEvent } from '@testing-library/user-event'
+import { expect, test } from 'vitest'
+import { components } from '../../flows/index.ts'
+import { modelAgent } from '../../server/agent.ts'
+import { scriptedModel } from '../../server/scripted-model.ts'
+import { openServer, shopUrl, type CoffeeShopOptions } from '../../server/testing.ts'
+import { connectShop } from '../agent.ts'
 import { Inspector } from './inspector.tsx'
-import { createRecorder } from './recorder.ts'
 
-/** Begins an answer, and says nothing until it is stopped */
-const silentAgent: FlowAgent = {
-  run: ({ signal }) =>
-    new Promise((resolve) => {
-      signal.addEventListener('abort', () => resolve(), { once: true })
-    }),
-}
-
-test('an answer that was stopped before its first word is not called an answer', async () => {
-  const flows = createCoffeeShopFlows({ agent: silentAgent, shop: createShop() })
-  const agent = createLocalAgent(flows, { session: demoSession() })
-  const client = createAgUiClient({ agent, flows: definitions })
-  const recorder = createRecorder({ agent, client, definitions })
+function openInspector(options: CoffeeShopOptions = {}) {
+  const { client, recorder } = connectShop({
+    url: shopUrl,
+    fetch: openServer(options).fetch,
+    health: {
+      status: 'ok',
+      agent: options.model ? 'anthropic' : 'keywords',
+      description: 'a stand-in',
+    },
+  })
   render(
     <IntentFlowProvider client={client} registry={components}>
       <Inspector recorder={recorder} />
     </IntentFlowProvider>,
   )
-  let answered: Promise<void> | undefined
-  act(() => {
-    answered = client.prompt('hello')
-  })
-  expect(await screen.findByText('None yet')).toBeDefined()
-  await act(async () => {
-    await vi.waitFor(() => expect(recorder.getState().prompt).toMatchObject({ isAgent: true }))
-    await client.stop()
-    await answered
-  })
-  expect(screen.getByText('None, stopped before an answer')).toBeDefined()
+  return client
+}
+
+/** What is said of the thing that happened last */
+const newest = () => {
+  const [entry] = within(screen.getByRole('region', { name: 'What Happened' })).getAllByRole(
+    'group',
+  )
+  return within(entry!)
+}
+/** The value beside a name */
+const fact = (name: string) => newest().getByText(name).nextElementSibling?.textContent
+
+test('a press without a request says so, with the state before and after', async () => {
+  const client = openInspector()
+  await act(() => client.invoke('order.place', { lines: [{ item: 'latte' }] }))
+  const { instanceId } = client.getState().flows[0]!
+  await act(() => client.send(instanceId, { type: 'CHANGE_SIZE', size: 'large' }))
+  expect(fact('Requests')).toBe('No request')
+  expect(fact('State')).toBe('reviewing → reviewing')
+  expect(fact('Payload')).toBe('{"size":"large"}')
+
+  await act(() => client.send(instanceId, 'CONFIRM'))
+  expect(fact('Requests')).toBe("1 request to the shop's API")
+  const request = newest().getByRole('list', { name: 'Requests' })
+  expect(request.textContent).toMatch(/^POST \/api\/orders 201Idempotency key ./)
+})
+
+test('a judgement shows its confidence, the minimum and what had no place', async () => {
+  const client = openInspector()
+  await act(() => client.prompt('a large latte and a frappe'))
+  expect(fact('Intent')).toBe('order.place')
+  expect(fact('Confidence')).toMatch(/^[01]\.\d\d, of at least 0\.50$/)
+  expect(fact('Unmatched')).toBe('frappe')
+  expect(fact('Outcome')).toBe('Asked first')
+  expect(fact('Requests')).toBe('No request')
+})
+
+test('a message to a model lists its requests, and the tools with what they answered', async () => {
+  const client = openInspector({ model: (connect) => modelAgent(scriptedModel(), connect) })
+  await act(() => client.prompt('a large latte'))
+  expect(fact('Requests')).toBe("2 requests to the model, 1 request to the shop's API")
+  expect(await newest().findByText('Asked for order_place')).toBeDefined()
+  const [call] = within(newest().getByRole('list', { name: 'Tool Calls' })).getAllByRole('listitem')
+  expect(call?.textContent).toMatch(/^order_place Done.*"size": "large"/s)
+})
+
+test('Clear empties the list, and the open Flows stay', async () => {
+  const client = openInspector()
+  await act(() => client.invoke('menu.browse'))
+  await userEvent.click(screen.getByRole('button', { name: 'Clear' }))
+  expect(screen.getByText('Say something to the shop first.')).toBeDefined()
+  expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+  expect(screen.getByRole('article', { name: 'menu.browse' })).toBeDefined()
 })

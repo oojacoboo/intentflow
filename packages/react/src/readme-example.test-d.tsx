@@ -1,6 +1,7 @@
+import { keywordMatcher } from '@intentflow/core/runtime'
 import {
-  createAgUiClient,
   createClientRegistry,
+  createFlowClient,
   FlowHost,
   IntentFlowProvider,
   useFlow,
@@ -11,12 +12,13 @@ import {
   useIntentFlow,
 } from '@intentflow/react'
 import { useState } from 'react'
-import type { orderFlow as placeOrderFlow } from './order-flow.test.fixture.ts'
+import { Question } from './readme-question.test.fixture.tsx'
+import { shop, type PlaceOrderFlow } from './shop.test.fixture.ts'
 
 function PlaceOrder() {
-  const { drink, paymentMethods } = useFlowProps<typeof placeOrderFlow>()
-  const { context, matches, can, pending } = useFlowState<typeof placeOrderFlow>()
-  const dispatch = useFlowDispatch<typeof placeOrderFlow>()
+  const { drink, paymentMethods } = useFlowProps<PlaceOrderFlow>()
+  const { context, matches, can, pending } = useFlowState<PlaceOrderFlow>()
+  const dispatch = useFlowDispatch<PlaceOrderFlow>()
   const { followUp, invokeFollowUp } = useFlow()
   const error = useFlowError()
 
@@ -49,11 +51,11 @@ function PlaceOrder() {
   )
 }
 
-const client = createAgUiClient({ url: '/agent' })
-const registry = createClientRegistry({ 'order.place': PlaceOrder })
+const client = createFlowClient({ registry: shop, matcher: keywordMatcher() })
+const components = createClientRegistry({ 'order.place': PlaceOrder })
 
 function Chat() {
-  const { messages, isAnswering, clarification, errors, prompt, stop } = useIntentFlow()
+  const { messages, isAnswering, errors, prompt, stop } = useIntentFlow()
   const [text, setText] = useState('')
   return (
     <form
@@ -64,7 +66,7 @@ function Chat() {
       }}
     >
       {messages.map((message) => message.role !== 'flow' && <p key={message.id}>{message.text}</p>)}
-      {clarification && <p>{clarification.message}</p>}
+      <Question />
       {errors[''] && <p role="alert">{errors[''].message}</p>}
       <input aria-label="Message" value={text} onChange={(event) => setText(event.target.value)} />
       <button>Send</button>
@@ -79,7 +81,7 @@ function Chat() {
 
 export function App() {
   return (
-    <IntentFlowProvider client={client} registry={registry}>
+    <IntentFlowProvider client={client} registry={components}>
       <Chat />
       <FlowHost />
     </IntentFlowProvider>

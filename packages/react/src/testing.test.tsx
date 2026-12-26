@@ -1,8 +1,16 @@
-import { FlowError, type FlowErrorPayload } from '@intentflow/core'
+import {
+  defineFlow,
+  FlowError,
+  type EventUnion,
+  type FlowErrorPayload,
+  type Session,
+} from '@intentflow/core'
 import { render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { StrictMode } from 'react'
 import { describe, expect, test, vi } from 'vitest'
+import { assign, setup } from 'xstate'
+import * as z from 'zod'
 import { createGate } from './gate.test.fixture.ts'
 import {
   useFlow,
@@ -155,7 +163,7 @@ const start = (options: Partial<Parameters<typeof createTestClient<OrderFlow>>[0
 }
 
 describe('createTestClient', () => {
-  test('describes the Flow as a server would', () => {
+  test('describes the Flow as the client of an application does', () => {
     const { current } = start()
     expect(current()).toMatchObject({
       intentId: 'order.place',
@@ -169,6 +177,14 @@ describe('createTestClient', () => {
     })
   })
 
+  test('the snapshot of the test client names collapseOn when it is not the default', () => {
+    expect(start().current()).not.toHaveProperty('collapseOn')
+    for (const collapseOn of ['any-flow', 'never'] as const) {
+      const meta = { ...orderFlow.meta, collapseOn }
+      expect(start({ flow: { ...orderFlow, meta } }).current()).toMatchObject({ collapseOn })
+    }
+  })
+
   test('applies the props a handler returns', async () => {
     const { current, send } = start({
       handlers: { SET_QUANTITY: ({ event }) => ({ props: { drink: `${event.quantity} Lattes` } }) },
@@ -180,12 +196,34 @@ describe('createTestClient', () => {
     })
   })
 
-  test('refuses what a server refuses', async () => {
+  test('is for the user of its session, and for nobody without one', async () => {
+    const flow: OrderFlow = {
+      ...orderFlow,
+      permissions: { auth: 'authenticated', roles: ['customer'] },
+    }
+    const open = (session?: Session) => createTestClient({ flow, props: latte, session })
+    const codeOf = ({ getState, instanceId }: ReturnType<typeof open>) =>
+      getState().errors[instanceId]?.code
+    const nobody = open()
+    expect(await nobody.send(nobody.instanceId, 'CONFIRM')).toBe(false)
+    expect(codeOf(nobody)).toBe('AUTH_REQUIRED')
+    const other = open({ userId: 'ada' })
+    expect(await other.send(other.instanceId, 'CONFIRM')).toBe(false)
+    expect(codeOf(other)).toBe('PERMISSION_DENIED')
+    const customer = open({ userId: 'ada', roles: ['customer'] })
+    expect(await customer.send(customer.instanceId, 'CONFIRM')).toBe(true)
+    expect(customer.getState().flows[0]).toMatchObject({ state: 'processing' })
+  })
+
+  test('refuses what the client refuses', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { current, error, send } = start()
+    // The Flow shows what is possible in it
     expect(await send('RETRY')).toBe(false)
-    expect(error()).toMatchObject({ code: 'INVALID_TRANSITION' })
+    expect(error()).toBeUndefined()
+    expect(logged).not.toHaveBeenCalled()
     expect(await send({ type: 'SUCCESS', orderId: 'forged' })).toBe(false)
-    expect(error()).toMatchObject({ code: 'INVALID_EVENT' })
+    expect(logged).toHaveBeenCalledOnce()
     expect(await send({ type: 'SELECT_PAYMENT' })).toBe(false)
     expect(error()).toMatchObject({
       code: 'INVALID_PAYLOAD',
@@ -194,24 +232,15 @@ describe('createTestClient', () => {
     expect(current()).toMatchObject({ state: 'review', revision: 1 })
   })
 
-  test('shows a second press as the default client does', async () => {
+  test('applies a press at once, and takes the second one as the client does', async () => {
     const handlers = {
       CONFIRM: () => ({ event: { type: 'SUCCESS' as const, orderId: 'A7' } }),
     }
     const { current, error, send } = start({ handlers })
     const sends = [send('CONFIRM'), send('CONFIRM')]
-    expect(current()).toMatchObject({ state: 'review' })
+    expect(current()).toMatchObject({ state: 'processing' })
     expect(await Promise.all(sends)).toEqual([true, false])
     expect(current()).toMatchObject({ state: 'confirmed' })
-    expect(error()).toMatchObject({ code: 'INVALID_TRANSITION' })
-  })
-
-  test('predicts like a client that has the definitions, on request', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { current, error, send } = start({ predict: true })
-    const sends = [send('CONFIRM'), send('CONFIRM')]
-    expect(current()).toMatchObject({ state: 'processing', revision: 1 })
-    expect(await Promise.all(sends)).toEqual([true, false])
     expect(error()).toBeUndefined()
   })
 
@@ -226,7 +255,8 @@ describe('createTestClient', () => {
     expect(current()).toBeUndefined()
   })
 
-  test('goes back when a handler throws', async () => {
+  test('goes back when a handler throws, and says why', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { current, error, send } = start({
       handlers: {
         CONFIRM: () => {
@@ -241,6 +271,7 @@ describe('createTestClient', () => {
     expect(current()).toMatchObject({ state: 'review' })
     expect(error()).toMatchObject({ code: 'MUTATION_FAILED' })
     expect(error()?.message).not.toContain('hunter2')
+    expect(logged).toHaveBeenCalledOnce()
     expect(await send('CANCEL')).toBe(false)
     expect(error()).toMatchObject({ code: 'RATE_LIMITED', message: 'Slow down' })
   })
@@ -249,14 +280,18 @@ describe('createTestClient', () => {
     [
       'an event the state refuses',
       { event: { type: 'FAILURE' as const, message: 'Declined' } },
-      'does not accept FAILURE',
+      'raised FAILURE, which the state "review" does not accept',
     ],
     [
       'a client event',
       { event: 'CANCEL' as 'done.dismissed' },
-      'The handler of SET_QUANTITY raised CANCEL, which is an event for clients',
+      'the handler of SET_QUANTITY raised CANCEL, which is an event for clients',
     ],
-    ['props the schema refuses', { props: { drink: 3 as unknown as string } }, 'do not fit'],
+    [
+      'props the schema refuses',
+      { props: { drink: 3 as unknown as string } },
+      'the props from the handler of SET_QUANTITY are not valid',
+    ],
     [
       'a payload the schema refuses',
       { event: { type: 'SUCCESS' as const, orderId: 7 as unknown as string } },
@@ -269,19 +304,54 @@ describe('createTestClient', () => {
     const { current, error, send } = start({ handlers: { SET_QUANTITY: () => result } })
     expect(await send({ type: 'SET_QUANTITY', quantity: 2 })).toBe(false)
     expect(current()).toMatchObject({ state: 'review', context: { quantity: 1 } })
-    expect(error()?.message).toContain(reason)
+    expect(error()?.message).toBe('Something went wrong. Please try again.')
     expect(logged).toHaveBeenCalledOnce()
+    const reported = logged.mock.calls[0]?.at(-1) as FlowError
+    expect((reported.cause as Error).message).toContain(reason)
   })
 
-  test('raises what a server would, with the handler of a child', async () => {
+  test('ends a child as its own Flow would, with the handler of that end', async () => {
     const { client, current, send } = start({
       handlers: { 'done.selected': ({ event }) => ({ props: { drink: event.output.drink } }) },
     })
-    await send('CHANGE_DRINK')
+    // Without waiting: the child opens a moment later
+    void send('CHANGE_DRINK')
     expect(current()).toMatchObject({ state: 'choosing' })
     await client.raise({ type: 'done.selected', output: { drink: 'Mocha' } })
-    expect(current()).toMatchObject({ state: 'review', props: { drink: 'Mocha' } })
-    await expect(client.raise('done.dismissed')).rejects.toThrow('does not accept done.dismissed')
+    expect(client.getState().flows).toMatchObject([{ state: 'review', props: { drink: 'Mocha' } }])
+
+    await send('CHANGE_DRINK')
+    expect(client.getState().flows).toMatchObject([
+      { state: 'choosing' },
+      { intentId: 'menu.browse', parentInstanceId: client.instanceId },
+    ])
+    await client.raise('done.dismissed')
+    expect(client.getState().flows).toMatchObject([{ state: 'review', props: { drink: 'Mocha' } }])
+    await expect(client.raise('done.dismissed')).rejects.toThrow(
+      'order.place does not accept done.dismissed in the state "review"',
+    )
+  })
+
+  test('opens the child of the state it starts in', async () => {
+    const { client, current } = start({ state: { value: 'choosing' } })
+    await client.raise({ type: 'done.selected', output: { drink: 'Mocha' } })
+    expect(current()).toMatchObject({ state: 'review' })
+  })
+
+  test('raises an internal event, which nobody else can send', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { client, current, send } = start({ state: { value: 'processing' } })
+    const seen: (readonly string[] | undefined)[] = []
+    client.subscribe(() => seen.push(current()?.events))
+    await client.raise({ type: 'FAILURE', message: 'Declined' })
+    expect(current()).toMatchObject({ state: 'failed', context: { errorMessage: 'Declined' } })
+    expect(seen.length).toBeGreaterThan(0)
+    expect(seen.every((events) => events?.join() === 'RETRY,CANCEL')).toBe(true)
+
+    await send('RETRY')
+    expect(await send({ type: 'SUCCESS', orderId: 'forged' })).toBe(false)
+    expect(current()).toMatchObject({ state: 'processing' })
+
     const orderId = 7 as unknown as string
     await expect(client.raise({ type: 'SUCCESS', orderId })).rejects.toThrow(
       'The test raised SUCCESS with a wrong payload (orderId:',
@@ -289,6 +359,46 @@ describe('createTestClient', () => {
     await expect(client.raise('CONFIRM' as 'done.dismissed')).rejects.toThrow(
       'The test raised CONFIRM, which is an event for clients',
     )
+    await client.raise({ type: 'SUCCESS', orderId: 'A7' })
+    expect(current()).toMatchObject({ status: 'done', output: { orderId: 'A7' } })
+    await client.dismiss(client.instanceId)
+    await expect(client.raise({ type: 'FAILURE', message: 'Late' })).rejects.toThrow(
+      'order.place is closed',
+    )
+  })
+
+  test('an internal event that the state goes on taking is not listed for the user', async () => {
+    const internalEvents = { STATUS_CHANGED: z.object({ status: z.string() }) }
+    const statusFlow = defineFlow({
+      intentId: 'order.status',
+      meta: { title: 'Status', description: 'Where an order is' },
+      schema: z.object({}),
+      events: { REFRESH: null },
+      internalEvents,
+      machine: setup({
+        types: {} as {
+          context: { status: string }
+          events: { type: 'REFRESH' } | EventUnion<typeof internalEvents>
+        },
+      }).createMachine({
+        context: { status: 'received' },
+        initial: 'viewing',
+        states: {
+          viewing: {
+            on: {
+              REFRESH: { actions: assign({}) },
+              STATUS_CHANGED: { actions: assign({ status: ({ event }) => event.status }) },
+            },
+          },
+        },
+      }),
+    })
+    const client = createTestClient({ flow: statusFlow, props: {} })
+    await client.raise({ type: 'STATUS_CHANGED', status: 'ready' })
+    await client.raise({ type: 'STATUS_CHANGED', status: 'picked up' })
+    expect(client.getState().flows).toMatchObject([
+      { context: { status: 'picked up' }, events: ['REFRESH'], revision: 3 },
+    ])
   })
 
   test('refuses props that do not fit the schema', () => {
@@ -299,8 +409,10 @@ describe('createTestClient', () => {
   test('answers what it cannot do', async () => {
     const { client } = start()
     await client.prompt('Hello')
-    await client.sync()
-    expect(client.getState()).toMatchObject({ status: 'idle', errors: {} })
+    expect(client.getState()).toMatchObject({
+      status: 'idle',
+      errors: { '': { code: 'SERVICE_UNAVAILABLE' } },
+    })
     await client.invoke('order.track')
     expect(client.getState().errors).toMatchObject({ '': { code: 'FLOW_NOT_FOUND' } })
   })

@@ -4,7 +4,7 @@ import * as z from 'zod/mini'
 import { FlowDefinitionError } from './errors.ts'
 import { findEffects, findLostOutputs, machineKnows } from './machine.ts'
 import { parsePermissions, type FlowPermissions } from './permissions.ts'
-import { DISPLAY_MODES, type DisplayMode } from './protocol.ts'
+import { COLLAPSE_ON, DISPLAY_MODES, type CollapseOn, type DisplayMode } from './protocol.ts'
 import {
   assertPropsSchema,
   objectDefinition,
@@ -26,6 +26,7 @@ export interface FlowMeta {
   category?: string
   displayMode: DisplayMode
   dismissable: boolean
+  collapseOn: CollapseOn
 }
 
 /** The screen that answers an intent: what a caller may supply, what the component renders from, and the machine */
@@ -43,11 +44,11 @@ export interface FlowDefinition<
   readonly meta: Readonly<FlowMeta>
   /** What a caller (model, MCP host, client, parent Flow) may supply */
   readonly entities: Entities
-  /** What the component renders from; always produced by the server */
+  /** What the component renders from; always the answer of the hydrator or a handler */
   readonly schema: Schema
   /** The only events a client may send. Has no prototype, so a lookup by an untrusted name is safe */
   readonly events: Events
-  /** Events only the server raises, where the Flow declares their payloads. Has no prototype */
+  /** Events that no component and no model can send, where the Flow declares their payloads. Has no prototype */
   readonly internalEvents: InternalEvents
   readonly machine: Machine
   readonly permissions?: FlowPermissions
@@ -105,7 +106,10 @@ export type FlowEvent<Flow extends FlowDefinition = FlowDefinition> = EventUnion
 export type FlowEventInput<Flow extends FlowDefinition = FlowDefinition> = EventInputUnion<
   Flow['events']
 >
-/** Events only the server raises: those declared in `internalEvents`, and the rest the machine's types name */
+/**
+ * Events that no component and no model can send: those declared in `internalEvents`, and the rest that
+ * the machine's types name
+ */
 export type FlowInternalEvent<Flow extends FlowDefinition = FlowDefinition> =
   | EventUnion<Flow['internalEvents']>
   | UndeclaredEvent<Flow>
@@ -148,7 +152,7 @@ export interface FollowUpMeta<Context = Record<string, unknown>, Props = Record<
 }
 
 /**
- * On a non-final state: a Flow the server runs as a child when the state is entered
+ * On a non-final state: a Flow that opens as a child when the state is entered
  *
  * The parent receives `done.<childFinalState>` with the child's `output` when the child finishes,
  * and `done.dismissed` when it is dismissed first.
@@ -192,19 +196,32 @@ export interface FlowConfig<
   intentId: IntentId
   /** Informational */
   version?: string
-  meta: Omit<FlowMeta, 'displayMode' | 'dismissable'> & {
+  meta: Omit<FlowMeta, 'displayMode' | 'dismissable' | 'collapseOn'> & {
     /** Defaults to `inline` */
     displayMode?: DisplayMode
     /** Defaults to true */
     dismissable?: boolean
+    /**
+     * When this Flow collapses in a conversation. Defaults to `same-flow`
+     *
+     * `same-flow`: when a newer Flow of the same intent opens. `any-flow`: when any newer one opens.
+     * `never`: it stays as it is, for what the user keeps looking at. Only inline Flows collapse, and only
+     * where the application draws a line for them.
+     */
+    collapseOn?: CollapseOn
   }
   /** What a caller may supply; none when left out */
   entities?: Entities
   /** What the component renders from, and the machine's input */
   schema: Schema
-  /** Events a client may send. Anything else the machine handles only the server can raise */
+  /** Events a client may send: a component, or a model for the user */
   events?: Events
-  /** Payload schemas for events the server raises */
+  /**
+   * Payload schemas for the other events, such as the `SUCCESS` that a handler returns
+   *
+   * No component and no model can send one, which keeps the Flow in order. It is no protection against
+   * the user of the page.
+   */
   internalEvents?: InternalEvents
   machine: Machine & MachineFor<Machine, Schema, Events, InternalEvents>
   permissions?: FlowPermissions
@@ -237,12 +254,19 @@ export function defineFlow<
   for (const key of ['title', 'description'] as const) {
     if (!meta?.[key]?.trim()) throw new FlowDefinitionError(intentId, `meta.${key}`, 'is required')
   }
-  const { displayMode = 'inline', dismissable = true } = meta
+  const { displayMode = 'inline', dismissable = true, collapseOn = 'same-flow' } = meta
   if (!DISPLAY_MODES.includes(displayMode)) {
     throw new FlowDefinitionError(
       intentId,
       'meta.displayMode',
       `must be one of ${DISPLAY_MODES.join(', ')}`,
+    )
+  }
+  if (!COLLAPSE_ON.includes(collapseOn)) {
+    throw new FlowDefinitionError(
+      intentId,
+      'meta.collapseOn',
+      `must be one of ${COLLAPSE_ON.join(', ')}`,
     )
   }
   assertPropsSchema(schema, intentId, 'schema')
@@ -271,7 +295,7 @@ export function defineFlow<
   return Object.freeze({
     intentId,
     ...(version !== undefined && { version }),
-    meta: Object.freeze({ ...meta, displayMode, dismissable }),
+    meta: Object.freeze({ ...meta, displayMode, dismissable, collapseOn }),
     entities,
     schema,
     events,
@@ -288,8 +312,8 @@ export type ClientEventResult<Flow extends FlowDefinition = FlowDefinition> =
 /**
  * Turns what a client sent into an event the machine may see: declared, parsed, and nothing else
  *
- * Fields the payload schema does not name are dropped, and defaults are filled in, so the server and
- * a client that predicts must both apply the event this returns.
+ * Fields the payload schema does not name are dropped, and defaults are filled in, so apply
+ * the event this returns and not the one that was sent.
  */
 export function parseClientEvent<Flow extends FlowDefinition>(
   flow: Flow,
@@ -311,7 +335,7 @@ export type HandlerResultCheck =
   | { ok: false; reason: string }
 
 /**
- * Checks what a server event handler returned: `{ event, props }`, either, or nothing
+ * Checks what an event handler returned: `{ event, props }`, either, or nothing
  *
  * The event is an internal one, by name or as an object, and comes back with its payload parsed.
  * Whether the machine takes it now, and whether the props fit the schema, is still to be checked.
@@ -361,7 +385,7 @@ function assertMachine(machine: AnyStateMachine, intentId: string): void {
     throw new FlowDefinitionError(
       intentId,
       effect,
-      'is not supported, because no actor or timer runs; do the work in a server event handler',
+      'is not supported, because no actor or timer runs; do the work in an event handler',
     )
   }
   const [lostOutput] = findLostOutputs(machine)

@@ -47,14 +47,9 @@ test('a question names every value, also after a long text and when it is empty'
   expect(ask({})).toBe('Do "Send Money" in Transfer?')
 })
 
-test('a question cuts a text only when it has to, says so, and keeps what follows', () => {
-  const question = ask({
-    memo: 'x'.repeat(5000),
-    recipient: { fullName: 'Ada', ids: [[1, 2], [3]] },
-    amount: 9000,
-  })
-  expect(question).toBe(
-    `Do "Send Money" in Transfer, with memo "${'x'.repeat(300)}..." (5000 characters), recipient (full name "Ada", ids ((1; 2); (3))), amount in dollars 9000?`,
+test('a question names what is in a list and in an object', () => {
+  expect(ask({ recipient: { fullName: 'Ada', ids: [[1, 2], [3]] }, amount: 9000 })).toBe(
+    'Do "Send Money" in Transfer, with recipient (full name "Ada", ids ((1; 2); (3))), amount in dollars 9000?',
   )
 })
 
@@ -93,30 +88,29 @@ test('the question before a Flow opens is a sentence, in the words of its schema
   )
 })
 
-test('there is no question when the values do not fit', () => {
-  const amounts = Array.from({ length: 2000 }, (_, index) => index)
-  expect(ask({ amounts })).toBeUndefined()
+test('a question says all that the Flow shows, from its first line to its last', () => {
+  const lines = Array.from({ length: 8 }, (_, index) => ({ item: `drink ${index}`, price: index }))
+  const snapshot = createSnapshot({ props: { lines, total: 28 }, context: { note: null, tip: 2 } })
+  expect(ask({ amount: 5 }, snapshot)).toBe(
+    `Do "Send Money" in Transfer, with amount in dollars 5? It currently shows lines (${lines
+      .map(({ item, price }) => `item: "${item}", price: ${price}`)
+      .join('; ')}), total: 28, tip: 2.`,
+  )
 })
 
-test('only what the Flow shows is cut from a question', () => {
-  const drinks = Array.from({ length: 300 }, (_, index) => `drink ${index}`)
-  const question = ask(
-    { amount: 5 },
-    createSnapshot({ props: { drinks }, context: { note: null } }),
-  )
-  expect(question).toMatch(
-    /^Do "Send Money" in Transfer, with amount in dollars 5\? It currently shows drinks \("drink 0"; .*\.\.\.\.$/,
-  )
-  expect(question?.length).toBeLessThan(1200)
-  // Beside a long choice there may be no room for it
-  const long = ask(
-    { tags: Array.from({ length: 340 }, () => 'tag 123') },
-    createSnapshot({ props: { drinks } }),
-  )
-  expect(long).not.toContain('It currently shows')
+test('there is no question when it does not fit in 4,000 characters', () => {
+  const around = 'Do "Send Money" in Transfer, with memo ""?'.length
+  expect(ask({ memo: 'x'.repeat(4000 - around) })).toHaveLength(4000)
+  expect(ask({ memo: 'x'.repeat(4001 - around) })).toBeUndefined()
+  const props = { terms: 'x'.repeat(4000) }
+  expect(ask({ amount: 5 }, createSnapshot({ props }))).toBeUndefined()
+  const flow = { title: 'Transfer', schema: transfer }
+  expect(describeOpening(flow, { memo: 'x'.repeat(3900) })).toContain('x'.repeat(3900))
+  expect(describeOpening(flow, { memo: 'x'.repeat(4000) })).toBeUndefined()
 })
 
-const { describeInstance } = createDescriber(createCoffeeShop().flows.registry)
+const { registry } = createCoffeeShop()
+const { describeInstance } = createDescriber((intentId) => registry.getFlow(intentId))
 const contentsOf = (text: string) =>
   JSON.parse(/```json\n([^]*)\n```/.exec(text)?.[1] ?? '') as Record<string, unknown>
 
@@ -168,4 +162,9 @@ test('a follow-up is offered for a Flow that is finished, and not for one that w
     describeInstance(createSnapshot({ status, followUp }))
   expect(describe('done')).toContain('The user could go on with "Order This": `order_place`')
   expect(describe('dismissed')).not.toContain('Order This')
+})
+
+test('a Flow that nobody was shown has no instanceId that a call could name', () => {
+  expect(describeInstance(createSnapshot())).toContain('- instanceId: `id-1`')
+  expect(describeInstance(createSnapshot(), false)).not.toContain('id-1')
 })

@@ -1,10 +1,15 @@
-import { toToolInputSchema } from '@intentflow/core'
+import { toToolInputSchema, type ErrorCode } from '@intentflow/core'
+import {
+  createFlowClient,
+  type ActiveFlow,
+  type MatchInput,
+  type ToolDefinition,
+} from '@intentflow/core/runtime'
 import { MockLanguageModelV4 } from 'ai/test'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import * as z from 'zod'
 import { llmMatcher } from '../ai-sdk.ts'
-import type { ActiveFlow, MatchInput, ToolDefinition } from '../index.ts'
-import { collect, createShopServer, customer, thread } from '../testing/fixtures.ts'
+import { createShopRegistry, customer, withFit } from '../testing/fixtures.ts'
 
 type Answer = Extract<
   NonNullable<ConstructorParameters<typeof MockLanguageModelV4>[0]>['doGenerate'],
@@ -34,10 +39,16 @@ const callContent = (calls: [toolName: string, input: unknown][]): Answer['conte
     input: typeof input === 'string' ? input : JSON.stringify(input),
   }))
 
-const calls = (...made: [toolName: string, input: unknown][]) =>
+/** Calls as they are, whether they say how well they fit or not */
+const rawCalls = (...made: [toolName: string, input: unknown][]) =>
   new MockLanguageModelV4({ doGenerate: answer(callContent(made), 'tool-calls') })
 
-const { registry } = createShopServer()
+const calls = (...made: [toolName: string, input: unknown][]) =>
+  rawCalls(...made.map(([name, given]): [string, unknown] => [name, withFit(name, given)]))
+
+const fits = { unmatched: [], confidence: 1 }
+
+const { registry } = createShopRegistry()
 
 const input = (text: string, more: Partial<MatchInput> = {}): MatchInput => ({
   text,
@@ -79,12 +90,13 @@ const requestTo = (model: MockLanguageModelV4) => {
 }
 
 describe('what the model answers', () => {
-  test('a call for a Flow is a sure candidate, with only what the model gave', async () => {
-    const model = calls(['order_place', { drink: 'latte', quantity: null }])
-    expect(await llmMatcher({ model }).match(input('a latte'))).toEqual({
+  test('a call for a Flow is a candidate, with only what the model gave and said of it', async () => {
+    const reading = { unmatched: ['honey'], confidence: 0.6 }
+    const model = calls(['order_place', { drink: 'latte', quantity: null, ...reading }])
+    expect(await llmMatcher({ model }).match(input('a latte with honey'))).toEqual({
       type: 'candidates',
       candidates: [
-        { intentId: 'order.place', confidence: 1, entities: { drink: 'latte', quantity: null } },
+        { intentId: 'order.place', entities: { drink: 'latte', quantity: null }, ...reading },
       ],
     })
   })
@@ -94,6 +106,7 @@ describe('what the model answers', () => {
     expect(await llmMatcher({ model }).match(input('make it large', { activeFlow }))).toEqual({
       type: 'event',
       event: { type: 'SET_SIZE', size: 'large' },
+      ...fits,
     })
   })
 
@@ -103,7 +116,7 @@ describe('what the model answers', () => {
       'naming the next Flow',
       [['dismiss_flow', { next_tool: 'order_track', next_input: { orderId: '7' } }]],
       // oxlint-disable-next-line unicorn/no-thenable -- plain data
-      { type: 'dismiss', then: { intentId: 'order.track', entities: { orderId: '7' } } },
+      { type: 'dismiss', then: { intentId: 'order.track', entities: { orderId: '7' }, ...fits } },
     ],
     [
       'beside a call for the next Flow',
@@ -112,7 +125,7 @@ describe('what the model answers', () => {
         ['dismiss_flow', {}],
       ],
       // oxlint-disable-next-line unicorn/no-thenable -- plain data
-      { type: 'dismiss', then: { intentId: 'order.track', entities: { orderId: '7' } } },
+      { type: 'dismiss', then: { intentId: 'order.track', entities: { orderId: '7' }, ...fits } },
     ],
     [
       'twice, naming the same Flow as the call beside it',
@@ -122,7 +135,7 @@ describe('what the model answers', () => {
         ['dismiss_flow', {}],
       ],
       // oxlint-disable-next-line unicorn/no-thenable -- plain data
-      { type: 'dismiss', then: { intentId: 'order.track', entities: { orderId: '7' } } },
+      { type: 'dismiss', then: { intentId: 'order.track', entities: { orderId: '7' }, ...fits } },
     ],
     [
       'with no next Flow, spelled out',
@@ -192,13 +205,44 @@ const whatFirst = {
   clarify: { message: 'That is more than one thing. What should I do first?' },
 }
 
+/** Matches a message while the open order refuses every event for this reason */
+function matchRefused(refusal: ErrorCode, model: MockLanguageModelV4) {
+  const refusalOf = vi.fn<NonNullable<ActiveFlow['refusalOf']>>(() => refusal)
+  const result = llmMatcher({ model }).match(
+    input('make it large', { activeFlow: { ...activeFlow, refusalOf } }),
+  )
+  return { result, refusalOf }
+}
+
+describe('an event that the active Flow would refuse', () => {
+  const event = { type: 'SET_SIZE', size: 'large' }
+  const made = ['event_SET_SIZE', { size: 'large' }] satisfies [string, unknown]
+
+  test.each([
+    ['with a reading', calls(made)],
+    ['without one', rawCalls(made)],
+  ])('is neither sent nor offered, %s', async (_, model) => {
+    const { result, refusalOf } = matchRefused('INVALID_TRANSITION', model)
+    expect(await result).toEqual({
+      type: 'reply',
+      text: `That is not possible in ${activeFlow.title} as it is now, so I have not changed anything.`,
+    })
+    expect(refusalOf).toHaveBeenCalledWith(event)
+  })
+
+  test('for its values goes to the client, which says what is wrong with them', async () => {
+    const { result } = matchRefused('INVALID_PAYLOAD', rawCalls(made))
+    expect(await result).toEqual({ type: 'event', event })
+  })
+})
+
 describe('several calls in one answer', () => {
   test('different Flows are candidates of equal confidence, so the server asks', async () => {
     expect(await match(['menu_browse', {}], ['order_track', { orderId: '7' }])).toEqual({
       type: 'candidates',
       candidates: [
-        { intentId: 'menu.browse', confidence: 1, entities: {} },
-        { intentId: 'order.track', confidence: 1, entities: { orderId: '7' } },
+        { intentId: 'menu.browse', entities: {}, ...fits },
+        { intentId: 'order.track', entities: { orderId: '7' }, ...fits },
       ],
     })
   })
@@ -208,7 +252,7 @@ describe('several calls in one answer', () => {
       await match(['order_place', { drink: 'latte' }], ['order_place', { drink: 'espresso' }]),
     ).toEqual({
       type: 'candidates',
-      candidates: [{ intentId: 'order.place', confidence: 1, entities: { drink: 'latte' } }],
+      candidates: [{ intentId: 'order.place', entities: { drink: 'latte' }, ...fits }],
     })
   })
 
@@ -309,10 +353,14 @@ describe('answers that cannot be used', () => {
     })
   })
 
-  test('input that is not an object counts as none', async () => {
+  test('input that is not an object counts as none, so the user is asked', async () => {
     const model = calls(['order_place', '["latte"]'])
-    expect(await llmMatcher({ model }).match(input('x'))).toMatchObject({
-      candidates: [{ intentId: 'order.place', entities: {} }],
+    expect(await llmMatcher({ model }).match(input('x'))).toEqual({
+      type: 'clarify',
+      clarify: {
+        message: 'Do you want to open Place Order?',
+        options: [{ label: 'Place Order', intentId: 'order.place' }],
+      },
     })
   })
 
@@ -357,6 +405,147 @@ describe('answers that cannot be used', () => {
   })
 })
 
+describe('how well a call fits', () => {
+  const none = { unmatched: undefined, confidence: undefined }
+  const honey = { unmatched: ['honey'], confidence: 0.9 }
+
+  test('several Flows get the lowest of their numbers, so that one of them alone does not open', async () => {
+    const result = await match(
+      ['menu_browse', { confidence: 0.95 }],
+      ['order_track', { orderId: '7', confidence: 0.6, unmatched: ['honey'] }],
+    )
+    expect(result).toEqual({
+      type: 'candidates',
+      candidates: [
+        { intentId: 'menu.browse', entities: {}, confidence: 0.6, unmatched: [] },
+        {
+          intentId: 'order.track',
+          entities: { orderId: '7' },
+          confidence: 0.6,
+          unmatched: ['honey'],
+        },
+      ],
+    })
+  })
+
+  test('two calls for one Flow leave out what either does', async () => {
+    const result = await match(
+      ['order_place', { drink: 'latte', ...honey }],
+      ['order_place', { unmatched: ['honey', 'ice'], confidence: 0.7 }],
+    )
+    expect(result).toEqual({
+      type: 'candidates',
+      candidates: [
+        {
+          intentId: 'order.place',
+          entities: { drink: 'latte' },
+          unmatched: ['honey', 'ice'],
+          confidence: 0.7,
+        },
+      ],
+    })
+  })
+
+  test('what follows a closing takes it from the call it came with', async () => {
+    const then = { intentId: 'order.place', entities: { drink: 'latte' }, ...honey }
+    const inside = { next_tool: 'order_place', next_input: { drink: 'latte' }, ...honey }
+    // oxlint-disable-next-line unicorn/no-thenable -- plain data
+    expect(await match(['dismiss_flow', inside])).toEqual({ type: 'dismiss', then })
+    const beside = await match(['dismiss_flow', {}], ['order_place', { drink: 'latte', ...honey }])
+    // oxlint-disable-next-line unicorn/no-thenable -- plain data
+    expect(beside).toEqual({ type: 'dismiss', then })
+  })
+
+  const toOpen = {
+    type: 'clarify',
+    clarify: {
+      message: 'Do you want to open Place Order?',
+      options: [
+        {
+          label: 'Place Order',
+          description: 'Place Order, with drink "latte"',
+          intentId: 'order.place',
+          entities: { drink: 'latte' },
+        },
+      ],
+    },
+  }
+
+  test.each<[string, [string, unknown][], object]>([
+    ['a Flow', [['order_place', { drink: 'latte', ...none }]], toOpen],
+    ['a Flow, with one of the two', [['order_place', { drink: 'latte', unmatched: [] }]], toOpen],
+    [
+      'a Flow, with a number that is none',
+      [['order_place', { drink: 'latte', unmatched: [], confidence: 'high' }]],
+      toOpen,
+    ],
+    [
+      'an event',
+      [['event_SET_SIZE', { size: 'large', ...none }]],
+      {
+        type: 'clarify',
+        clarify: {
+          message: 'Do you want to do this in Place Order?',
+          options: [{ label: 'Set Size: large', text: 'set size large' }],
+        },
+      },
+    ],
+    [
+      'next_tool',
+      [['dismiss_flow', { next_tool: 'order_place', next_input: { drink: 'latte' }, ...none }]],
+      toOpen,
+    ],
+    [
+      'one of two Flows',
+      [
+        ['order_place', { drink: 'latte', ...none }],
+        ['menu_browse', fits],
+      ],
+      {
+        type: 'clarify',
+        clarify: {
+          message: 'Is one of these what you want?',
+          options: [
+            expect.objectContaining({ intentId: 'order.place' }),
+            { label: 'Browse Menu', intentId: 'menu.browse' },
+          ],
+        },
+      },
+    ],
+  ])('without it, %s is a question to the user', async (_, made, expected) => {
+    const model = rawCalls(...made)
+    expect(await llmMatcher({ model }).match(input('x', { activeFlow }))).toEqual(expected)
+  })
+
+  test('the tools ask for it, closing only for what comes next', async () => {
+    const model = says('Hi')
+    await llmMatcher({ model }).match(input('hi', { activeFlow }))
+    const schemaOf = (name: string) =>
+      requestTo(model).tools.find((tool) => tool.name === name)!.inputSchema as {
+        required?: string[]
+        properties: Record<string, { description: string }>
+      }
+    expect(schemaOf('order_place').required).toEqual(['unmatched', 'confidence'])
+    expect(schemaOf('event_CONFIRM').required).toEqual(['unmatched', 'confidence'])
+    const closing = schemaOf('dismiss_flow')
+    expect(closing).not.toHaveProperty('required')
+    expect(closing.properties.unmatched!.description).toMatch(
+      /^Only with next_tool: What the user asked for that no field/,
+    )
+    expect(closing.properties.confidence!.description).toMatch(
+      /^Only with next_tool: How sure you are/,
+    )
+  })
+
+  test('the instructions say what to do with a part that has no place', async () => {
+    const model = says('Hi')
+    await llmMatcher({ model }).match(input('hi'))
+    expect(requestTo(model).instructions).toContain(
+      '\n- When the request fits several tools, is too vague to choose, or has a part that no tool takes, call ask_clarification. In the last case say what is not offered, and give the closest that is as the answers.\n',
+    )
+  })
+})
+
 describe('what the model receives', () => {
   test('one tool for each Flow and a question, by legal names and without forcing a call', async () => {
     const model = says('Hi')
@@ -397,7 +586,12 @@ describe('what the model receives', () => {
     expect(request.instructions).toContain('"Place Order" open, in the state review')
     expect(request.tools.find(({ name }) => name === 'event_SET_SIZE')?.inputSchema).toEqual({
       type: 'object',
-      properties: { size: { type: 'string', enum: ['small', 'large'] } },
+      properties: {
+        unmatched: expect.objectContaining({ type: 'array' }),
+        size: { type: 'string', enum: ['small', 'large'] },
+        confidence: expect.objectContaining({ type: 'number' }),
+      },
+      required: ['unmatched', 'confidence'],
     })
   })
 
@@ -442,7 +636,7 @@ describe('what the model receives', () => {
     expect(request.tools.map(({ name }) => name)).not.toContain('dismiss_flow')
   })
 
-  test('schemas demand nothing and show no defaults, but keep the rest', async () => {
+  test('schemas demand only a reading and show no defaults, but keep the rest', async () => {
     const line = z.object({ drink: z.string() }).meta({ id: 'line' })
     const flowTool: ToolDefinition = {
       name: 'order_place',
@@ -465,10 +659,13 @@ describe('what the model receives', () => {
     expect(requestTo(model).tools[0]?.inputSchema).toEqual({
       type: 'object',
       properties: {
+        unmatched: expect.objectContaining({ type: 'array' }),
         shop: { type: 'string', description: 'Where to pick it up' },
         quantity: { type: 'integer', minimum: 1 },
         lines: { type: 'array', items: { $ref: '#/$defs/line' } },
+        confidence: expect.objectContaining({ type: 'number' }),
       },
+      required: ['unmatched', 'confidence'],
       $defs: {
         line: expect.objectContaining({
           type: 'object',
@@ -535,7 +732,7 @@ describe('what the model receives', () => {
     const result = await llmMatcher({ model }).match(
       input('x', { activeFlow: { ...activeFlow, events } }),
     )
-    expect(result).toEqual({ type: 'event', event: { type: 'item_add' } })
+    expect(result).toEqual({ type: 'event', event: { type: 'item_add' }, ...fits })
     const names = requestTo(model).tools.map(({ name }) => name)
     expect(new Set(names).size).toBe(names.length)
     expect(names.filter((name) => !/^[a-zA-Z0-9_-]{1,64}$/.test(name))).toEqual([])
@@ -591,71 +788,94 @@ describe('what the model receives', () => {
   })
 })
 
+/** Says something to a client whose matcher is on the model */
 const ask = async (model: MockLanguageModelV4, text: string, openIntentId?: string) => {
-  const server = createShopServer({ matcher: llmMatcher({ model }) })
-  const opened = openIntentId === undefined ? undefined : await server.open(openIntentId)
-  const outputs = await collect(server.flows.prompt({ text, session: customer, threadId: thread }))
-  return { ...server, opened, outputs }
+  const shop = createShopRegistry()
+  const errors: unknown[] = []
+  const client = createFlowClient({
+    registry: shop.registry,
+    session: customer,
+    matcher: llmMatcher({ model }),
+    onError: (error) => errors.push(error),
+  })
+  if (openIntentId !== undefined) await client.invoke(openIntentId)
+  const before = client.getState().flows
+  await client.prompt(text)
+  const { flows, messages, clarification } = client.getState()
+  return { ...shop, errors, before, flows, clarification, lastMessage: messages.at(-1) }
 }
 
-describe('behind the Flow server', () => {
+describe('behind a client', () => {
   test('a call opens the Flow, with null read as not mentioned', async () => {
-    const { outputs } = await ask(calls(['order_place', { quantity: 2, size: null }]), 'two lattes')
-    expect(outputs.find(({ type }) => type === 'flow')).toMatchObject({
-      snapshot: { intentId: 'order.place', props: { quantity: 2 } },
-    })
+    const { flows } = await ask(calls(['order_place', { quantity: 2, size: null }]), 'two lattes')
+    expect(flows).toMatchObject([{ intentId: 'order.place', props: { quantity: 2 } }])
   })
 
   test('a required entity that the model left out is asked for', async () => {
-    const { outputs } = await ask(calls(['order_track', {}]), 'where is it')
-    expect(outputs.at(-1)).toMatchObject({ type: 'clarify', clarify: { field: 'orderId' } })
+    const { clarification } = await ask(calls(['order_track', {}]), 'where is it')
+    expect(clarification).toMatchObject({ field: 'orderId' })
   })
 
   test('two Flows in one answer become a choice between them', async () => {
     const model = calls(['menu_browse', {}], ['order_track', { orderId: '7' }])
-    const { outputs } = await ask(model, 'the menu, and my order')
-    expect(outputs.at(-1)).toMatchObject({
-      type: 'clarify',
-      clarify: { options: [{ intentId: 'menu.browse' }, { intentId: 'order.track' }] },
+    const { clarification } = await ask(model, 'the menu, and my order')
+    expect(clarification).toMatchObject({
+      options: [{ intentId: 'menu.browse' }, { intentId: 'order.track' }],
     })
+  })
+
+  test('what has no place is a question, and nothing opens or closes before the answer', async () => {
+    const wanted = { drink: 'latte' }
+    const honey = { unmatched: ['honey'], confidence: 0.9 }
+    const message = 'I do not know what to do with "honey". Do you want to go on without it?'
+    const opening = await ask(calls(['order_place', { ...wanted, ...honey }]), 'a latte with honey')
+    expect(opening.flows).toEqual([])
+    expect(opening.clarification).toMatchObject({ message })
+
+    const closing = calls([
+      'dismiss_flow',
+      { next_tool: 'order_place', next_input: wanted, ...honey },
+    ])
+    const asked = await ask(closing, 'no, a latte with honey', 'menu.browse')
+    expect(asked.clarification).toMatchObject({ message })
+    expect(asked.before).toHaveLength(1)
+    expect(asked.flows).toEqual(asked.before)
+  })
+
+  test('a call without a reading asks, and is no error', async () => {
+    const { clarification, errors } = await ask(rawCalls(['order_place', {}]), 'a latte')
+    expect(clarification).toMatchObject({ message: 'Do you want to open Place Order?' })
+    expect(errors).toEqual([])
   })
 
   test('an order is not placed while part of the request was lost', async () => {
     const model = calls(['event_SET_SIZE', '{"size":"lar'], ['event_CONFIRM', {}])
-    const { outputs, shop } = await ask(model, 'make it large and confirm', 'order.place')
-    expect(shop.placed).toEqual([])
-    expect(outputs.at(-1)).toEqual(whatFirst)
+    const { lastMessage, placed } = await ask(model, 'make it large and confirm', 'order.place')
+    expect(placed).toEqual([])
+    expect(lastMessage).toMatchObject({ text: whatFirst.clarify.message })
   })
 
   test('an order stays open when what should follow it is not clear', async () => {
     const model = calls(['dismiss_flow', {}], ['order_track', '{"orderId":'])
-    const { outputs, flows, opened } = await ask(
-      model,
-      'close it, where is my order',
-      'order.place',
-    )
-    expect(outputs.at(-1)).toEqual(whatFirst)
-    const { instanceId } = opened!
-    expect(await flows.get({ instanceId, session: customer })).toEqual(opened)
+    const asked = await ask(model, 'close it, where is my order', 'order.place')
+    expect(asked.lastMessage).toMatchObject({ text: whatFirst.clarify.message })
+    expect(asked.before).toHaveLength(1)
+    expect(asked.flows).toEqual(asked.before)
   })
 
   test('an answer that cannot be used is reported, and the user is asked to try again', async () => {
-    const { outputs, errors } = await ask(calls(['order_refund', {}]), 'refund me')
-    expect(outputs.at(-1)).toMatchObject({
-      type: 'text',
-      text: expect.stringContaining('try again'),
-    })
+    const { lastMessage, errors } = await ask(calls(['order_refund', {}]), 'refund me')
+    expect(lastMessage).toMatchObject({ text: expect.stringContaining('try again') })
     expect(errors).toHaveLength(1)
   })
 })
 
 test('only the ./ai-sdk entry needs the optional "ai" package', () => {
   // @ts-expect-error Vite replaces this call; TypeScript has no type for it
-  const sources = import.meta.glob(['../**/*.ts', '!../**/*.test.ts', '!../**/*.test-d.ts'], {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-  }) as Record<string, string>
+  const sources = import.meta.glob(
+    ['../**/*.ts', '!../**/*.test.ts', '!../**/*.test-d.ts', '!../testing/**'],
+    { query: '?raw', import: 'default', eager: true },
+  ) as Record<string, string>
   const importers = Object.entries(sources).filter(([, source]) =>
     /from '(ai|@ai-sdk\/[^']+|[^']*\/ai-sdk(\/[^']+|\.ts))'/.test(source),
   )
@@ -663,6 +883,7 @@ test('only the ./ai-sdk entry needs the optional "ai" package', () => {
     '../ai-sdk.ts',
     './agent.ts',
     './embed.ts',
+    './history.ts',
     './llm-matcher.ts',
     './tools.ts',
   ])

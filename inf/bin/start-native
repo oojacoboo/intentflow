@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# Starts Metro for the coffee shop in React Native and waits until it answers, for `make start-native`
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+compose=inf/bin/compose
+
+"$compose" build node
+inf/bin/ensure-vendors
+if ! "$compose" --profile native up --detach --wait --wait-timeout 120 native; then
+    "$compose" --profile native logs --tail 50 native
+    exit 1
+fi
+
+# On its first opening the app asks for its manifest twice at once, and Expo would make an id for each. One request makes
+# the id that both get. It is in the scope key, under which Expo Go keeps the app's data
+manifest='fetch("http://127.0.0.1:" + process.env.PORT, {
+    headers: { "expo-platform": "ios" },
+    signal: AbortSignal.timeout(30_000),
+}).then((answer) => process.exit(answer.ok ? 0 : 1))'
+if ! "$compose" --profile native exec -T native node -e "$manifest"; then
+    "$compose" --profile native logs --tail 50 native
+    echo "Metro is up, but could not make the app's manifest"
+    exit 1
+fi
+
+metro="$("$compose" --profile native port native "$("$compose" --profile native exec -T native printenv PORT)")"
+shop="$("$compose" --profile native exec -T native printenv EXPO_PUBLIC_SHOP_URL)"
+
+echo
+echo "Metro is ready. Open this address in Expo Go for SDK 58:"
+echo "    exp://$metro"
+echo "Or have a booted iPhone simulator that has Expo Go open it:"
+echo "    xcrun simctl openurl booted exp://$metro"
+echo "A simulator gets Expo Go from https://expo.dev/go"
+echo "Metro bundles the app the first time it is opened, which takes a while. make tail-log service=native shows its log"
+
+# Any answer will do, whatever the status
+if ! curl --silent --output /dev/null --max-time 5 "$shop/health"; then
+    echo
+    echo "The app asks the shop's server at $shop, where nothing answers. Run make start for it"
+fi

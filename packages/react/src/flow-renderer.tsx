@@ -25,7 +25,7 @@ function GuardedFlow() {
   const { error: errorFallback = FlowErrorFallback, loading: Loading } = fallbacks
   return (
     <FlowErrorBoundary
-      // A newer state may render; a predicted one keeps the revision
+      // A newer state may render
       resetKey={revision}
       onRetry={() => registry.reload(intentId)}
       fallback={errorFallback}

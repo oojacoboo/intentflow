@@ -47,3 +47,19 @@ export function ItemChoice({
     </div>
   )
 }
+
+export interface ItemChoicePartProps {
+  title: string
+  children: ReactNode
+}
+
+/** What else there is to choose about the item, with its name printed above it */
+export function ItemChoicePart({ title, children }: ItemChoicePartProps) {
+  return (
+    <div className="item-choice-part">
+      {/* For the eyes; the choices in it have a name of their own */}
+      <span aria-hidden="true">{title}</span>
+      {children}
+    </div>
+  )
+}

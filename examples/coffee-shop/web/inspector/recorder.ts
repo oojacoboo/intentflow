@@ -1,309 +1,288 @@
-import type { AbstractAgent } from '@ag-ui/client'
-import {
-  CLARIFY_EVENT,
-  CLIENT_MESSAGE_KEY,
-  clientMessageSchema,
-  FLOW_ACTIVITY_TYPE,
-  FLOW_ERROR_EVENT,
-  flowErrorPayloadSchema,
-  flowSnapshotSchema,
-  PENDING_EVENT_IDS_KEY,
-  SHOWN_REVISIONS_KEY,
-  toolName,
-  type FlowDefinition,
-  type FlowSnapshot,
-  type StateValue,
-} from '@intentflow/core'
+import type { FlowSnapshot, StateValue } from '@intentflow/core'
+import type { Decision } from '@intentflow/core/runtime'
 import type { FlowClient } from '@intentflow/react'
 
-export interface LogEntry {
+/** What a Flow was before the customer did something, and after it */
+export interface FlowChange {
+  instanceId: string
+  intentId: string
+  /** The state as text; absent for a Flow that opened */
+  before?: string
+  /** Absent for a Flow that closed */
+  after?: string
+}
+
+/** One request to the shop's API */
+export interface ApiRequest {
+  id: number
+  method: string
+  path: string
+  idempotencyKey?: string
+  /** The status of the answer, or that none came. Absent until then */
+  outcome?: number | 'lost'
+}
+
+/** One request to the model's endpoint, with the names of the tools that the model called in its answer */
+export interface ModelRequest {
+  id: number
+  calls: readonly string[]
+  outcome?: number | 'lost'
+}
+
+/** One thing that the customer did, or a component for them, and all that came of it */
+export interface Act {
   id: number
   /** Milliseconds since the epoch */
   at: number
-  direction: 'sent' | 'received' | 'predicted'
+  kind: 'message' | 'event' | 'opening' | 'closing'
+  /** What was written, the type of the event, or the intent */
   name: string
-  summary?: string
-  payload: unknown
+  /** Of the Flow that an event was sent to */
+  intentId?: string
+  /** The payload of an event, or the entities */
+  input?: unknown
+  /** Of the message, by which the client lists the tool calls */
+  messageId?: string
+  changes: readonly FlowChange[]
+  judgements: readonly Decision[]
+  modelRequests: readonly ModelRequest[]
+  apiRequests: readonly ApiRequest[]
+  isOver: boolean
 }
 
-/** What became of the last prompt */
-export interface PromptRecord {
-  text: string
-  /** The intent the matcher chose, with what it read from the prompt */
-  match?: { intentId: string; confidence?: number; entities: unknown }
-  /** What happened when it chose none, or when an agent answered */
-  answer?: string
-  /** Whether an agent answers, which chooses by calling tools */
-  isAgent?: boolean
-}
+type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
-export interface RecorderState {
+export type Recorder = ReturnType<typeof createRecorder>
+
+const maximumActs = 100
+
+/** Notes what the customer does and what comes of it, for the inspector; it changes nothing */
+export function createRecorder(fetch: Fetch) {
   /** Newest first */
-  log: readonly LogEntry[]
-  prompt?: PromptRecord
-  /** The last snapshot the server sent of each Flow */
-  received: ReadonlyMap<string, FlowSnapshot>
-}
-
-export interface Recorder {
-  getState: () => RecorderState
-  subscribe: (listener: () => void) => () => void
-  clear: () => void
-}
-
-type WireEvent = { type: string } & Record<string, unknown>
-type ForwardedProps = Record<string, unknown> | undefined
-
-const maximumEntries = 200
-
-/** Listens in on the agent and the client, for the inspector; it changes nothing */
-export function createRecorder({
-  agent,
-  client,
-  definitions,
-}: {
-  agent: AbstractAgent
-  client: FlowClient
-  definitions: readonly FlowDefinition[]
-}): Recorder {
-  const intentIds = new Map(definitions.map(({ intentId }) => [toolName(intentId), intentId]))
-  const predictions = new Map<string, string>()
+  let acts: readonly Act[] = []
   const listeners = new Set<() => void>()
   let lastId = 0
-  let wasAnswering = false
-  let state: RecorderState = { log: [], received: new Map() }
+  let known: readonly FlowSnapshot[] = []
 
-  function update(changes: Partial<RecorderState>): void {
-    state = { ...state, ...changes }
+  const nextId = () => {
+    lastId += 1
+    return lastId
+  }
+
+  function change(id: number | undefined, update: (act: Act) => Partial<Act>): void {
+    if (!acts.some((act) => act.id === id)) return
+    acts = acts.map((act) => (act.id === id ? { ...act, ...update(act) } : act))
     for (const listener of listeners) listener()
   }
 
-  function record(entry: Omit<LogEntry, 'id' | 'at'>): void {
-    lastId += 1
-    update({
-      log: [{ ...entry, id: lastId, at: Date.now() }, ...state.log].slice(0, maximumEntries),
-    })
+  function begin(act: Pick<Act, 'kind' | 'name' | 'intentId' | 'input'>): number {
+    const id = nextId()
+    const lists = { changes: [], judgements: [], modelRequests: [], apiRequests: [] }
+    acts = [{ ...act, ...lists, id, at: Date.now(), isOver: false }, ...acts].slice(0, maximumActs)
+    for (const listener of listeners) listener()
+    return id
   }
 
-  function updatePrompt(changes: Partial<PromptRecord>): void {
-    if (state.prompt) update({ prompt: { ...state.prompt, ...changes } })
+  /** What is under way and was begun last. A press beside an answer is over long before it */
+  const current = (kind?: Act['kind']): number | undefined =>
+    acts.find((act) => !act.isOver && (kind === undefined || act.kind === kind))?.id
+
+  /** Notes what has become of each Flow since the last look */
+  function noteChanges(flows: readonly FlowSnapshot[]): void {
+    const before = known
+    known = flows
+    if (before === flows) return
+    const changed = [...new Set([...before, ...flows].map(({ instanceId }) => instanceId))].flatMap(
+      (instanceId): FlowChange[] => {
+        const [was, is] = [findFlow(before, instanceId), findFlow(flows, instanceId)]
+        if (was?.revision === is?.revision) return []
+        const { intentId } = (is ?? was)!
+        return [
+          {
+            instanceId,
+            intentId,
+            ...(was && { before: stateText(was.state) }),
+            ...(is && { after: stateText(is.state) }),
+          },
+        ]
+      },
+    )
+    if (changed.length === 0) return
+    change(current(), ({ changes }) => ({ changes: changed.reduce(withChange, changes) }))
   }
 
-  function recordRequest(forwardedProps: ForwardedProps, text: string): void {
-    const { data: message } = clientMessageSchema.safeParse(forwardedProps?.[CLIENT_MESSAGE_KEY])
-    if (!message) {
-      const shownRevisions = forwardedProps?.[SHOWN_REVISIONS_KEY]
-      const pendingEventIds = forwardedProps?.[PENDING_EVENT_IDS_KEY]
-      record({
-        direction: 'sent',
-        name: 'prompt',
-        summary: text,
-        payload: {
-          text,
-          shownRevisions,
-          ...(pendingEventIds !== undefined && { pendingEventIds }),
-        },
-      })
-      update({ prompt: { text } })
-      return
-    }
-    const summaries = {
-      event: () => (message.type === 'event' ? message.event.type : undefined),
-      invoke: () => (message.type === 'invoke' ? message.intentId : undefined),
-      dismiss: () => (message.type === 'dismiss' ? titleOf(message.instanceId) : undefined),
-      sync: () => undefined,
-    }
-    const summary = summaries[message.type]()
-    record({ direction: 'sent', name: message.type, summary, payload: message })
-  }
-
-  function titleOf(instanceId: string): string | undefined {
-    return state.received.get(instanceId)?.intentId
-  }
-
-  /** One entry for each message, however many pieces it comes in and whatever comes between them */
-  function recordText(event: WireEvent): boolean {
-    if (event.type !== 'TEXT_MESSAGE_CONTENT') return false
-    const isStart = ({ payload }: LogEntry) => {
-      const { type, messageId } = payload as Partial<WireEvent>
-      return type === event.type && messageId === event['messageId']
-    }
-    const position = state.log.findIndex(isStart)
-    const entry = state.log[position]
-    if (!entry) return false
-    const written = entry.payload as WireEvent
-    const payload = { ...event, delta: `${String(written['delta'])}${String(event['delta'])}` }
-    update({ log: state.log.with(position, { ...entry, summary: payload.delta, payload }) })
-    return true
-  }
-
-  function recordEvent(event: WireEvent, isPrompt: boolean): void {
-    if (recordText(event)) return
-    record({ direction: 'received', name: event.type, summary: summarize(event), payload: event })
-    if (isPrompt) recordOutcome(event)
-    else recordSnapshot(event)
-  }
-
-  function recordSnapshot(event: WireEvent): FlowSnapshot | undefined {
-    if (event.type !== 'ACTIVITY_SNAPSHOT') return undefined
-    const { data: snapshot } = flowSnapshotSchema.safeParse(event['content'])
-    if (event['activityType'] !== FLOW_ACTIVITY_TYPE || !snapshot) return undefined
-    update({ received: new Map(state.received).set(snapshot.instanceId, snapshot) })
-    return snapshot
-  }
-
-  /** Notes what an event says about the prompt that is being answered */
-  function recordOutcome(event: WireEvent): void {
-    switch (event.type) {
-      case 'STEP_STARTED':
-        if (event['stepName'] === 'think') updatePrompt({ isAgent: true })
-        return
-      case 'ACTIVITY_SNAPSHOT': {
-        const snapshot = recordSnapshot(event)
-        if (snapshot && !state.prompt?.match) updatePrompt({ answer: `Acted on ${snapshot.title}` })
-        return
-      }
-      case 'TOOL_CALL_START': {
-        if (state.prompt?.isAgent) return
-        const name = String(event['toolCallName'])
-        updatePrompt({ match: { intentId: intentIds.get(name) ?? name, entities: {} } })
-        return
-      }
-      case 'TOOL_CALL_ARGS':
-        updateMatch({ entities: parse(event['delta']) })
-        return
-      case 'TOOL_CALL_RESULT': {
-        const { confidence } = parse(event['content']) as { confidence?: number }
-        updateMatch({ confidence })
-        return
-      }
-      case 'TEXT_MESSAGE_START':
-        if (!state.prompt?.answer) updatePrompt({ answer: 'Answered in words' })
-        return
-      case 'CUSTOM':
-        if (event['name'] === CLARIFY_EVENT) updatePrompt({ answer: 'Asked what was meant' })
+  /** Makes the request, and notes what became of it in the list that it belongs to */
+  async function follow(
+    list: 'apiRequests' | 'modelRequests',
+    actId: number | undefined,
+    request: ApiRequest | ModelRequest,
+    ...parameters: Parameters<Fetch>
+  ): Promise<Response> {
+    change(actId, (act) => ({ [list]: [...act[list], request] }))
+    const end = (outcome: ApiRequest['outcome']) =>
+      change(actId, (act) => ({
+        [list]: updated<{ id: number }>(act[list], request.id, { outcome }),
+      }))
+    try {
+      const response = await fetch(...parameters)
+      end(response.status)
+      return response
+    } catch (error) {
+      end('lost')
+      throw error
     }
   }
-
-  function updateMatch(changes: Partial<NonNullable<PromptRecord['match']>>): void {
-    const match = state.prompt?.match
-    if (match) updatePrompt({ match: { ...match, ...changes } })
-  }
-
-  /** Notes that an answer is over which said and did nothing. The server sends words even when it fails */
-  function recordSilence(): void {
-    const { isAnswering, errors } = client.getState()
-    const isOver = wasAnswering && !isAnswering
-    wasAnswering = isAnswering
-    if (!isOver || !state.prompt || state.prompt.match || state.prompt.answer) return
-    updatePrompt({
-      answer: errors[''] ? 'Broke off without an answer' : 'Stopped before an answer',
-    })
-  }
-
-  /** Notes a state that the client shows before the server has answered */
-  function recordPredictions(): void {
-    const { flows, pending } = client.getState()
-    for (const shown of flows) {
-      const { instanceId, intentId, context } = shown
-      const isShownEarly = isPredicted(shown, state.received.get(instanceId), pending)
-      const prediction = isShownEarly ? JSON.stringify([shown.state, context]) : undefined
-      if (prediction !== undefined && prediction !== predictions.get(instanceId)) {
-        record({
-          direction: 'predicted',
-          name: intentId,
-          summary: stateText(shown.state),
-          payload: { state: shown.state, context },
-        })
-      }
-      if (prediction === undefined) predictions.delete(instanceId)
-      else predictions.set(instanceId, prediction)
-    }
-  }
-
-  agent.subscribe({
-    onRunInitialized({ input }) {
-      const { content } = input.messages.findLast(({ role }) => role === 'user') ?? {}
-      recordRequest(input.forwardedProps, typeof content === 'string' ? content : '')
-    },
-    // A press runs beside an answer, so each event is told apart by the request it belongs to
-    onEvent({ event, input }) {
-      const forwardedProps: ForwardedProps = input.forwardedProps
-      recordEvent(event as unknown as WireEvent, forwardedProps?.[CLIENT_MESSAGE_KEY] === undefined)
-    },
-    onRunFailed({ error }) {
-      record({
-        direction: 'received',
-        name: 'Connection Error',
-        summary: error.message,
-        payload: { message: error.message },
-      })
-    },
-  })
-  client.subscribe(recordPredictions)
-  client.subscribe(recordSilence)
 
   return {
-    getState: () => state,
-    subscribe(listener) {
+    getState: () => acts,
+    subscribe: (listener: () => void) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    clear: () => update({ log: [] }),
+    clear: () => {
+      // What is still under way goes on being noted
+      acts = acts.filter(({ isOver }) => !isOver)
+      for (const listener of listeners) listener()
+    },
+
+    /** For the client of the shop's API */
+    fetchFromApi: (url: string, init: RequestInit): Promise<Response> => {
+      const idempotencyKey = new Headers(init.headers).get('idempotency-key')
+      const request: ApiRequest = {
+        id: nextId(),
+        method: init.method ?? 'GET',
+        path: new URL(url, 'http://localhost').pathname,
+        ...(idempotencyKey !== null && { idempotencyKey }),
+      }
+      return follow('apiRequests', current(), request, url, init)
+    },
+
+    /** For the agent */
+    fetchFromModel: async (url: string, init: RequestInit): Promise<Response> => {
+      const actId = current('message')
+      const id = nextId()
+      const response = await follow('modelRequests', actId, { id, calls: [] }, url, init)
+      void readCalls(response.clone(), (name) =>
+        change(actId, ({ modelRequests }) => ({
+          modelRequests: modelRequests.map((request) =>
+            request.id === id ? { ...request, calls: [...request.calls, name] } : request,
+          ),
+        })),
+      )
+      return response
+    },
+
+    /** For `onDecision` */
+    judge: (decision: Decision): void => {
+      change(current('message'), ({ judgements }) => ({ judgements: [...judgements, decision] }))
+    },
+
+    /** The same client, with what is done through it noted */
+    watch: (client: FlowClient): FlowClient => {
+      known = client.getState().flows
+      client.subscribe(() => noteChanges(client.getState().flows))
+
+      async function note<Answer>(
+        act: Parameters<typeof begin>[0],
+        run: () => Promise<Answer>,
+      ): Promise<Answer> {
+        const id = begin(act)
+        const work = run()
+        if (act.kind === 'message') {
+          const messageId = client.getState().messages.findLast(({ role }) => role === 'user')?.id
+          change(id, () => ({ messageId }))
+        }
+        try {
+          return await work
+        } finally {
+          change(id, () => ({ isOver: true }))
+        }
+      }
+      const intentOf = (instanceId: string) =>
+        findFlow(client.getState().flows, instanceId)?.intentId ?? instanceId
+
+      return {
+        ...client,
+        prompt: (text) => note({ kind: 'message', name: text }, () => client.prompt(text)),
+        invoke: (intentId, entities, options) =>
+          note({ kind: 'opening', name: intentId, input: entities }, () =>
+            client.invoke(intentId, entities, options),
+          ),
+        send(instanceId, event) {
+          const { type, ...payload } = typeof event === 'string' ? { type: event } : event
+          return note(
+            {
+              kind: 'event',
+              name: type,
+              intentId: intentOf(instanceId),
+              ...(Object.keys(payload).length > 0 && { input: payload }),
+            },
+            () => client.send(instanceId, event),
+          )
+        },
+        dismiss: (instanceId, reason) =>
+          note({ kind: 'closing', name: intentOf(instanceId) }, () =>
+            client.dismiss(instanceId, reason),
+          ),
+      }
+    },
   }
 }
 
-/** Whether what the client shows of a Flow is ahead of what the server last said */
-export function isPredicted(
-  shown: FlowSnapshot,
-  received: FlowSnapshot | undefined,
-  pending: Record<string, string[]>,
-): boolean {
-  return (
-    received !== undefined &&
-    Object.hasOwn(pending, shown.instanceId) &&
-    JSON.stringify([shown.state, shown.context]) !==
-      JSON.stringify([received.state, received.context])
-  )
+const findFlow = (flows: readonly FlowSnapshot[], instanceId: string): FlowSnapshot | undefined =>
+  flows.find((flow) => flow.instanceId === instanceId)
+
+const updated = <Item extends { id: number }>(
+  items: readonly Item[],
+  id: number,
+  changes: object,
+): Item[] => items.map((item) => (item.id === id ? { ...item, ...changes } : item))
+
+/** One entry for each Flow, however many steps it took */
+function withChange(changes: readonly FlowChange[], next: FlowChange): readonly FlowChange[] {
+  const position = changes.findIndex(({ instanceId }) => instanceId === next.instanceId)
+  const earlier = changes[position]
+  if (!earlier) return [...changes, next]
+  const { before: _before, ...rest } = next
+  const merged = { ...rest, ...(earlier.before !== undefined && { before: earlier.before }) }
+  const hasTrace = merged.before !== undefined || merged.after !== undefined
+  // One that opened and closed within the act has left nothing
+  return changes.flatMap((other) => (other === earlier ? (hasTrace ? [merged] : []) : [other]))
+}
+
+/** Reads the names of the tools that a model calls, from the events of its answer */
+async function readCalls(response: Response, onCall: (name: string) => void): Promise<void> {
+  if (!response.ok || !response.body) return
+  // Not through a TextDecoderStream, for which Firefox logs a warning about the page
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let rest = ''
+  try {
+    for (;;) {
+      // oxlint-disable-next-line no-await-in-loop -- one piece after the other
+      const { done, value } = await reader.read()
+      if (done) return
+      const lines = `${rest}${decoder.decode(value, { stream: true })}`.split('\n')
+      rest = lines.pop() ?? ''
+      for (const line of lines) {
+        const name = line.startsWith('data:') && nameOfCall(line.slice('data:'.length))
+        if (name) onCall(name)
+      }
+    }
+  } catch {
+    // The customer stopped the answer, or the connection broke
+  }
+}
+
+function nameOfCall(json: string): string | undefined {
+  try {
+    const event = JSON.parse(json) as { type?: string; toolCallName?: string }
+    return event.type === 'TOOL_CALL_START' ? event.toolCallName : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export function stateText(state: StateValue): string {
   return typeof state === 'string' ? state : JSON.stringify(state)
-}
-
-function summarize(event: WireEvent): string | undefined {
-  switch (event.type) {
-    case 'ACTIVITY_SNAPSHOT': {
-      const { data: snapshot } = flowSnapshotSchema.safeParse(event['content'])
-      if (!snapshot) return undefined
-      const { intentId, state, status, revision } = snapshot
-      return `${intentId}: ${status === 'dismissed' ? status : stateText(state)}, revision ${revision}`
-    }
-    case 'CUSTOM': {
-      const { data: error } = flowErrorPayloadSchema.safeParse(event['value'])
-      return event['name'] === FLOW_ERROR_EVENT ? error?.code : String(event['name'])
-    }
-    case 'STEP_STARTED':
-    case 'STEP_FINISHED':
-      return String(event['stepName'])
-    case 'TOOL_CALL_START':
-      return String(event['toolCallName'])
-    case 'TOOL_CALL_ARGS':
-    case 'TEXT_MESSAGE_CONTENT':
-      return String(event['delta'])
-    case 'TOOL_CALL_RESULT':
-      return String(event['content'])
-    case 'RUN_ERROR':
-      return String(event['message'])
-    default:
-      return undefined
-  }
-}
-
-function parse(json: unknown): unknown {
-  try {
-    return JSON.parse(String(json))
-  } catch {
-    return {}
-  }
 }

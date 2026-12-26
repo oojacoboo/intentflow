@@ -21,7 +21,6 @@ function openMenu({
   const client = createTestClient({
     flow: browseMenuFlow,
     props: { items: [...MENU], category: 'coffee', isForOrder, ordered: ordered ?? [] },
-    predict: true,
     ...(choice && { state: { value: 'configuring', context: { choice, ordered: ordered ?? [] } } }),
   })
   render(
@@ -33,7 +32,7 @@ function openMenu({
 }
 
 const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name })
-const mocha: ItemChoice = { itemId: 'mocha', size: 'medium', quantity: 1 }
+const mocha: ItemChoice = { itemId: 'mocha', size: 'medium', quantity: 1, extras: [] }
 
 test('shows one category at a time, with prices', async () => {
   openMenu()
@@ -85,14 +84,37 @@ test('an item in one size has its price, and no sizes to choose from', async () 
   expect(button('Add Item: $7.50')).toBeDefined()
 })
 
+test('extras are always open on a drink, and count in the price on the button', async () => {
+  openMenu({ isForOrder: true })
+  await userEvent.click(button('Choose Latte'))
+  const extras = within(screen.getByRole('group', { name: 'Latte Extras' }))
+  expect(extras.getAllByRole('button').map((option) => option.getAttribute('aria-label'))).toEqual([
+    'Honey, free',
+    'Sugar, free',
+    'Vanilla Syrup, free',
+    'Caramel Syrup, free',
+    'Oat Milk, $0.75 more',
+    'Extra Shot, $1.00 more',
+  ])
+  await userEvent.click(button('Large Latte, $5.25'))
+  expect(button('Add Item: $5.25')).toBeDefined()
+  await userEvent.click(button('Oat Milk, $0.75 more'))
+  await userEvent.click(button('Honey, free'))
+  expect(button('Oat Milk, $0.75 more').getAttribute('aria-pressed')).toBe('true')
+  expect(button('Add Item: $6.00')).toBeDefined()
+  await userEvent.click(button('Oat Milk, $0.75 more'))
+  expect(button('Add Item: $5.25')).toBeDefined()
+  expect(button('Honey, free').getAttribute('aria-pressed')).toBe('true')
+})
+
 test('one press on an item of a menu by itself orders it, however often it is clicked', async () => {
-  const client = openMenu({ choice: { ...mocha, size: 'large', quantity: 2 } })
+  const client = openMenu({ choice: { ...mocha, size: 'large', quantity: 2, extras: ['honey'] } })
   const invoke = vi.spyOn(client, 'invoke').mockResolvedValue()
   await userEvent.dblClick(button('Order This: $11.50'))
   await vi.waitFor(() => expect(invoke).toHaveBeenCalled())
-  const lines = [{ item: 'mocha', size: 'large', quantity: 2 }]
+  const lines = [{ item: 'mocha', size: 'large', quantity: 2, extras: ['honey'] }]
   expect(invoke.mock.calls).toEqual([['order.place', { lines }]])
-  expect(screen.getByText('× Mocha, large')).toBeDefined()
+  expect(screen.getByRole('listitem').textContent).toBe('2×\u00a0Mocha, largewith honey$11.50')
   expect(screen.queryByRole('button', { name: 'Back to Menu' })).toBeNull()
   expect(document.activeElement).toBe(await screen.findByRole('button', { name: /^Order This/ }))
 })
@@ -153,7 +175,7 @@ test('a menu or an item that opens by itself takes no focus', () => {
   expect(document.activeElement).toBe(document.body)
 })
 
-test('an item taken for an order stays up until the server closes the menu', async () => {
+test('an item taken for an order stays up until the menu closes', async () => {
   const client = openMenu({ isForOrder: true, choice: mocha })
   await userEvent.click(button('Add Item: $5.25'))
   expect(client.getState().flows[0]?.output).toEqual(mocha)

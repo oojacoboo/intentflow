@@ -3,7 +3,6 @@ import { act, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { StrictMode, useState } from 'react'
 import { expect, test } from 'vitest'
-import type { FlowTransport } from './client.ts'
 import { createFakeClient } from './fake-client.test.fixture.ts'
 import { FlowHost, type FlowHostContainerProps, type FlowHostProps } from './flow-host.tsx'
 import { createGate } from './gate.test.fixture.ts'
@@ -15,11 +14,11 @@ import { createClientRegistry } from './registry.ts'
 const InstanceId = () => <p>{useFlow().instanceId}</p>
 const registry = createClientRegistry({ 'order.place': InstanceId })
 
-function renderHost(snapshots: FlowSnapshot[], props?: FlowHostProps, transport?: FlowTransport) {
-  const connected = createFakeClient(snapshots, transport)
+function renderHost(snapshots: FlowSnapshot[], props?: FlowHostProps) {
+  const connected = createFakeClient(snapshots)
   render(
     <StrictMode>
-      <IntentFlowProvider client={connected.client} registry={registry} syncOnMount={false}>
+      <IntentFlowProvider client={connected.client} registry={registry}>
         <FlowHost {...props} />
       </IntentFlowProvider>
     </StrictMode>,
@@ -32,21 +31,19 @@ const flow = (instanceId: string, changes?: Partial<FlowSnapshot>) =>
 
 const renderedIds = () => screen.queryAllByText(/^flow-/).map(({ textContent }) => textContent)
 
-test('renders Flows in arrival order, whatever changes later', () => {
-  const { receive } = renderHost([flow('flow-b'), flow('flow-a')])
+test('renders Flows in the order of the feed, whatever changes later', () => {
+  const { put } = renderHost([flow('flow-b'), flow('flow-a')])
   expect(renderedIds()).toEqual(['flow-b', 'flow-a'])
   act(() => {
-    receive({ type: 'flow', snapshot: flow('flow-c') })
-    receive({ type: 'flow', snapshot: flow('flow-b', { revision: 2 }) })
+    put(flow('flow-c'))
+    put(flow('flow-b', { revision: 2 }))
   })
   expect(renderedIds()).toEqual(['flow-b', 'flow-a', 'flow-c'])
-  act(() =>
-    receive({ type: 'flow', snapshot: flow('flow-a', { revision: 2, status: 'dismissed' }) }),
-  )
+  act(() => put(flow('flow-a', { revision: 2, status: 'dismissed' })))
   expect(renderedIds()).toEqual(['flow-b', 'flow-c'])
 })
 
-test('renders a child after its parent, also when it arrived first', () => {
+test('renders a child after its parent, also when it stands before it', () => {
   renderHost([
     flow('flow-grandchild', { parentInstanceId: 'flow-child' }),
     flow('flow-child', { parentInstanceId: 'flow-parent' }),
@@ -95,23 +92,23 @@ function Dialog(props: FlowHostContainerProps) {
   )
 }
 
-test('gives the container what it needs, and a promise that waits for the server', async () => {
+test('gives the container what it needs, and a promise that waits until the Flow has closed', async () => {
   const answer = createGate()
-  const { requests } = renderHost(
+  const { client } = renderHost(
     [
       flow('flow-1', { displayMode: 'sheet' }),
       flow('flow-2', { title: 'Fixed', dismissable: false }),
     ],
     { container: Dialog },
-    () => answer.opened,
   )
+  client.dismiss.mockReturnValue(answer.opened)
   const dialog = screen.getByRole('region', { name: 'Place Order' })
   expect(dialog.dataset.instance).toBe('flow-1')
   expect(dialog.textContent).toBe('sheetCloseflow-1')
   expect(screen.getByRole('region', { name: 'Fixed' }).textContent).toBe('inlineflow-2')
 
   await userEvent.click(screen.getByRole('button', { name: 'Close' }))
-  expect(requests.mock.calls[0]?.[0]).toMatchObject({ type: 'dismiss', instanceId: 'flow-1' })
+  expect(client.dismiss.mock.calls[0]?.[0]).toBe('flow-1')
   expect(dialog.getAttribute('aria-busy')).toBe('true')
   await act(async () => answer.open())
   expect(dialog.getAttribute('aria-busy')).toBe('false')

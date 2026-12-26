@@ -1,15 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import {
   clarifyPayloadSchema,
-  clientMessageSchema,
   createToolNameMap,
   flowErrorPayloadSchema,
   flowSnapshotSchema,
-  pendingEventIdsSchema,
-  shownRevisionsSchema,
   toolName,
   type ClarifyPayload,
-  type ClientMessage,
   type FlowErrorPayload,
   type FlowSnapshot,
 } from './index.ts'
@@ -41,7 +37,6 @@ const fullSnapshot: FlowSnapshot = {
   parentInstanceId: 'flow-0',
   followUp: { intentId: 'order.track', label: 'Track Order', entities: { orderId: 'order-1' } },
   dismissReason: 'completed',
-  ackEventIds: ['event-1'],
 }
 
 const errorPayload: FlowErrorPayload = {
@@ -49,7 +44,6 @@ const errorPayload: FlowErrorPayload = {
   category: 'external',
   message: 'The card was declined',
   instanceId: 'flow-1',
-  eventId: 'event-1',
   details: { issues: [] },
   recoverable: true,
   retryAfter: 5,
@@ -62,6 +56,7 @@ const clarify: ClarifyPayload = {
   options: [
     { label: 'Large', text: 'a large one' },
     { label: 'Track', intentId: 'order.track' },
+    { label: 'Two Lattes', intentId: 'order.place', entities: { quantity: 2 }, replaces: 'flow-1' },
   ],
 }
 
@@ -71,6 +66,16 @@ describe('flowSnapshotSchema', () => {
     ['a full snapshot', fullSnapshot],
   ])('accepts %s', (_name, value) => {
     expect(flowSnapshotSchema.parse(value)).toEqual(value)
+  })
+
+  test('reads a snapshot without collapseOn, and each of its values', () => {
+    expect(flowSnapshotSchema.parse(snapshot)).not.toHaveProperty('collapseOn')
+    for (const collapseOn of ['same-flow', 'any-flow', 'never'] as const) {
+      expect(flowSnapshotSchema.parse({ ...snapshot, collapseOn })).toEqual({
+        ...snapshot,
+        collapseOn,
+      })
+    }
   })
 
   test('keeps fields it does not know', () => {
@@ -95,101 +100,11 @@ describe('flowSnapshotSchema', () => {
     ['props that are a list', { props: [] }],
     ['a context that is null', { context: null }],
     ['an unknown display mode', { displayMode: 'popup' }],
+    ['an unknown collapseOn', { collapseOn: 'always' }],
     ['a date that is not ISO', { updatedAt: 'yesterday' }],
   ])('refuses %s', (_name, change) => {
     expect(flowSnapshotSchema.safeParse({ ...snapshot, ...change }).success).toBe(false)
   })
-})
-
-describe('clientMessageSchema', () => {
-  const messages: ClientMessage[] = [
-    {
-      type: 'event',
-      eventId: 'event-1',
-      instanceId: 'flow-1',
-      event: { type: 'SELECT_PAYMENT', id: 'visa' },
-    },
-    {
-      type: 'event',
-      eventId: 'event-1',
-      instanceId: 'flow-1',
-      event: { type: 'CONFIRM' },
-      expectedRevision: 3,
-    },
-    {
-      type: 'event',
-      eventId: 'event-3',
-      instanceId: 'flow-1',
-      event: { type: 'CONFIRM' },
-      expectedRevision: 3,
-      pendingEventIds: ['event-1', 'event-2'],
-    },
-    { type: 'dismiss', eventId: 'event-1', instanceId: 'flow-1' },
-    {
-      type: 'dismiss',
-      eventId: 'event-2',
-      instanceId: 'flow-1',
-      expectedRevision: 3,
-      pendingEventIds: ['event-1'],
-    },
-    { type: 'dismiss', eventId: 'event-1', instanceId: 'flow-1', reason: 'navigation' },
-    { type: 'invoke', eventId: 'event-1', intentId: 'order.place' },
-    {
-      type: 'invoke',
-      eventId: 'event-1',
-      intentId: 'order.place',
-      entities: { size: 'large' },
-      displayMode: 'sheet',
-    },
-    { type: 'sync' },
-  ]
-
-  test.each(messages)('accepts $type, and keeps fields it does not know', (message) => {
-    expect(clientMessageSchema.parse(message)).toEqual(message)
-    expect(clientMessageSchema.parse({ ...message, added: true })).toEqual({
-      ...message,
-      added: true,
-    })
-  })
-
-  test.each([
-    ['nothing', undefined],
-    ['text', 'sync'],
-    ['an unknown type', { type: 'patch' }],
-    ['an event without an eventId', { type: 'event', instanceId: 'a', event: { type: 'A' } }],
-    ['an event given by name', { type: 'event', eventId: 'e', instanceId: 'a', event: 'A' }],
-    ['an event without a type', { type: 'event', eventId: 'e', instanceId: 'a', event: {} }],
-    [
-      'a revision that is no whole number',
-      { type: 'event', eventId: 'e', instanceId: 'a', event: { type: 'A' }, expectedRevision: 1.5 },
-    ],
-    [
-      'pending events that are no ids',
-      { type: 'dismiss', eventId: 'e', instanceId: 'a', pendingEventIds: [1] },
-    ],
-    ['an unknown reason', { type: 'dismiss', eventId: 'e', instanceId: 'a', reason: 'bored' }],
-    ['an invoke without an intentId', { type: 'invoke', eventId: 'e' }],
-    ['entities that are a list', { type: 'invoke', eventId: 'e', intentId: 'a.b', entities: [] }],
-  ])('refuses %s', (_name, message) => {
-    expect(clientMessageSchema.safeParse(message).success).toBe(false)
-  })
-})
-
-test('shownRevisionsSchema takes a revision for each instance', () => {
-  expect(shownRevisionsSchema.parse({ 'flow-1': 3, 'flow-2': 0 })).toEqual({
-    'flow-1': 3,
-    'flow-2': 0,
-  })
-  for (const wrong of [undefined, [3], { 'flow-1': '3' }, { 'flow-1': -1 }]) {
-    expect(shownRevisionsSchema.safeParse(wrong).success).toBe(false)
-  }
-})
-
-test('pendingEventIdsSchema takes the ids of events', () => {
-  expect(pendingEventIdsSchema.parse(['event-1', 'event-2'])).toEqual(['event-1', 'event-2'])
-  for (const wrong of [undefined, 'event-1', [1], ['']]) {
-    expect(pendingEventIdsSchema.safeParse(wrong).success).toBe(false)
-  }
 })
 
 describe('flowErrorPayloadSchema', () => {
@@ -216,8 +131,13 @@ describe('clarifyPayloadSchema', () => {
     expect(clarifyPayloadSchema.parse({ message: 'What?' })).toEqual({ message: 'What?' })
   })
 
-  test('refuses an option without a label, and a missing message', () => {
-    expect(clarifyPayloadSchema.safeParse({ message: 'What?', options: [{}] }).success).toBe(false)
+  test('refuses an option without a label or with a wrong `replaces`, and a missing message', () => {
+    const options = [{}, { label: 'Tea', replaces: 1 }, { label: 'Tea', replaces: '' }]
+    for (const option of options) {
+      expect(clarifyPayloadSchema.safeParse({ message: 'What?', options: [option] }).success).toBe(
+        false,
+      )
+    }
     expect(clarifyPayloadSchema.safeParse({ options: [] }).success).toBe(false)
   })
 })

@@ -1,4 +1,5 @@
-import { expect, picture, test } from './coffee-shop.ts'
+import type { OrderStatus } from '../shop/order.ts'
+import { expect, picture, test, type CoffeeShop } from './coffee-shop.ts'
 
 /** What a visitor sets as the font sizes of the browser, twice the usual ones */
 const sizes = { standard: 32, fixed: 26 }
@@ -21,25 +22,58 @@ test.skip(
   'Playwright cannot set the font size of WebKit',
 )
 
-for (const width of [390, 1280]) {
+/** Shows the page with text at twice the size, and returns what looks at it in one of its states */
+async function enlarge({ page }: CoffeeShop, width: number) {
+  await page.setViewportSize({ width, height: 844 })
+  if (page.context().browser()?.browserType().name() === 'chromium') {
+    const browser = await page.context().newCDPSession(page)
+    await browser.send('Page.setFontSizes', { fontSizes: sizes })
+  }
+  await page.reload()
+  return async (state: string) => {
+    await page.evaluate(() => document.fonts.ready)
+    await page.screenshot({ path: picture(`large-text/${width}-${state}`) })
+    expect.soft(await page.evaluate(misplacedTexts), state).toEqual([])
+  }
+}
+
+for (const width of [320, 390, 1280]) {
+  test(`every state of a tracked order fits with text at twice the size, ${width} pixels wide`, async ({
+    shop,
+    page,
+  }) => {
+    const check = await enlarge(shop, width)
+    let status: OrderStatus = 'received'
+    // The shop takes minutes to get this far
+    await page.route('**/api/orders/*', async (route) => {
+      const order = (await (await route.fetch()).json()) as object
+      await route.fulfill({ json: { ...order, status } })
+    })
+    const tracking = await shop.track(await shop.order())
+    const names = { preparing: 'Preparing', ready: 'Ready', picked_up: 'Picked Up' } as const
+    await check('tracker-received')
+    for (const [next, name] of Object.entries(names)) {
+      status = next as OrderStatus
+      // oxlint-disable-next-line no-await-in-loop -- one state after the other
+      await tracking.getByRole('button', { name: 'Refresh' }).click()
+      // oxlint-disable-next-line no-await-in-loop
+      await expect(tracking.getByRole('heading', { name })).toBeVisible()
+      // oxlint-disable-next-line no-await-in-loop
+      await check(`tracker-${next}`)
+    }
+    status = 'cancelled'
+    await shop.say('Where is my order?')
+    await expect(shop.flow('Track Order').getByRole('heading', { name: 'Cancelled' })).toBeVisible()
+    await check('tracker-cancelled')
+  })
+}
+
+for (const width of [320, 390, 1280]) {
   test(`with text at twice the size nothing overlaps or leaves its box, ${width} pixels wide`, async ({
     shop,
     page,
-    browserName,
   }) => {
-    await page.setViewportSize({ width, height: 844 })
-    if (browserName === 'chromium') {
-      const browser = await page.context().newCDPSession(page)
-      await browser.send('Page.setFontSizes', { fontSizes: sizes })
-    }
-    await page.reload()
-    const check = async (state: string) => {
-      await page.evaluate(() => document.fonts.ready)
-      await page.screenshot({
-        path: picture(`large-text/${width}-${state}`),
-      })
-      expect.soft(await page.evaluate(misplacedTexts), state).toEqual([])
-    }
+    const check = await enlarge(shop, width)
     await check('1-start')
     await shop.say('Show me the menu')
     await expect(shop.flow('Menu')).toBeVisible()
@@ -52,6 +86,10 @@ for (const width of [390, 1280]) {
     const order = shop.flow('Place Order')
     await expect(order).toBeVisible()
     await check('3-order')
+    await order.getByRole('button', { name: 'Latte Extras: None' }).click()
+    await order.getByRole('button', { name: 'Vanilla Syrup, free' }).click()
+    await order.getByRole('button', { name: 'Oat Milk, $0.75 more' }).click()
+    await check('3-extras')
     await order.getByRole('button', { name: 'Add Item' }).click()
     const menu = shop.overlay('Menu')
     await menu.getByRole('button', { name: 'Choose Cappuccino' }).click()
@@ -68,6 +106,14 @@ for (const width of [390, 1280]) {
     await tracking.getByRole('button', { name: 'Cancel Order' }).click()
     await expect(shop.overlay('Cancel Order')).toBeVisible()
     await check('6-cancel')
+    await page.keyboard.press('Escape')
+    await shop.say('Order a mocha')
+    await expect(shop.strip(/Was Placed/)).toBeVisible()
+    await shop.strip(/Was Placed/).scrollIntoViewIfNeeded()
+    await check('7-strip')
+    await shop.say('a chai with cinnamon')
+    await expect(shop.conversation.getByRole('list', { name: 'Choices' })).toBeVisible()
+    await check('8-question')
   })
 }
 
@@ -86,8 +132,14 @@ function misplacedTexts(): string[] {
       if (text === '' || !isSeen) continue
       const range = document.createRange()
       range.selectNodeContents(walker.currentNode)
-      const rects = [...range.getClientRects()].filter(({ width }) => width > 0)
-      const box = parent.closest('button, .white-box, li, dl > div, .masthead > div') ?? region
+      // The rows that a strip leaves out are cut off below it
+      const { bottom } = parent.getBoundingClientRect()
+      const isCut = getComputedStyle(parent).overflowY === 'hidden'
+      const rects = [...range.getClientRects()].filter(
+        ({ width, top }) => width > 0 && !(isCut && top >= bottom - tolerance),
+      )
+      const box =
+        parent.closest('button, .white-box, li, dl > div, .masthead > div, .card') ?? region
       const { left, right } = box.getBoundingClientRect()
       // A tilted word reaches further than its letters
       const slack = parent.closest('.handwriting') ? 3 * tolerance : tolerance

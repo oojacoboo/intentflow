@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { FlowError } from '@intentflow/core'
-import type { AgentTurn, FlowAgent } from '@intentflow/server'
+import type { ModelAgent, ModelStep, StepMessage } from '@intentflow/server'
 import { setUpProgram } from '../../setup/program-setup.ts'
 import {
   programEnvironment,
@@ -18,16 +18,18 @@ import {
   isConfined,
   mcpConfiguration,
   readLine,
-  readRefusal,
   serverName,
   type ProgramOutput,
 } from './claude-code.ts'
+import type { ConnectToShop } from '../session.ts'
+import { findUsualOrder, usualOrderTool } from '../usual-order.ts'
 import type { ProgramRuns } from './runs.ts'
 
 export interface ProgramAgentOptions {
+  connect: ConnectToShop
   runs: ProgramRuns
-  /** The shop's MCP endpoint, as the program reaches it */
-  mcpUrl: string
+  /** Where the program gets its tools, as it reaches it */
+  toolsUrl: string
   /** Defaults to the one the program chooses */
   model?: string
   places?: ProgramPlaces
@@ -41,9 +43,9 @@ const twoMinutes = 2 * 60 * 1000
 const patienceMs = 2000
 const maximumErrorLength = 2000
 
-const refuse = (message: string, cause?: string) =>
+const refuse = (message: string, cause?: string | Error) =>
   new FlowError('SERVICE_UNAVAILABLE', message, {
-    ...(cause !== undefined && { cause: new Error(cause) }),
+    ...(cause !== undefined && { cause: typeof cause === 'string' ? new Error(cause) : cause }),
   })
 
 const notInstalled = () =>
@@ -59,34 +61,36 @@ process.on('exit', () => {
 /**
  * Answers with Claude Code, signed in with the developer's own subscription
  *
- * Experimental, and for the developer's own use on their computer. Each message starts the program anew,
- * which reaches the customer's Flows through the shop's MCP endpoint. An event with consequences needs the
- * user there, whom this program cannot ask, so the customer presses that button on the page.
+ * Experimental, and for the developer's own use on their computer. The program runs its own loop, and the
+ * Flows are in the page. So the first call of a tool of the page ends the run, and the next request, which
+ * brings the result, starts the program anew.
  */
 export function programAgent({
+  connect,
   runs,
-  mcpUrl,
+  toolsUrl,
   model,
   places = programPlaces,
   timeLimitMs = twoMinutes,
   maximumPrograms = 2,
-}: ProgramAgentOptions): FlowAgent {
+}: ProgramAgentOptions): ModelAgent {
   const setup = setUpProgram(program, places)
   let programCount = 0
 
-  async function answer(turn: AgentTurn): Promise<void> {
+  async function answer(step: ModelStep): Promise<void> {
     if (!(await setup.isInstalled())) throw notInstalled()
-    const { session, threadId } = turn
+    const { session, tools } = step
+    const shop = connect(session)
     const timeLimit = AbortSignal.timeout(timeLimitMs)
-    const signal = AbortSignal.any([turn.signal, timeLimit])
-    const run = runs.start({ session, threadId })
+    const signal = AbortSignal.any([step.signal, timeLimit])
+    const run = runs.start({ tools, findUsualOrder: () => findUsualOrder(shop, { signal }) })
     const folder = await mkdtemp(join(tmpdir(), 'coffee-shop-'))
     try {
       // Beside the working folder, which stays empty
       const configurationFile = join(folder, 'mcp.json')
       const workingFolder = join(folder, 'work')
       await mkdir(workingFolder)
-      await writeFile(configurationFile, mcpConfiguration(mcpUrl, run.token), { mode: 0o600 })
+      await writeFile(configurationFile, mcpConfiguration(toolsUrl, run.token), { mode: 0o600 })
       if (signal.aborted) return
       const child = spawn(
         join(places.programs, 'bin', program.binary),
@@ -97,8 +101,8 @@ export function programAgent({
           stdio: 'pipe',
         },
       )
-      const outcome = await converse(child, turn, signal)
-      if (turn.signal.aborted) return
+      const outcome = await converse(child, step, signal)
+      if (step.signal.aborted || outcome.hasCalledPage) return
       if (timeLimit.aborted) {
         throw new FlowError('TIMEOUT', 'This took too long. Please try again.', {
           cause: new Error(`${program.title} did not finish within ${timeLimitMs} ms`),
@@ -125,10 +129,7 @@ export function programAgent({
   }
 
   return {
-    // The MCP server lets no program send these without a yes that this one cannot ask for
-    consequentialEvents: 'never',
-
-    async run(turn) {
+    async run(step) {
       if (programCount >= maximumPrograms) {
         throw new FlowError(
           'RATE_LIMITED',
@@ -137,7 +138,7 @@ export function programAgent({
       }
       programCount += 1
       try {
-        await answer(turn)
+        await answer(step)
       } finally {
         programCount -= 1
       }
@@ -146,6 +147,8 @@ export function programAgent({
 }
 
 interface Outcome {
+  /** Whether a call went to the page, which ends the run */
+  hasCalledPage: boolean
   end?: Extract<ProgramOutput, { type: 'end' }>
   isSignedOut: boolean
   code: number | null
@@ -155,10 +158,11 @@ interface Outcome {
 /** Hands the program the message, passes on what it says, and returns once it has ended */
 async function converse(
   child: ReturnType<typeof spawn> & { stdin: NodeJS.WritableStream; stdout: NodeJS.ReadableStream },
-  turn: AgentTurn,
+  step: ModelStep,
   signal: AbortSignal,
 ): Promise<Outcome> {
-  const outcome: Outcome = { isSignedOut: false, code: null, errors: '' }
+  const outcome: Outcome = { hasCalledPage: false, isSignedOut: false, code: null, errors: '' }
+  /** Its own calls that have no result yet, by their id */
   const calls = new Map<string, (output: Extract<ProgramOutput, { type: 'result' }>) => void>()
   let hasSpoken = false
   let failure: Error | undefined
@@ -188,6 +192,25 @@ async function converse(
     stop()
   }
 
+  /** The program has the result already, and goes on by itself */
+  function showOwnCall({ id, name, input }: Extract<ProgramOutput, { type: 'call' }>): void {
+    const result = new Promise((resolve, reject) => {
+      calls.set(id, ({ text, isError }) => {
+        if (isError) {
+          reject(new FlowError('SERVICE_UNAVAILABLE', text))
+          return
+        }
+        try {
+          resolve(JSON.parse(text))
+        } catch (cause) {
+          // The program words a result as it likes, and shortens a long one
+          reject(refuse('The usual order could not be read.', cause as Error))
+        }
+      })
+    })
+    step.runTool(name, input, () => result).catch(() => {})
+  }
+
   function pass(output: ProgramOutput): void {
     switch (output.type) {
       case 'start': {
@@ -207,22 +230,17 @@ async function converse(
       }
       case 'text':
         hasSpoken ||= output.text.trim() !== ''
-        turn.write(output.text)
+        step.write(output.text)
         return
       case 'call':
-        turn
-          .runTool(
-            output.name,
-            output.input,
-            () =>
-              new Promise((resolve, reject) => {
-                calls.set(output.id, ({ text, isError }) =>
-                  isError ? reject(readRefusal(text)) : resolve(text),
-                )
-              }),
-          )
-          // The program has read it too, and goes on by itself
-          .catch(() => {})
+        if (step.tools.some(({ name }) => name === output.name)) {
+          step.call(output.name, output.input)
+          outcome.hasCalledPage = true
+          // It would go on without the result. What it called besides, it calls again when it has read this one
+          stop()
+        } else if (output.name === usualOrderTool.name) {
+          showOwnCall(output)
+        }
         return
       case 'result':
         calls.get(output.id)?.(output)
@@ -233,7 +251,7 @@ async function converse(
         return
       case 'end':
         outcome.end = output
-        if (!hasSpoken && output.failure === undefined) turn.write(output.text)
+        if (!hasSpoken && output.failure === undefined) step.write(output.text)
         return
       default:
         output satisfies never
@@ -242,21 +260,18 @@ async function converse(
 
   const lines = createInterface({ input: child.stdout })
   lines.on('line', (line) => {
-    if (!isStopping) for (const output of readLine(line)) pass(output)
+    for (const output of readLine(line)) if (!isStopping) pass(output)
   })
   child.stderr?.setEncoding('utf8').on('data', (text: string) => {
     outcome.errors = (outcome.errors + text).slice(-maximumErrorLength)
   })
   // One that ends early closes its input, and says why in its output
   child.stdin.on('error', () => {})
-  child.stdin.end(promptFor(turn))
+  child.stdin.end(promptFor(step))
 
   outcome.code = await ended
   clearTimeout(force)
   signal.removeEventListener('abort', stop)
-  for (const [id, finish] of calls) {
-    finish({ type: 'result', id, text: 'It was not finished.', isError: true })
-  }
   if (failure) throw failure
   return outcome
 }
@@ -266,13 +281,35 @@ async function converse(
  *
  * Claude Code reads a file into the prompt where it finds `@` and its path, so no `@` is left.
  */
-export function promptFor({
-  text,
-  messages,
-  flows,
-}: Pick<AgentTurn, 'text' | 'messages' | 'flows'>) {
-  return JSON.stringify({ earlier: messages, screens: flows, message: text }).replaceAll(
-    '@',
-    String.raw`\u0040`,
+export function promptFor({ messages, flows }: Pick<ModelStep, 'messages' | 'flows'>): string {
+  const position = messages.findLastIndex(({ role }) => role === 'user')
+  const asked = messages[position]
+  const input = {
+    earlier: messages.slice(0, position),
+    screens: flows,
+    message: asked?.role === 'user' ? asked.content : '',
+    steps: stepsOf(messages.slice(position + 1)),
+  }
+  return JSON.stringify(input).replaceAll('@', String.raw`\u0040`)
+}
+
+/** What was said and called for the message so far, each call with its result */
+function stepsOf(messages: readonly StepMessage[]) {
+  const results = new Map(
+    messages.flatMap((message) =>
+      message.role === 'tool' ? [[message.toolCallId, message.result] as const] : [],
+    ),
   )
+  return messages.flatMap((message) => {
+    if (message.role !== 'assistant') return []
+    const { content, toolCalls = [] } = message
+    return [
+      ...(content === '' ? [] : [{ said: content }]),
+      ...toolCalls.map(({ id, name, input }) => ({
+        tool: name,
+        input,
+        result: results.get(id),
+      })),
+    ]
+  })
 }

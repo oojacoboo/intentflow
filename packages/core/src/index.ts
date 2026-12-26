@@ -38,27 +38,18 @@ export {
 export type { ChildFlow, MachineState, ResolvedStateMeta, StateValue } from './machine.ts'
 
 export {
-  CLARIFY_EVENT,
-  CLIENT_MESSAGE_KEY,
   clarifyPayloadSchema,
-  clientMessageSchema,
   createToolNameMap,
   DISPLAY_MODES,
-  FLOW_ACTIVITY_TYPE,
-  FLOW_ERROR_EVENT,
   flowErrorPayloadSchema,
   flowSnapshotSchema,
-  PENDING_EVENT_IDS_KEY,
-  pendingEventIdsSchema,
-  SHOWN_REVISIONS_KEY,
-  shownRevisionsSchema,
   SNAPSHOT_VERSION,
   toolName,
 } from './protocol.ts'
 export type {
   ClarifyOption,
   ClarifyPayload,
-  ClientMessage,
+  CollapseOn,
   DismissReason,
   DismissRequestReason,
   DisplayMode,
@@ -66,7 +57,6 @@ export type {
   FlowSnapshot,
   FollowUp,
   RecoveryAction,
-  SeenInstance,
 } from './protocol.ts'
 
 export { ERROR_CODES, errorStatus, FlowDefinitionError, FlowError } from './errors.ts'

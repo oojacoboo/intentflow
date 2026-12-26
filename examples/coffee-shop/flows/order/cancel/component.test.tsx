@@ -10,9 +10,9 @@ import { cancelOrderFlow, type CancelOrderFlow } from './definition.ts'
 function openQuestion(CONFIRM: TestHandlers<CancelOrderFlow>['CONFIRM']) {
   const client = createTestClient({
     flow: cancelOrderFlow,
+    session: { userId: 'alex' },
     props: { order: orderWith('received') },
     handlers: { CONFIRM },
-    predict: true,
   })
   render(
     <FlowTestProvider client={client}>

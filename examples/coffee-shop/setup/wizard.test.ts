@@ -57,6 +57,17 @@ describe('askSettings', () => {
     expect(prompts.select).toHaveBeenCalledOnce()
   })
 
+  it('says that keywords are matched in the page', async () => {
+    choose('browser', 'keywords')
+    await askSettings(readSettings(''))
+    const { options } = vi.mocked(prompts.select).mock.calls[1]![0]
+    expect(options).toContainEqual({
+      value: 'keywords',
+      label: 'No Model, Keywords Only',
+      hint: 'matched in the page, without a model; no account needed',
+    })
+  })
+
   it.each([
     '',
     'INTENTFLOW_USE=mcp',

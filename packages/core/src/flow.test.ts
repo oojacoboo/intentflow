@@ -57,6 +57,7 @@ describe('defineFlow', () => {
       description: 'Edits a note',
       displayMode: 'inline',
       dismissable: true,
+      collapseOn: 'same-flow',
     })
     expect(Object.keys(flow.events)).toEqual([])
     expect(z.safeParse(flow.entities, {}).success).toBe(true)
@@ -128,6 +129,20 @@ describe('defineFlow', () => {
     expect(definitionError({ meta })).toMatchObject({
       path: 'meta.displayMode',
       message: expect.stringContaining('inline, modal, fullscreen, sheet'),
+    })
+  })
+
+  test('a Flow that says nothing collapses on a newer one of the same Flow', () => {
+    expect(define().meta.collapseOn).toBe('same-flow')
+    const meta = { title: 'T', description: 'D', collapseOn: 'never' }
+    expect(define({ meta }).meta.collapseOn).toBe('never')
+  })
+
+  test('refuses a collapseOn it does not know', () => {
+    const meta = { title: 'T', description: 'D', collapseOn: 'same_flow' }
+    expect(definitionError({ meta })).toMatchObject({
+      path: 'meta.collapseOn',
+      message: expect.stringContaining('must be one of same-flow, any-flow, never'),
     })
   })
 

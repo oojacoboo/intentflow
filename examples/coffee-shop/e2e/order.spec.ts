@@ -21,8 +21,10 @@ test(
     await expect(order.getByRole('list', { name: 'Items' }).getByRole('listitem')).toHaveCount(2)
 
     await order.getByRole('button', { name: 'Gift Card' }).click()
+    const release = await shop.holdRequests()
     await order.getByRole('button', { name: 'Place Order: $9.00' }).click()
     await expect(order.getByRole('button', { name: 'Placing Order' })).toBeVisible()
+    release()
     await expect(order.getByRole('heading', { name: /^Order \d+ Was Placed$/ })).toBeVisible()
     await expect(order.getByText(/Paid with Gift Card/)).toBeVisible()
 
@@ -53,6 +55,7 @@ test('a declined payment is explained and can be tried again', async ({ shop }) 
   await order.getByRole('button', { name: /^Mastercard/ }).click()
   await order.getByRole('button', { name: /^Place Order/ }).click()
   await expect(order.getByRole('alert')).toContainText(/declined/i)
+  await shop.expectProblem(/\/api\/orders: 402$/)
 
   await order.getByRole('button', { name: /^Visa/ }).click()
   await order.getByRole('button', { name: /^Try Again/ }).click()
@@ -255,13 +258,17 @@ test('a double click on Remove takes one line off', async ({ shop, page }) => {
   await expect(order.getByRole('button', { name: 'Remove Mocha' })).toBeVisible()
 })
 
-test('one prompt can hold a whole order, and tells what the shop does not have', async ({
+test('one prompt can hold a whole order, and nothing opens before a question is answered', async ({
   shop,
 }) => {
   await shop.say('a large latte, two croissants and a frappe')
+  const choices = shop.conversation.getByRole('list', { name: 'Choices' })
+  await expect(choices).toBeVisible()
+  await expect(shop.conversation.getByText(/“frappe”|"frappe"/).last()).toBeVisible()
+  await expect(shop.conversation.getByRole('article')).toHaveCount(0)
+  await choices.getByRole('button').first().click()
   const order = shop.flow('Place Order')
   await expect(order.getByRole('list', { name: 'Items' }).getByRole('listitem')).toHaveCount(2)
-  await expect(order.getByText('I could not find “frappe” on the menu.')).toBeVisible()
   await shop.say('add a mocha')
   await expect(order.getByRole('list', { name: 'Items' }).getByRole('listitem')).toHaveCount(3)
   await expect(shop.conversation.getByRole('article')).toHaveCount(1)

@@ -1,6 +1,13 @@
-import type { Size } from '../../shop/menu.ts'
+import {
+  extraNames,
+  type Category,
+  type Extra,
+  type ExtraId,
+  type MenuItem,
+  type Size,
+} from '../../shop/menu.ts'
 import { formatMoney } from '../../shop/money.ts'
-import type { Order } from '../../shop/order.ts'
+import { ORDER_STATUSES, statusNames, type Order, type OrderStatus } from '../../shop/order.ts'
 
 export const sizeNames: Record<Size, string> = {
   small: 'Small',
@@ -9,14 +16,43 @@ export const sizeNames: Record<Size, string> = {
   regular: 'One Size',
 }
 
+export const categoryNames: Record<Category, string> = {
+  coffee: 'Coffee',
+  tea: 'Tea',
+  pastries: 'Pastries',
+}
+
+/** "$4.75 to $5.25", or one price where every size costs the same */
+export function priceRange({ sizes }: MenuItem): string {
+  const prices = sizes.map(({ price }) => price)
+  const [lowest, highest] = [Math.min(...prices), Math.max(...prices)]
+  return lowest === highest
+    ? formatMoney(lowest)
+    : `${formatMoney(lowest)} to ${formatMoney(highest)}`
+}
+
 /** "Latte, large" */
 export function itemText({ name, size }: { name: string; size: Size }): string {
   return size === 'regular' ? name : `${name}, ${size}`
 }
 
-/** "2 × Latte, large" */
-export function lineText(line: { name: string; size: Size; quantity: number }): string {
-  return `${line.quantity} × ${itemText(line)}`
+/** "with honey and oat milk"; empty without any */
+export function extrasText(extras: readonly ExtraId[]): string {
+  return extras.length > 0 ? `with ${extraNames(extras)}` : ''
+}
+
+/** "2 × Latte, large, with honey and oat milk" */
+export function lineText({
+  quantity,
+  extras,
+  ...item
+}: {
+  name: string
+  size: Size
+  quantity: number
+  extras: readonly ExtraId[]
+}): string {
+  return [`${quantity} × ${itemText(item)}`, extrasText(extras)].filter(Boolean).join(', ')
 }
 
 /** Where the money of a cancelled order goes */
@@ -27,6 +63,54 @@ export function refundText({ total, paidWith }: Order): string {
 /** The time of day where the customer is */
 export function timeText(isoDate: string): string {
   const text = new Date(isoDate).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-  // The half of the day never starts a line of its own
-  return text.replace(' ', '\u00a0')
+  // One no-break space: the half of the day never starts a line of its own. The formatter puts a narrow one
+  // there, which the font of the app draws wide
+  return text.replaceAll(/\s+/g, '\u00a0')
+}
+
+/** The extras of the menu as options, with what each costs */
+export const toExtraOptions = (extras: readonly Extra[]) =>
+  extras.map(({ id, name, price }) => ({
+    id,
+    label: name,
+    ...(price > 0 && { note: `+${formatMoney(price)}` }),
+    accessibilityLabel: `${name}, ${price > 0 ? `${formatMoney(price)} more` : 'free'}`,
+  }))
+
+interface StatusStep {
+  name: string
+  progress: 'done' | 'now' | 'later'
+  isCurrent?: boolean
+}
+
+const steps = ORDER_STATUSES.filter((status) => status !== 'cancelled')
+
+/** Every step of an order, with how far it has come */
+export function stepsUntil(status: Exclude<OrderStatus, 'cancelled'>): StatusStep[] {
+  const current = steps.indexOf(status)
+  return steps.map((step, position) => {
+    const name = statusNames[step]
+    if (position > current) return { name, progress: 'later' }
+    if (position < current) return { name, progress: 'done' }
+    // The only step that takes a while; the others are done once they are reached
+    return { name, progress: step === 'preparing' ? 'now' : 'done', isCurrent: true }
+  })
+}
+
+/** What the status of an order means for the customer */
+export function explainStatus({ status, readyAt, pickupPlace, paidWith }: Order): string {
+  switch (status) {
+    case 'received':
+      return `We start on it in a moment. It should be ready at ${timeText(readyAt)}.`
+    case 'preparing':
+      return `We are making it now. It should be ready at ${timeText(readyAt)}.`
+    case 'ready':
+      return `It is waiting for you at ${pickupPlace}.`
+    case 'picked_up':
+      return 'You have it. Enjoy!'
+    case 'cancelled':
+      return `The payment went back to ${paidWith}.`
+    default:
+      return status satisfies never
+  }
 }

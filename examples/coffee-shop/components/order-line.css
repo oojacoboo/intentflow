@@ -86,8 +86,14 @@ button.order-line-remove:focus-visible {
   outline-offset: 3px;
 }
 
-.order-line .option-strip {
+.order-line .option-strip,
+.order-line .extras {
   grid-column: 1 / -1;
+}
+
+/* Closer to the sizes than they are to the line */
+.order-line .extras {
+  margin-top: -4px;
 }
 
 @container (max-width: 24rem) {
