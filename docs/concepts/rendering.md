@@ -1,391 +1,262 @@
+---
+description: How your React components render a Flow of IntentFlow. The hooks they read it with, display modes, errors, and the conversation around them.
+---
+
 # Rendering
 
-IntentFlow separates **what** to render (server decision) from **how** to render it (client implementation). This separation enables a single Flow definition to produce native experiences across mobile, web, and agent interfaces.
+A Flow is rendered by a React component that you write. The server sends a snapshot, the client finds the
+component for its `intentId`, and the component reads the Flow through hooks. `cancel-order.tsx`, for example:
 
-IntentFlow uses [A2UI](https://github.com/nickarls/A2UI) concepts for declarative UI components that can be rendered natively on each platform.
+<!-- sample file definition.ts
+export { cancelOrderFlow } from 'repo/examples/coffee-shop/flows/order/cancel/definition.ts'
+export type { CancelOrderFlow } from 'repo/examples/coffee-shop/flows/order/cancel/definition.ts'
+-->
 
-## The Rendering Model
+```tsx [cancel-order.tsx]
+import { useFlowDispatch, useFlowError, useFlowProps, useFlowState } from '@intentflow/react'
+import type { CancelOrderFlow } from './definition.ts'
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         SERVER                                  │
-│                                                                 │
-│   Flow Definition ──► Props Hydration ──► Protocol Instruction  │
-│                                                                 │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │
-                          JSON Protocol
-                                │
-┌───────────────────────────────┼─────────────────────────────────┐
-│                               ▼                                 │
-│                          CLIENTS                                │
-│                                                                 │
-│   ┌─────────────┐    ┌─────────────┐    ┌─────────────┐        │
-│   │  Mobile     │    │    Web      │    │    MCP      │        │
-│   │  (Native)   │    │   (DOM)     │    │  (HTML/MD)  │        │
-│   └──────┬──────┘    └──────┬──────┘    └──────┬──────┘        │
-│          │                  │                  │                │
-│          ▼                  ▼                  ▼                │
-│   React Native         React DOM         SSR to HTML           │
-│   Components           Components        or Markdown           │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+export function CancelOrder() {
+  const { order } = useFlowProps<CancelOrderFlow>()
+  const { context, matches, can, hasTag } = useFlowState<CancelOrderFlow>()
+  const dispatch = useFlowDispatch<CancelOrderFlow>()
+  const error = useFlowError()
 
-The server emits AG-UI events containing IntentFlow payloads with `intentId` and `props`. Each client looks up its own implementation of that Flow and renders it appropriately for its platform using A2UI-compatible components.
-
-## Universal Components
-
-Flow components are written once using a universal component system. The framework provides primitives that compile to native elements per platform.
-
-### Primitive Components
-
-```tsx
-import { Stack, Text, Button, Card, Input } from '@intentflow/ui'
-
-// These primitives compile to:
-// - React Native: View, Text, TouchableOpacity, etc.
-// - Web: div, span, button, etc.
-// - MCP: Semantic HTML elements
-```
-
-| Primitive | Mobile | Web | MCP |
-|-----------|--------|-----|-----|
-| `<Stack>` | `<View>` | `<div>` | `<div>` |
-| `<Text>` | `<Text>` | `<span>` | `<p>` or `<span>` |
-| `<Button>` | `<TouchableOpacity>` | `<button>` | `<button>` |
-| `<Card>` | `<View>` + styles | `<div>` + styles | `<div class="card">` |
-| `<Input>` | `<TextInput>` | `<input>` | `<input>` |
-
-### Component Implementation
-
-Tamagui (recommended) or React Native Web enables this universal approach:
-
-```tsx
-// flows/order/place/component.tsx
-import { Stack, Text, Button, YStack, XStack } from '@intentflow/ui'
-
-export function PlaceOrderFlow(props: PlaceOrderFlowProps) {
+  if (matches('cancelled')) return <p>Order {order.id} is cancelled.</p>
+  if (matches('refused')) return <p role="alert">{context.refusal}</p>
+  if (matches('kept')) return null
   return (
-    <YStack padding="$4" gap="$3">
-      <Text fontSize="$6" fontWeight="bold">
-        Review Order
-      </Text>
-
-      <Card>
-        {props.items.map(item => (
-          <XStack key={item.id} justifyContent="space-between">
-            <Text>{item.name}</Text>
-            <Text>${item.price.toFixed(2)}</Text>
-          </XStack>
-        ))}
-      </Card>
-
-      <XStack gap="$2">
-        <Button theme="secondary" onPress={handleCancel}>
-          Cancel
-        </Button>
-        <Button theme="primary" onPress={handleConfirm}>
-          Place Order
-        </Button>
-      </XStack>
-    </YStack>
+    <section aria-busy={hasTag('busy')}>
+      <h2>Cancel Order {order.id}?</h2>
+      {error && <p role="alert">{error.message}</p>}
+      <button disabled={!can('KEEP')} onClick={() => void dispatch('KEEP')}>
+        Keep Order
+      </button>
+      <button disabled={!can('CONFIRM')} onClick={() => void dispatch('CONFIRM')}>
+        Cancel Order
+      </button>
+    </section>
   )
 }
 ```
 
-This single component renders natively on iOS/Android and as standard DOM on web.
+The component takes no props, and keeps no state that matters. It shows the state it is given and sends
+events. Everything else is ordinary React: your design system, your styles, your own hooks.
 
-## Platform-Specific Rendering
+A model has no part in this. It can't send markup, choose a component or change what one shows.
 
-Sometimes platforms need different implementations. IntentFlow supports platform overrides:
+## The Hooks
 
-```
-/flows/order/place/
-├── definition.ts
-├── component.tsx           # Default/shared implementation
-├── component.native.tsx    # Mobile-specific (optional)
-├── component.web.tsx       # Web-specific (optional)
-└── index.ts
-```
+| Hook | Gives |
+| --- | --- |
+| `useFlowProps<Flow>()` | The props that your hydrator made |
+| `useFlowState<Flow>()` | `value`, `context`, `status`, `output`, `tags`, `events`, `pending`, and `matches()`, `can()`, `hasTag()` |
+| `useFlowDispatch<Flow>()` | A function that sends an event, as `'CONFIRM'` or `{ type: 'SELECT_PAYMENT', id }` |
+| `useFlowError()` | The last error of this Flow, until something the user does later is answered |
+| `useFlow()` | `title`, `displayMode`, `dismissable`, `dismiss()`, `followUp`, `invokeFollowUp()` |
+| `useRenderContext()` | `platform`, `displayMode`, and `interactive`, which is false in static HTML |
+| `useIntentFlow()` | The whole conversation. The only one that works outside a Flow |
 
-### Conditional Platform Code
+The type argument is the Flow's definition. With it, a misspelt state or event is a type error.
 
-Within a single component, use platform detection sparingly:
+`dispatch` returns a promise that never rejects. It is `true` when the server has applied the event and its
+handler didn't fail:
+
+<!-- sample setup
+import { useFlowDispatch } from '@intentflow/react'
+import type { CancelOrderFlow } from './definition.ts'
+-->
 
 ```tsx
-import { Platform } from '@intentflow/ui'
-
-export function PlaceOrderFlow(props: PlaceOrderFlowProps) {
+export function CancelButton({ onCancelled }: { onCancelled: () => void }) {
+  const dispatch = useFlowDispatch<CancelOrderFlow>()
   return (
-    <Stack>
-      {/* Shared content */}
-      <OrderSummary items={props.items} />
-
-      {/* Platform-specific payment UI */}
-      {Platform.OS === 'ios' && <ApplePayButton />}
-      {Platform.OS === 'android' && <GooglePayButton />}
-      {Platform.OS === 'web' && <StripePaymentForm />}
-    </Stack>
+    <button
+      onClick={async () => {
+        if (await dispatch('CONFIRM')) onCancelled()
+      }}
+    >
+      Cancel Order
+    </button>
   )
 }
 ```
 
-## MCP Rendering
+`true` doesn't mean that the answer was yes. An order that couldn't be cancelled any more is in the state
+`refused`, and that is for the component to show.
 
-When Flows render in MCP contexts (Claude, ChatGPT, etc.), they output HTML or Markdown instead of interactive components.
+## The Provider and the Host
 
-### The MCP Adapter
+`app.tsx` connects the client to the server, and says which component renders which Flow:
 
-The MCP server wraps Flow components with a server-side renderer:
+```tsx [app.tsx]
+import { createAgUiClient, createClientRegistry, FlowHost, IntentFlowProvider } from '@intentflow/react'
+import { FlowContainer } from '@intentflow/ui'
+import { CancelOrder } from './cancel-order.tsx'
 
-```typescript
-// mcp/server.ts
-import { renderToString } from 'react-dom/server'
-import { registry } from '@app/registry'
+const client = createAgUiClient({ url: '/agent' })
+const registry = createClientRegistry({ 'order.cancel': CancelOrder })
 
-async function handleToolCall(intentId: string, params: unknown) {
-  const flow = registry.getFlow(intentId)
-  const props = await hydrateFlow(intentId, params)
-
-  // Server-render the component to HTML
-  const html = renderToString(
-    <MCPRenderContext>
-      <flow.component {...props} />
-    </MCPRenderContext>
+export function App() {
+  return (
+    <IntentFlowProvider client={client} registry={registry}>
+      <FlowHost container={FlowContainer} />
+    </IntentFlowProvider>
   )
-
-  return {
-    type: 'text/html',
-    content: html,
-  }
 }
 ```
 
-### MCP-Aware Components
+`FlowHost` renders every open Flow. Each component is behind an error boundary and a `Suspense`, so one that
+throws doesn't take the page with it: a notice with a retry takes its place. `lazy` components work, and a
+Flow without a component is shown as a notice with its title. To show something else, give the provider
+`fallbacks` with a component for `error`, `unknown` or `loading`.
 
-Components can detect MCP context and adjust:
+To hear of a component that failed, give React's `createRoot` an `onCaughtError`: it gets every error that a boundary
+caught, those of Flows included. The component in `fallbacks.error` gets the `error` as well, to show something else for it.
+
+## Display Modes
+
+A Flow says how it wants to appear:
+
+| Mode | Where it appears | Good for |
+| --- | --- | --- |
+| `inline` | Among the messages, or wherever `FlowHost` is | Most Flows. The default |
+| `modal` | Over the page, in the middle | A question that needs an answer, such as `order.cancel` |
+| `sheet` | Over the page, from an edge: the bottom on a phone, the side on a wide screen | A choice within another Flow, such as the menu for an order |
+| `fullscreen` | Over the whole page | Long forms and wizards |
+
+`displayMode` in the definition is the default. A client can ask for another when it opens a Flow, and a
+parent when it opens a child.
+
+IntentFlow tracks the mode, and the `container` you give to `FlowHost` draws it. `FlowContainer` from
+`@intentflow/ui` uses the browser's own modal dialogs, with focus, Escape and a click on the backdrop taken
+care of. What an overlay looks like is yours: give it a Close button of your own, and style the rest with CSS, as
+[its README](../../packages/ui/README.md#your-own-look) shows. The coffee shop does both.
+
+Without a container, Flows are rendered one after the other in any mode. A container of your own is a component with
+these props:
+
+```tsx
+import type { FlowHostContainerProps } from '@intentflow/react'
+
+export function Panel({ displayMode, dismissable, onDismiss, accessibilityLabel, children }: FlowHostContainerProps) {
+  return (
+    <section className={`panel panel-${displayMode}`} aria-label={accessibilityLabel}>
+      {dismissable && (
+        <button type="button" onClick={() => void onDismiss()}>
+          Close
+        </button>
+      )}
+      {children}
+    </section>
+  )
+}
+```
+
+## The Conversation
+
+IntentFlow has no chat window. `useIntentFlow` gives you what one needs, and you draw it:
+
+```tsx
+import { FlowHost, FlowRenderer, useIntentFlow } from '@intentflow/react'
+import { FlowContainer } from '@intentflow/ui'
+
+export function Conversation() {
+  const { messages, isAnswering, clarification, errors, prompt, invoke, stop } = useIntentFlow()
+  return (
+    <>
+      {messages.map((message) =>
+        message.role === 'flow' ? (
+          <FlowRenderer key={message.id} instanceId={message.instanceId} />
+        ) : (
+          <p key={message.id}>{message.text}</p>
+        ),
+      )}
+      {clarification?.options?.map(({ label, intentId, entities, text }) => (
+        <button
+          key={label}
+          onClick={() => void (intentId ? invoke(intentId, entities) : prompt(text ?? label))}
+        >
+          {label}
+        </button>
+      ))}
+      {isAnswering && (
+        <button type="button" onClick={() => void stop()}>
+          Stop
+        </button>
+      )}
+      {errors[''] && <p role="alert">{errors[''].message}</p>}
+      <FlowHost container={FlowContainer} filter={({ displayMode }) => displayMode !== 'inline'} />
+    </>
+  )
+}
+```
+
+A message with the role `flow` marks the place where an inline Flow appeared, so it can stay between the
+messages. `FlowHost` then only draws the others. The question of a `clarification` is among the messages
+already; only its options are missing.
+
+With an [agent](../guides/agents.md#what-the-user-sees) on the server, a text grows while the model writes, and
+`toolCalls` lists what the agent does: the `name` of each tool, its `input`, its `status` and its `result`. A user who
+waits likes to see that something happens, but no Flow depends on it.
+
+`isAnswering` is true while a prompt is being answered, and `stop()` ends that answer. Nobody has to wait for it: a click in a
+Flow is sent at once. `status` is `'running'` during any request, a click included, so use `isAnswering` for the
+chat's own buttons.
+
+A conversation isn't required. A page with a button that calls `invoke('order.place')` and a `FlowHost` uses
+the same Flows without any text.
+
+## Primitives and Themes
+
+`@intentflow/ui` has a small set of primitives: stacks, `Text`, `Button`, `Card`, `Input`, `List`, `Table` and
+a few more. They render plain, accessible HTML and take their colors and sizes from a theme:
+
+```tsx
+import { Button, createTheme, Text, ThemeProvider, YStack } from '@intentflow/ui'
+
+const theme = createTheme({ colors: { primary: '#1d4f7c' }, radii: { md: 10 } })
+
+export function Confirmation({ onDone }: { onDone: () => void }) {
+  return (
+    <ThemeProvider theme={theme}>
+      <YStack padding="$4" gap="$3">
+        <Text variant="heading">Order 1001 Was Placed</Text>
+        <Button onPress={onDone}>Done</Button>
+      </YStack>
+    </ThemeProvider>
+  )
+}
+```
+
+They are optional. If you have a design system, use it, and take only `FlowContainer` or nothing at all. The
+[README of the package](../../packages/ui/README.md) lists the primitives and the tokens.
+
+## Where a Component Can Run
+
+| Place | How | State |
+| --- | --- | --- |
+| A web app | `@intentflow/react` | Tested in Chromium, Firefox and WebKit, on Linux. Not tried in Safari itself |
+| An MCP host with MCP Apps | The same component, in a frame inside the host | Tested with a small host page of our own. Not tried in Claude or ChatGPT |
+| An MCP host without them | No component: the model reads the Flow as text | Tested with the official SDK |
+| Static HTML | `renderToString`, with `interactive` false | Tested |
+| React Native | The same component with the primitives of `@intentflow/ui`, or your own | Experimental. Never run on a device |
+
+`useRenderContext` tells a component where it is, when it has to know:
 
 ```tsx
 import { useRenderContext } from '@intentflow/react'
 
-export function PlaceOrderFlow(props: PlaceOrderFlowProps) {
-  const { isMCP } = useRenderContext()
-
-  if (isMCP) {
-    // Static representation for agent display
-    return (
-      <MCPCard title="Order Summary">
-        <MCPList items={props.items.map(i => `${i.name}: $${i.price}`)} />
-        <MCPText>Total: ${calculateTotal(props.items)}</MCPText>
-        <MCPAction label="Confirm Order" action="CONFIRM" />
-      </MCPCard>
-    )
-  }
-
-  // Interactive version for native/web
-  return (
-    <InteractiveOrderFlow {...props} />
-  )
+export function PrintReceipt() {
+  const { platform } = useRenderContext()
+  return platform === 'web' ? <button onClick={() => print()}>Print Receipt</button> : null
 }
 ```
 
-### MCP Primitives
+In an MCP host, `mountFlowView` from `@intentflow/mcp/view` renders your registry, and a click goes through
+the host to your server, where the same checks and handlers run. See [MCP
+Integration](../guides/mcp-integration.md), and [React Native and Native
+Apps](../guides/react-native-and-native-apps.md) for a client that isn't in a browser.
 
-For MCP contexts, use primitives that render clean HTML:
-
-```tsx
-// These render to semantic HTML for agent display
-<MCPCard>       → <div class="card">
-<MCPList>       → <ul><li>...</li></ul>
-<MCPTable>      → <table>
-<MCPAction>     → <button data-action="...">
-<MCPLink>       → <a href="...">
-```
-
-## Display Modes
-
-The server can specify how a Flow should be presented:
-
-```typescript
-interface RenderInstruction {
-  type: 'RENDER'
-  intentId: string
-  instanceId: string
-  props: Record<string, unknown>
-  displayMode: 'inline' | 'modal' | 'fullscreen' | 'sheet'
-}
-```
-
-| Mode | Mobile | Web | MCP |
-|------|--------|-----|-----|
-| `inline` | Embedded in chat | Embedded in page | Inline HTML |
-| `modal` | Centered modal | Dialog overlay | Card block |
-| `fullscreen` | Full screen takeover | Full viewport | Full response |
-| `sheet` | Bottom sheet | Side panel | Card block |
-
-The client interprets `displayMode` according to platform conventions:
-
-```tsx
-function FlowHost({ instruction }) {
-  const Component = registry.get(instruction.intentId)
-
-  switch (instruction.displayMode) {
-    case 'modal':
-      return (
-        <Modal visible onDismiss={handleDismiss}>
-          <Component {...instruction.props} />
-        </Modal>
-      )
-    case 'sheet':
-      return (
-        <BottomSheet>
-          <Component {...instruction.props} />
-        </BottomSheet>
-      )
-    case 'fullscreen':
-      return (
-        <FullScreenContainer>
-          <Component {...instruction.props} />
-        </FullScreenContainer>
-      )
-    default:
-      return <Component {...instruction.props} />
-  }
-}
-```
-
-## Streaming Rendering
-
-For Flows with progressive content, the server can stream props:
-
-```typescript
-// Server sends initial frame
-{
-  type: 'RENDER',
-  intentId: 'order.track',
-  instanceId: 'flow_123',
-  props: {
-    status: 'preparing',
-    estimatedTime: 8,
-  },
-  streaming: true
-}
-
-// Server sends updates as state changes
-{
-  type: 'PROPS_UPDATE',
-  instanceId: 'flow_123',
-  patch: {
-    status: 'ready',
-    estimatedTime: 0,
-  }
-}
-```
-
-The client merges prop patches and re-renders:
-
-```tsx
-function StreamingFlowHost({ instruction }) {
-  const [props, setProps] = useState(instruction.props)
-
-  useProtocolStream(instruction.instanceId, (message) => {
-    if (message.type === 'PROPS_UPDATE') {
-      setProps(prev => ({ ...prev, ...message.patch }))
-    }
-  })
-
-  const Component = registry.get(instruction.intentId)
-  return <Component {...props} />
-}
-```
-
-## Theming
-
-The universal component system supports theming for brand consistency:
-
-```typescript
-// theme.ts
-export const theme = createTheme({
-  colors: {
-    primary: '#2563eb',
-    secondary: '#64748b',
-    background: '#ffffff',
-    surface: '#f8fafc',
-    text: '#0f172a',
-    textMuted: '#64748b',
-    error: '#dc2626',
-    success: '#16a34a',
-  },
-  spacing: {
-    xs: 4,
-    sm: 8,
-    md: 16,
-    lg: 24,
-    xl: 32,
-  },
-  radii: {
-    sm: 4,
-    md: 8,
-    lg: 16,
-  },
-  fonts: {
-    body: 'Inter',
-    heading: 'Inter',
-    mono: 'JetBrains Mono',
-  },
-})
-```
-
-Components consume theme values:
-
-```tsx
-<Button
-  backgroundColor="$primary"
-  padding="$md"
-  borderRadius="$md"
->
-  <Text color="white">Place Order</Text>
-</Button>
-```
-
-The theme compiles to platform-appropriate styling (StyleSheet on mobile, CSS on web).
-
-## Accessibility
-
-Universal components include accessibility by default:
-
-```tsx
-<Button
-  onPress={handleConfirm}
-  accessibilityLabel="Confirm order for $12.50"
-  accessibilityRole="button"
->
-  Place Order
-</Button>
-```
-
-Platform mappings:
-- **Mobile:** `accessibilityLabel`, `accessibilityRole` props
-- **Web:** `aria-label`, `role` attributes
-- **MCP:** Semantic HTML elements
-
-## Error Boundaries
-
-Wrap Flow rendering in error boundaries:
-
-```tsx
-function FlowHost({ instruction }) {
-  return (
-    <FlowErrorBoundary
-      intentId={instruction.intentId}
-      onError={(error) => reportError(error, instruction)}
-      fallback={<FlowRenderError intentId={instruction.intentId} />}
-    >
-      <FlowRenderer instruction={instruction} />
-    </FlowErrorBoundary>
-  )
-}
-```
-
-Errors during rendering don't crash the app—they show a graceful fallback and report to your error tracking.
+The original design rendered HTML on the server for MCP hosts, from a second set of components. That is gone:
+the same component runs in the host.

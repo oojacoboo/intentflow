@@ -1,167 +1,106 @@
 # IntentFlow Documentation
 
-IntentFlow is a framework for building AI-orchestrated applications. It connects natural language understanding to type-safe UI rendering, built on top of the [AG-UI Protocol](https://docs.ag-ui.com) (for agent↔frontend communication) and [A2UI](https://github.com/nickarls/A2UI) (for declarative UI format).
+IntentFlow opens your application's own screens when someone asks for them in words. An **intent** is one thing
+people can ask for, such as `order.place`, and its **Flow** is the screen that answers it. A matcher or an agent finds
+the intent that a message asks for, your server opens its Flow, fills it with data and runs its state machine, and
+your React component renders it.
 
-## Quick Navigation
+To see it work, run the [coffee shop example](../examples/coffee-shop/README.md) on your computer. To build with it, start with [Getting
+Started](getting-started.md), which goes from an empty folder to a Flow in your own app.
 
-### Getting Started
-- [Philosophy](./philosophy.md) — Why IntentFlow exists and the problems it solves
+## From a Message to a Screen
 
-### Core Concepts
-- [Flows](./concepts/flows.md) — The fundamental building block
-- [Intents](./concepts/intents.md) — Mapping natural language to actions
-- [Registry](./concepts/registry.md) — Flow discovery and management
-- [Rendering](./concepts/rendering.md) — Universal UI across platforms
-
-### Protocol Specification
-- [Protocol Overview](./protocol/overview.md) — Design principles and session model
-- [Messages](./protocol/messages.md) — Complete message type reference
-- [Transport](./protocol/transport.md) — HTTP, WebSocket, SSE, and MCP
-- [Errors](./protocol/errors.md) — Error handling patterns
-
-### Guides
-- [Building Flows](./guides/building-flows.md) — Step-by-step Flow development
-- [AI Orchestration](./guides/ai-orchestration.md) — Connecting the AI layer
-- [MCP Integration](./guides/mcp-integration.md) — Exposing Flows to Claude/ChatGPT
-
-### Reference
-- Protocol Schema (coming soon)
-- Flow Definition API (coming soon)
-- Glossary (coming soon)
-
-## Architecture Overview
-
-### Protocol Stack
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         INTENTFLOW                              │
-│           Flows, Schemas (Zod), State Machines (XState)         │
-├─────────────────────────────────────────────────────────────────┤
-│                            AG-UI                                │
-│           Agent↔User runtime protocol (events, streaming)       │
-├─────────────────────────────────────────────────────────────────┤
-│                            A2UI                                 │
-│           Declarative UI format (JSON → components)             │
-├─────────────────────────────────────────────────────────────────┤
-│                    TRANSPORT (MCP / HTTP)                       │
-└─────────────────────────────────────────────────────────────────┘
+```text
+"Two lattes, please"
+        │
+        ▼
+matcher          finds the intent order.place, reads the drink and the quantity
+        │
+        │  the server looks up the Flow of that intent
+        ▼
+hydrator         makes the props: name, price, payment methods
+        │
+        ▼
+state machine    starts in "reviewing"
+        │
+        │  snapshot over AG-UI
+        ▼
+your component   renders the Flow; the user presses Place Order
+        │
+        │  CONFIRM, as a new request
+        ▼
+state machine    accepts it, or refuses it
+        │
+        ▼
+handler          takes the payment, answers SUCCESS or FAILURE
+        │
+        │  the next snapshot
+        ▼
+your component   shows the result
 ```
 
-### Data Flow
+Everything but your component happens on the server. The matcher can be a language model or a list of
+keywords; it only chooses, and the server checks its choice. An [agent](guides/agents.md) in its place is a language
+model that takes several steps: it answers questions, uses your own tools, and works in the Flows that are open. An agent
+that somebody already has, such as Claude Code, can use the same Flows [through MCP](guides/mcp-integration.md).
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                          USER INPUT                             │
-│                    "Order a large latte"                        │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      AI ORCHESTRATION                           │
-│                                                                 │
-│  Intent Matching ──► Entity Extraction ──► Flow Selection       │
-│                                                                 │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                         SERVER                                  │
-│                                                                 │
-│  Registry ──► Hydration ──► State Machine ──► AG-UI Events      │
-│                                                                 │
-└───────────────────────────────┬─────────────────────────────────┘
-                                │
-                          AG-UI Protocol
-                                │
-                                ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                         CLIENTS                                 │
-│                                                                 │
-│   ┌─────────┐      ┌─────────┐      ┌─────────┐                │
-│   │ Mobile  │      │   Web   │      │   MCP   │                │
-│   │ (React  │      │ (React  │      │ (HTML   │                │
-│   │ Native) │      │  DOM)   │      │ render) │                │
-│   └─────────┘      └─────────┘      └─────────┘                │
-│                                                                 │
-└─────────────────────────────────────────────────────────────────┘
-```
+## Concepts
 
-## Key Concepts
+- [Intents](concepts/intents.md): what people ask for, and how it is found in a message
+- [Flows](concepts/flows.md): what a definition holds, and the life of a Flow
+- [State and Events](concepts/state-and-events.md): who owns the state, and what happens to a click
+- [Registry](concepts/registry.md): the list of what can be opened, and by whom
+- [Rendering](concepts/rendering.md): components, display modes, themes and platforms
 
-| Concept | Description |
-|---------|-------------|
-| **Flow** | A self-contained unit of functionality with schema, state machine, and UI |
-| **Intent** | The mapping from natural language to a specific Flow |
-| **Registry** | The catalog of all available Flows (constrains AI) |
-| **AG-UI** | The runtime protocol for agent↔frontend communication |
-| **A2UI** | The declarative format for UI components |
-| **Hydration** | The process of fetching data to populate Flow props |
+## Guides
 
-## Design Principles
+- [Building Flows](guides/building-flows.md): a complete Flow, step by step
+- [AI Orchestration](guides/ai-orchestration.md): matching with a model, with embeddings, or both
+- [Agents](guides/agents.md): a model that takes several steps, and what it may do
+- [MCP Integration](guides/mcp-integration.md): your Flows as tools and components for an MCP host
+- [Testing](guides/testing.md): Flows, components and the server
+- [React Native and Native Apps](guides/react-native-and-native-apps.md): what works outside a browser
+- [Deployment](guides/deployment.md): sessions, storage, keys and costs, and running the server
 
-1. **Flows, not pages** — Organize around capabilities, not routes
-2. **Constrained AI** — AI can only invoke registered Flows
-3. **Protocol over implementation** — Strict contract, flexible clients
-4. **Universal by default** — One Flow, multiple platforms
+## Protocol
 
-## Example Flow
+For writing a client or a server of your own, or for reading what goes over the wire:
 
-```typescript
-// definition.ts
-export const trackOrderFlow = defineFlow({
-  intentId: 'order.track',
+- [Overview](protocol/overview.md): the design in short
+- [Messages](protocol/messages.md): every message with its fields
+- [Transport](protocol/transport.md): requests, streams and connections that break off
+- [Errors](protocol/errors.md): the codes and what to do about them
 
-  schema: z.object({
-    orderId: z.string(),
-    status: z.enum(['received', 'preparing', 'ready']),
-    items: z.array(orderItemSchema),
-    estimatedReadyTime: z.string().datetime().nullable(),
-  }),
+## Reference
 
-  machine: createMachine({
-    id: 'trackOrder',
-    initial: 'viewing',
-    states: {
-      viewing: {
-        on: {
-          REFRESH: 'refreshing',
-          DISMISS: 'done',
-        },
-      },
-      refreshing: {
-        on: {
-          SUCCESS: 'viewing',
-          ERROR: 'viewing',
-        },
-      },
-      done: { type: 'final' },
-    },
-  }),
-})
-```
+- [Packages](reference/packages.md): what each package has in it
+- [Deferred](reference/deferred.md): what this version leaves out
+- [Philosophy](philosophy.md): why it is built this way
 
-```typescript
-// AG-UI event with IntentFlow custom payload
-{
-  "type": "CUSTOM",
-  "name": "intentflow.render",
-  "value": {
-    "intentId": "order.track",
-    "instanceId": "flow_123",
-    "props": {
-      "orderId": "order_789",
-      "status": "preparing",
-      "items": [{ "name": "Latte", "quantity": 1, "price": 4.50 }],
-      "estimatedReadyTime": "2025-01-15T10:30:00Z"
-    },
-    "displayMode": "fullscreen"
-  }
-}
-```
+## Words Used Here
+
+| Word | Meaning |
+| --- | --- |
+| **Intent** | One thing people can ask for, described by example requests and keywords |
+| **Flow** | The screen that answers an intent: its input, its data, its states and its component |
+| **intentId** | The name of an intent, and so of its Flow, such as `order.place` |
+| **Matcher** | What makes one choice for each message, by keywords or a model: an intent, something to do in an open Flow, a question or a reply |
+| **Agent** | What takes a matcher's place to answer in several steps, with a language model and tools |
+| **Entities** | What a caller asked for, such as `{ drink: 'latte' }`. Never trusted as data |
+| **Props** | What the component shows. Always made by your server |
+| **Hydrator** | The function that turns entities into props |
+| **Instance** | One Flow that was opened, with an `instanceId` and a state of its own |
+| **Snapshot** | Everything a client needs to render an instance, sent each time it changes |
+| **Revision** | The number of a snapshot. A client sends it back with a click, so that the click counts for what the user saw |
+| **Client event** | What a user can do in a Flow, such as `CONFIRM`. A client may send only the declared ones |
+| **Internal event** | What only the server can raise, such as `SUCCESS` |
+| **Handler** | Your code that runs after the state machine has accepted an event |
+| **Thread** | One conversation. Instances belong to a thread and to the signed-in user |
 
 ## Status
 
-IntentFlow is currently in the specification and design phase. The documentation describes the target architecture and APIs.
-
-Contributions and feedback welcome.
+This documentation describes v0.1.0, which is built and tested but not on npm yet, and whose API can still
+change. Not tried so far: a matcher or an agent with a live model, a Claude subscription through Claude Code, a real MCP
+host such as Claude or ChatGPT, Safari itself, React Native on a device, more than one server process, and runtimes
+other than Node. [Deferred and Untested](reference/deferred.md#built-and-never-tried) says what was done
+instead.

@@ -1,0 +1,375 @@
+.home-page {
+  /* The navigation lines up with the page below it */
+  --vp-layout-max-width: 1216px;
+}
+
+/* Everything is under .website, because these styles load on every page and VitePress uses such names too */
+
+.website {
+  max-width: var(--vp-layout-max-width);
+  margin: 0 auto;
+  padding: 0 24px;
+  color: var(--vp-c-text-1);
+  line-height: 1.6;
+}
+
+.website h1,
+.website h2 {
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.website h2 {
+  font-size: 1.375rem;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.website section > p a,
+.website .reasons a,
+.website .code-text a,
+.website .status-line a {
+  color: var(--vp-c-brand-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* What it is, beside one exchange */
+
+.website .hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 48px;
+  padding: 48px 0 64px;
+}
+
+.website .hero h1 {
+  font-size: clamp(2.25rem, 1.5rem + 3vw, 3.5rem);
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+
+.website .lede {
+  max-width: 36rem;
+  margin-top: 24px;
+  color: var(--vp-c-text-2);
+  font-size: 1.125rem;
+}
+
+.website .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 32px;
+}
+
+.website .action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--vp-c-border);
+  border-radius: 10px;
+  font-weight: 600;
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.website .action:hover {
+  border-color: var(--vp-c-brand-1);
+}
+
+.website .action-primary {
+  color: #fff;
+  background: var(--vp-c-brand-3);
+  border-color: var(--vp-c-brand-3);
+}
+
+.website .action-primary:hover {
+  background: var(--vp-c-brand-2);
+  border-color: var(--vp-c-brand-2);
+}
+
+.dark .website .action-primary:hover {
+  background: var(--vp-button-brand-hover-bg);
+  border-color: var(--vp-button-brand-hover-bg);
+}
+
+.website .status-line {
+  margin-top: 20px;
+  color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+}
+
+/* The exchange: three stations on a line, as in the mark */
+
+.website .exchange {
+  max-width: 32rem;
+  margin: 0;
+}
+
+.website .station {
+  position: relative;
+  padding: 0 0 28px 36px;
+}
+
+.website .station::before {
+  position: absolute;
+  top: 5px;
+  left: 0;
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--vp-c-brand-1);
+  border-radius: 50%;
+  content: '';
+}
+
+.website .station:not(:last-child)::after {
+  position: absolute;
+  top: 19px;
+  bottom: -5px;
+  left: 5.5px;
+  width: 3px;
+  background: var(--vp-c-brand-1);
+  content: '';
+}
+
+.website .station:last-child {
+  padding-bottom: 0;
+}
+
+.website .station-active::before {
+  background: var(--vp-c-brand-1);
+}
+
+.website .station-name {
+  margin: 0 0 10px;
+  color: var(--vp-c-text-2);
+  font-size: 0.9375rem;
+}
+
+.website .bubble {
+  width: fit-content;
+  padding: 9px 16px;
+  color: #fff;
+  background: var(--vp-c-brand-3);
+  border-radius: 18px 18px 18px 5px;
+}
+
+.website .filled {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 20px;
+  margin: 0;
+  padding: 14px 18px;
+  background: var(--vp-c-bg-alt);
+  border-radius: 10px;
+  font-size: 0.875rem;
+}
+
+.website .filled dt {
+  color: var(--vp-c-text-2);
+}
+
+.website .filled dd {
+  margin: 0;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.8125rem;
+  line-height: 1.7;
+}
+
+.website .screen {
+  padding: 20px;
+  background: var(--vp-c-bg-elv);
+  border: 1px solid var(--vp-c-border);
+  border-radius: 14px;
+}
+
+.website .screen-title {
+  font-size: 1.125rem;
+  font-weight: 650;
+}
+
+.website .screen-row {
+  display: flex;
+  justify-content: space-between;
+  margin: 10px 0 16px;
+}
+
+.website .screen-button {
+  display: inline-block;
+  padding: 8px 18px;
+  color: #fff;
+  background: var(--vp-c-brand-3);
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.website .states {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 20px 0 0;
+  padding: 14px 0 0;
+  color: var(--vp-c-text-3);
+  border-top: 1px solid var(--vp-c-divider);
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.75rem;
+  list-style: none;
+}
+
+.website .states li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.website .states li + li::before {
+  width: 16px;
+  height: 1px;
+  background: currentcolor;
+  content: '';
+}
+
+.website .state-current {
+  padding: 1px 8px;
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+/* The code */
+
+.website .code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px 56px;
+  padding: 64px 0;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.website .code-text p {
+  max-width: 36rem;
+  margin-top: 16px;
+  color: var(--vp-c-text-2);
+}
+
+.website .code-text strong {
+  color: var(--vp-c-text-1);
+}
+
+.website .vp-doc div[class*='language-'],
+.website .vp-code-group {
+  margin: 0;
+}
+
+.website .vp-code-group .tabs {
+  margin: 0;
+  border-radius: 8px 8px 0 0;
+}
+
+.website .vp-doc div[class*='language-'] {
+  border-radius: 8px;
+}
+
+.website .vp-code-group div[class*='language-'] {
+  border-radius: 0 0 8px 8px;
+}
+
+.website .code .vp-doc pre {
+  max-height: 34rem;
+  overflow: auto;
+}
+
+/* What sets it apart */
+
+.website .reasons {
+  display: grid;
+  gap: 40px;
+  padding: 64px 0;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.website .reasons p {
+  max-width: 36rem;
+  margin-top: 12px;
+  color: var(--vp-c-text-2);
+}
+
+/* How far it is */
+
+.website .status {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px 56px;
+  padding: 64px 0 0;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.website .status h2 {
+  scroll-margin-top: calc(var(--vp-nav-height) + 24px);
+}
+
+.website .status p {
+  max-width: 36rem;
+  margin-top: 12px;
+  color: var(--vp-c-text-2);
+}
+
+.website .status p + h3 {
+  margin-top: 28px;
+}
+
+.website .status p code {
+  font-size: 0.875em;
+}
+
+.website .status h3 {
+  font-weight: 650;
+}
+
+.website .status ul {
+  margin: 8px 0 0;
+  padding-left: 1.125rem;
+  color: var(--vp-c-text-2);
+  list-style: disc;
+}
+
+.website .status li + li {
+  margin-top: 6px;
+}
+
+@media (min-width: 640px) {
+  .website {
+    padding: 0 32px;
+  }
+}
+
+@media (min-width: 960px) {
+  .website .hero {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 72px;
+    align-items: center;
+    padding: 72px 0 88px;
+  }
+
+  .website .code {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    padding: 80px 0;
+  }
+
+  .website .reasons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 56px;
+    padding: 80px 0;
+  }
+
+  .website .status {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding-top: 80px;
+  }
+}

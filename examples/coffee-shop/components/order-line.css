@@ -1,0 +1,127 @@
+.order-lines {
+  /* An empty string and not none, with which Safari does not say that it is a list */
+  list-style: '';
+  margin: -20px 0 0;
+  padding: 0;
+}
+
+.order-line {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: 12px 16px;
+  padding-block: 20px;
+}
+
+.order-line + .order-line {
+  border-top: 1.5px solid var(--print-blue-line);
+}
+
+.order-line:last-child {
+  padding-bottom: 0;
+}
+
+.order-line-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.order-line-text > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.order-line-name {
+  min-width: 0;
+  /* One line is 2.25rem high, and two lines stay close */
+  padding-block: calc((2.25rem - 1.15em) / 2);
+  font-size: 1.75rem;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: break-word;
+}
+
+.order-line-amount {
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.order-line-text > .order-line-controls {
+  align-items: center;
+}
+
+.order-line-remove {
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+
+.order-line-remove:hover:not(:disabled) {
+  text-decoration: line-through 3px;
+}
+
+.order-line-remove:disabled {
+  color: var(--print-blue-off);
+  text-decoration: none;
+  cursor: default;
+}
+
+button.order-line-remove:focus-visible {
+  outline: 3px solid var(--cup-white);
+  outline-offset: 3px;
+}
+
+.order-line .option-strip {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 24rem) {
+  .order-line-name {
+    font-size: 1.5rem;
+  }
+}
+
+@container (max-width: 20rem) {
+  .order-line {
+    grid-template-columns: 3.75rem minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .order-line-text > div {
+    gap: 8px;
+  }
+
+  .order-line-name {
+    font-size: 1.125rem;
+  }
+
+  .order-line-amount {
+    font-size: 1rem;
+  }
+}
+
+/* Large text on a small screen */
+@container (max-width: 16rem) {
+  .order-line {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .order-line-text > div {
+    flex-wrap: wrap;
+  }
+}

@@ -1,481 +1,259 @@
 # Transport
 
-IntentFlow uses [AG-UI](https://docs.ag-ui.com) for its runtime protocol, which supports multiple transports. This document describes how IntentFlow works with each AG-UI transport option.
+One endpoint, one `POST` for each thing the user does, and a stream of events in the answer to that same
+request. This is AG-UI's HTTP binding with server-sent events, and the only transport IntentFlow has.
 
-## AG-UI Transport Options
+On the server it is one function from `Request` to `Response`:
 
-AG-UI supports these transports (IntentFlow inherits all of them):
+<!-- sample file registry.ts
+export { createCoffeeShopFlows } from 'repo/examples/coffee-shop/server/registry.ts'
+-->
 
-| Transport | Best For | Characteristics |
-|-----------|----------|-----------------|
-| HTTP + SSE | Most applications | Streaming server events, HTTP for client messages |
-| WebSocket | Real-time apps | Full bidirectional, persistent connection |
-| MCP | AI agent integration | Model Context Protocol for Claude/ChatGPT |
+```ts
+import { createAgentHandler } from '@intentflow/server'
+import { Hono } from 'hono'
+import { createCoffeeShopFlows } from './registry.ts'
 
-See the [AG-UI Transport documentation](https://docs.ag-ui.com/concepts/streaming) for full details.
-
-## HTTP + SSE Transport
-
-The recommended transport for most IntentFlow applications.
-
-### AG-UI HTTP Pattern
-
-AG-UI uses HTTP POST for client→server and SSE for server→client:
-
-```
-POST /api/agent/run         # Start agent run (AG-UI)
-GET  /api/agent/events      # SSE stream for events (AG-UI)
-POST /api/intent/event      # IntentFlow custom events
+const agent = createAgentHandler(createCoffeeShopFlows())
+export const app = new Hono().all('/agent', (context) => agent(context.req.raw))
 ```
 
-### Starting a Run
+What the bodies hold is in [Messages](messages.md). This page is about how they travel.
 
-```typescript
-// Client sends prompt via AG-UI
-POST /api/agent/run
+## The Request
+
+```http
+POST /agent HTTP/1.1
 Content-Type: application/json
-
-{
-  "threadId": "thread_123",
-  "input": "I want to order a large cappuccino"
-}
-
-// Server returns run ID
-HTTP/1.1 200 OK
-Content-Type: application/json
-
-{
-  "runId": "run_456"
-}
-
-// Client connects to SSE stream
-GET /api/agent/events?runId=run_456
 Accept: text/event-stream
+
+{"threadId":"thread-1","runId":"run-1","messages":[{"id":"message-1","role":"user","content":"Order a large latte"}]}
 ```
 
-### Receiving IntentFlow Events
+- The path is up to your server. There is only the one: no address for events, for state or for polling.
+- `Content-Type` must be `application/json`. Anything else gets a 415.
+- `Accept` is good manners. The server does not look at it, and always answers with server-sent events.
+- Who the user is comes from your own cookie or `Authorization` header, which the server's `resolveSession`
+  reads for each request. IntentFlow defines no header of its own.
+- The endpoint does not redirect. Configure the final URL, and have the client refuse a redirect, so that the
+  user's credentials do not go somewhere else.
 
-Events arrive via the SSE stream:
+## The Answer
 
-```
-event: custom
-data: {"type":"CUSTOM","name":"intentflow.render","value":{"intentId":"order.place","instanceId":"flow_abc123","props":{...}}}
+A request that is accepted gets status 200 and a stream:
 
-event: custom
-data: {"type":"CUSTOM","name":"intentflow.transition","value":{"instanceId":"flow_abc123","toState":"confirmed"}}
-```
-
-### Sending Flow Events
-
-```typescript
-// Client sends IntentFlow event
-POST /api/intent/event
-Content-Type: application/json
-
-{
-  "runId": "run_456",
-  "instanceId": "flow_abc123",
-  "event": "CONFIRM",
-  "payload": { "selectedPaymentId": "pm_001" }
-}
-
-// Server acknowledges
+```http
 HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Cache-Control: no-cache, no-transform
+X-Accel-Buffering: no
 ```
 
-### Async Operations
+- Each event is one line, `data: ` and a JSON object, followed by an empty line. Lines end in `\n`.
+- The kind of event is the `type` in the JSON. There are no `event:`, `id:` or `retry:` lines.
+- A line that starts with `:` is a comment. The server sends `: keep-alive` when there was nothing to say for
+  15 seconds, so that proxies leave the connection open. Skip it.
+- The first event is `RUN_STARTED`. The last is `RUN_FINISHED` or `RUN_ERROR`, and then the server closes the
+  stream.
 
-For long-running mutations, return `202 Accepted`:
+This is what it looks like when a payment takes a while, here with a server that sends a comment every 300
+milliseconds. The snapshots are left out:
 
-```typescript
-// Response (async mutation)
-HTTP/1.1 202 Accepted
-Content-Type: application/json
+```text
+data: {"type":"RUN_STARTED","threadId":"k","runId":"run-42","protocolVersion":"1.0"}
 
+data: {"type":"STEP_STARTED","stepName":"handle"}
+
+: keep-alive
+
+: keep-alive
+
+data: {"type":"STEP_FINISHED","stepName":"handle"}
+
+data: {"type":"RUN_FINISHED","threadId":"k","runId":"run-42","outcome":{"type":"success"}}
+```
+
+`RUN_FINISHED` has an `outcome`. It is `{"type":"success"}` also when the run brought an `intentflow.error`: the
+run went through, and the error is about what the user asked for. `{"type":"cancelled"}` stands for a run that
+was cancelled before it was through, which is what a caller of `runAgent` gets that aborts its signal. Over HTTP
+hardly anybody sees it, because the client that cancelled is gone.
+
+Set the client's timeouts for a stream and not for a short answer. A server handler may take 60 seconds
+(`handlerTimeoutMs`), and nothing but comments comes in the meantime. An answer from an [agent](../guides/agents.md) may
+take 5 minutes in all (`agentTimeoutMs`), with text and tool calls on the way.
+
+## Refusals Before the Stream
+
+A request the server cannot take gets another status, and a body of `application/json` with an
+[error payload](errors.md) in place of the stream. Nothing has happened then.
+
+| Status             | When                                                                                          | `code`                 |
+| ------------------ | --------------------------------------------------------------------------------------------- | ---------------------- |
+| 400                | The body is not JSON, not a `RunAgentInput`, or has an invalid client message, or invalid revisions or event ids with a prompt; or it asks for nothing | `INVALID_MESSAGE` |
+| 401, 403, 429, 503 | The application's `resolveSession` threw that `FlowError`                                     | The one it threw       |
+| 405                | The method is not `POST`. The answer has `Allow: POST`                                        | `INVALID_MESSAGE`      |
+| 415                | The `Content-Type` is not `application/json`                                                  | `INVALID_MESSAGE`      |
+| 500                | `resolveSession` failed in another way                                                        | `INTERNAL_ERROR`       |
+
+A client message without an `eventId`, for example, gets a 400 with this body:
+
+```json
 {
-  "type": "TRANSITION",
-  "instanceId": "flow_abc123",
-  "toState": "processing",
-  "pollUrl": "/api/intent/instance/flow_abc123"
-}
-
-// Client polls for completion
-GET /api/intent/instance/flow_abc123
-
-// Eventually returns
-{
-  "type": "TRANSITION",
-  "toState": "confirmed",
-  "context": { "orderId": "order_789" }
-}
-```
-
-### HTTP Headers
-
-```
-X-IntentFlow-Version: 1.0
-X-IntentFlow-Session: session_123
-X-IntentFlow-Instance: flow_abc123
-Authorization: Bearer <token>
-```
-
-## WebSocket Transport
-
-Preferred for interactive applications with real-time updates. Uses AG-UI's WebSocket protocol.
-
-### Connection Lifecycle
-
-```typescript
-// 1. Connect to AG-UI WebSocket endpoint
-const ws = new WebSocket('wss://api.example.com/agent/ws')
-
-// 2. AG-UI handshake
-ws.onopen = () => {
-  ws.send(JSON.stringify({
-    type: 'connect',
-    threadId: 'thread_123',
-    auth: { token: 'Bearer ...' }
-  }))
-}
-
-// 3. Receive connection acknowledgment
-ws.onmessage = (event) => {
-  const message = JSON.parse(event.data)
-  if (message.type === 'connected') {
-    console.log('Connected to AG-UI')
-  }
-}
-
-// 4. Send IntentFlow events
-function sendFlowEvent(instanceId: string, event: string, payload?: object) {
-  ws.send(JSON.stringify({
-    type: 'CUSTOM',
-    name: 'intentflow.event',
-    value: {
-      instanceId,
-      event,
-      payload
-    }
-  }))
-}
-```
-
-### Message Multiplexing
-
-WebSocket connections handle multiple concurrent Flows:
-
-```typescript
-// Client maintains map of active instances
-const activeFlows = new Map<string, FlowState>()
-
-ws.onmessage = (event) => {
-  const message = JSON.parse(event.data)
-
-  switch (message.type) {
-    case 'RENDER':
-      activeFlows.set(message.instanceId, {
-        intentId: message.intentId,
-        props: message.props,
-        state: message.initialState
-      })
-      renderFlow(message)
-      break
-
-    case 'TRANSITION':
-      const flow = activeFlows.get(message.instanceId)
-      if (flow) {
-        flow.state = message.toState
-        Object.assign(flow.context, message.context)
-        updateFlowState(message)
+  "code": "INVALID_MESSAGE",
+  "category": "validation",
+  "message": "forwardedProps.intentflow is not valid.",
+  "recoverable": false,
+  "details": {
+    "issues": [
+      {
+        "path": "eventId",
+        "code": "invalid_type",
+        "message": "Invalid input: expected string, received undefined"
       }
-      break
-
-    case 'DISMISS':
-      activeFlows.delete(message.instanceId)
-      removeFlow(message)
-      break
+    ]
   }
 }
 ```
 
-### Reconnection
+A proxy or a body limit in front of the endpoint has answers of its own, such as a 413 without such a payload.
+A client must expect a body it cannot read. `@intentflow/react` then reports `SERVICE_UNAVAILABLE`.
 
-Handle disconnects gracefully:
+## One Click at a Time
 
-```typescript
-class IntentFlowConnection {
-  private ws: WebSocket | null = null
-  private reconnectAttempts = 0
-  private maxReconnectAttempts = 5
-  private pendingMessages: ProtocolMessage[] = []
+Send what the user does in the Flows one request after the other: each `event`, `dismiss`, `invoke` and `sync` when the
+last one has its answer. The server would take several at once, and applies what concerns one instance, its parents and
+its children one after another. But the user chose the second act on what the first one showed. When the first fails, do
+not send the ones that wait for it: "Confirm" must not go out when the payment method chosen before it was refused.
 
-  connect() {
-    this.ws = new WebSocket(this.url)
+A prompt is different, because an agent can take minutes to answer it. Its run may stay open while the clicks go
+out beside it, and the buttons keep working. Send the prompt itself when the clicks before it are answered, or name them in
+[`intentflowPendingEventIds`](messages.md#what-the-user-had-on-the-screen).
 
-    this.ws.onclose = () => {
-      if (this.reconnectAttempts < this.maxReconnectAttempts) {
-        const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000)
-        setTimeout(() => this.reconnect(), delay)
-        this.reconnectAttempts++
-      }
-    }
+Because of that, a click can meet a Flow that the agent has just changed. The `expectedRevision` of the
+[client message](messages.md#event) settles it: the click is refused, and the user sees the Flow as it is.
+`@intentflow/react` does all of this.
 
-    this.ws.onopen = () => {
-      this.reconnectAttempts = 0
-      this.sync()
-      this.flushPendingMessages()
-    }
-  }
+The server never speaks first. Between two runs nothing arrives, so a Flow that shows something that changes by
+itself, such as an order's progress, needs an event that the client or the user sends. In the coffee shop that is
+`REFRESH`.
 
-  private sync() {
-    // Request state sync after reconnect
-    this.send({
-      type: 'SYNC_REQUEST',
-      sessionId: this.sessionId,
-      knownInstances: Array.from(this.activeFlows.entries()).map(
-        ([instanceId, flow]) => ({
-          instanceId,
-          lastMessageId: flow.lastMessageId
-        })
-      )
-    })
-  }
+## Broken Connections
 
-  private flushPendingMessages() {
-    for (const message of this.pendingMessages) {
-      this.send(message)
-    }
-    this.pendingMessages = []
-  }
+A stream that ends without `RUN_FINISHED` or `RUN_ERROR` was cut off, and the client cannot know how far the
+server came. AG-UI cannot resume a stream. The rules on the server make it safe to ask again:
 
-  send(message: ProtocolMessage) {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(message))
-    } else {
-      this.pendingMessages.push(message)
-    }
-  }
-}
+- Work that has started is finished and saved, whether or not somebody reads the stream. Work that has not
+  started when the connection closes never does.
+- An `eventId` is applied once. A repeated one is answered with the current snapshot, and with the original error
+  if the event had failed. If the handler is still at work, the answer comes when it is finished.
+
+So after a lost connection:
+
+| The request was      | Do this                                                                                          |
+| -------------------- | ------------------------------------------------------------------------------------------------ |
+| `event`, `dismiss`   | Send the same message with the **same `eventId`** and a new `runId`                              |
+| `invoke`             | The same. It returns the instance the first request opened, if it did                            |
+| `sync`               | Send it again                                                                                    |
+| A prompt             | Do not repeat it by yourself: it could open a second Flow. Send a `sync` to show what came of it, and let the user ask again |
+
+`@intentflow/react` is more careful with events. It sends a `sync` first, and repeats an event only if the
+snapshot shows that it had arrived. One that never arrived is reported to the user and not sent late.
+
+What the server remembers, and what it does not:
+
+- An `eventId` counts for one instance, or for `invoke`, for one Flow in one thread. The server remembers the last
+  50 of each instance, for as long as the instance lives.
+- A request that was refused, with `INVALID_TRANSITION` for example, is not remembered. Sent again, it is judged
+  again.
+- When the user tries once more after a failure, that is a new act and needs a **new `eventId`**. With the old one,
+  the server only repeats the old error.
+- With several server processes, the stored revision still lets only one of them take an event. But a repeat that
+  reaches another process while the handler is at work is answered at once, with the state it waits in and not with
+  the result, and a repeated `invoke` can open a second instance there. More than one process has never been tested;
+  see [Deployment](../guides/deployment.md).
+- A process that stops in the middle of a handler leaves the instance in the state it waited in, until it is dismissed
+  or expires. The repeated event does not start the handler again. Whether the payment went through, only the payment
+  provider knows, which is one reason why handlers get an `idempotencyKey` to pass on.
+
+## Reloads and Sync
+
+A client that starts with a `threadId` it had before sends a `sync`. The answer has the snapshot of each instance
+of that thread that is not dismissed or expired and that this user may see, oldest first. Finished Flows are among
+them, and the child Flows of others.
+
+```text
+data: {"type":"RUN_STARTED","threadId":"thread-8","runId":"run-44","protocolVersion":"1.0"}
+
+data: {"type":"ACTIVITY_SNAPSHOT","messageId":"a723fff8-e63c-4c30-99d4-56845158361f","activityType":"intentflow.flow","content":{"v":1,"instanceId":"a723fff8-e63c-4c30-99d4-56845158361f","intentId":"order.cancel","title":"Cancel Order","revision":1,"status":"active","state":"confirming","context":{"refusal":null},"tags":[],"events":["CONFIRM","KEEP"],"props":{"order":{"id":"1002","status":"received","customerFirstName":"Alex","lines":[{"itemId":"mocha","name":"Mocha","size":"medium","quantity":1,"amount":525}],"total":525,"paidWith":"Visa ending 4242","readyAt":"2026-12-25T06:05:41.135Z","pickupPlace":"Friendly Face, 12 Market Street"}},"displayMode":"modal","dismissable":true,"ackEventIds":["event-27"],"updatedAt":"2026-12-25T06:04:12.303Z"},"replace":true}
+
+data: {"type":"RUN_FINISHED","threadId":"thread-8","runId":"run-44","outcome":{"type":"success"}}
 ```
 
-### Heartbeat
+- The `threadId` must be the same, and the user too. For another user, the answer is empty.
+- If a handler is at work, the run stays open until it has finished, and the new snapshot follows. A user who
+  reloads during a payment sees how it ended. This works for handlers in the process that answers the `sync`.
+  With several processes, ask again while an instance stays in a waiting state.
+- An instance that is not in the answer is gone. Remove it, but only when the run finished and no
+  `intentflow.error` came.
+- Messages do not come back. A client that wants to show the conversation after a reload stores it.
 
-Maintain connection health:
+After a deployment, an instance whose Flow or state no longer exists is left out of the answer and reported to the
+server's log. An event for it gets `FLOW_NOT_FOUND` or `STATE_CONFLICT`, and it can still be dismissed.
 
-```typescript
-// Client sends PING every 30 seconds
-setInterval(() => {
-  if (ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({
-      type: 'PING',
-      messageId: generateId(),
-      timestamp: new Date().toISOString()
-    }))
-  }
-}, 30000)
+## Cancelling
 
-// Server responds with PONG
-// If no PONG received within timeout, reconnect
-```
+Closing the connection cancels a run. That is a weak promise: a handler that has started runs to its end, and its
+result is saved. An agent starts nothing new. A Flow that should be undone needs an event for it. After a cancelled run,
+send a `sync`. This is how a Stop button works, `stop()` in `@intentflow/react`.
 
-## Server-Sent Events (SSE)
+## Browsers on Another Origin
 
-Ideal for server-push scenarios where client rarely sends data.
+A page on another origin than the endpoint needs CORS, which is off until you turn it on:
 
-### Setup
+<!-- sample setup
+import type { FlowServer } from '@intentflow/server'
+declare const flows: FlowServer
+-->
 
-```typescript
-// Client
-const eventSource = new EventSource('/api/intent/stream?session=session_123')
+```ts
+import { createAgentHandler } from '@intentflow/server'
 
-eventSource.onmessage = (event) => {
-  const message = JSON.parse(event.data)
-  handleServerMessage(message)
-}
-
-// Separate HTTP endpoint for client messages
-async function sendEvent(instanceId: string, event: string, payload?: object) {
-  await fetch('/api/intent/event', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ instanceId, event, payload })
-  })
-}
-```
-
-### Server Implementation
-
-```typescript
-// Express example
-app.get('/api/intent/stream', (req, res) => {
-  const sessionId = req.query.session
-
-  res.setHeader('Content-Type', 'text/event-stream')
-  res.setHeader('Cache-Control', 'no-cache')
-  res.setHeader('Connection', 'keep-alive')
-
-  // Send messages as SSE events
-  const subscription = messageQueue.subscribe(sessionId, (message) => {
-    res.write(`data: ${JSON.stringify(message)}\n\n`)
-  })
-
-  // Cleanup on disconnect
-  req.on('close', () => {
-    subscription.unsubscribe()
-  })
+export const handler = createAgentHandler(flows, {
+  cors: {
+    origin: ['https://shop.example.com'],
+    // Besides content-type
+    headers: ['authorization'],
+    // For cookies. Needs named origins, not "*"
+    credentials: true,
+  },
 })
 ```
 
-### Event Types
+The handler then answers `OPTIONS` with a 204, so route that method to it as well, as `all` does above. Native apps need none of this.
 
-SSE supports named event types:
+## Without HTTP
 
-```typescript
-// Server sends typed events
-res.write(`event: render\ndata: ${JSON.stringify(renderMessage)}\n\n`)
-res.write(`event: transition\ndata: ${JSON.stringify(transitionMessage)}\n\n`)
+- `runAgent(flows, input, session)` from `@intentflow/server` takes a `RunAgentInput` and yields the same events, for
+  a transport of your own.
+- `createLocalAgent(flows)` runs the server in the same process as the client, for tests and for a page that brings its
+  Flow server along. See [Without HTTP](../../packages/server/README.md#without-http) in the README of the server.
+- `flows.watch({ threadId, session, signal })` gives every change of a Flow in a thread, whoever caused it, so an
+  endpoint of your own can push what another connection did. It knows only its own process.
+- `createFlowClient(transport)` from `@intentflow/react` is the client without AG-UI. A transport is one function
+  that carries a client message or a prompt and passes on what comes back: snapshots, text, tool calls, errors and
+  questions.
 
-// Client handles by type
-eventSource.addEventListener('render', (event) => {
-  handleRender(JSON.parse(event.data))
-})
+## MCP
 
-eventSource.addEventListener('transition', (event) => {
-  handleTransition(JSON.parse(event.data))
-})
-```
+An MCP host is not a client of this endpoint. `@intentflow/mcp` serves the same Flows as tools: opening one is a
+tool call whose arguments are the entities, and the result has the snapshot as `structuredContent`. A tool error has
+an [error payload](errors.md) there. There is no stream, so a result holds the last snapshot of a call and not the
+ones on the way. The page that shows a Flow inside the host sends [client messages](messages.md#client-messages)
+through a tool that hosts hide from the model, and gets `{ "snapshots": [...], "errors": [...] }`. See
+[MCP Integration](../guides/mcp-integration.md).
 
-## MCP Transport
+## What There Is Not
 
-For Model Context Protocol integrations (Claude, ChatGPT, etc.). MCP is one of AG-UI's supported transports.
-
-### Tool Registration
-
-IntentFlow exposes Flows as MCP tools:
-
-```typescript
-// MCP Server exposes Flows as tools
-const server = new McpServer({
-  name: 'coffee-shop',
-  version: '1.0.0',
-})
-
-// Register each Flow as a tool
-for (const flow of registry.getFlows()) {
-  server.tool(
-    flow.intentId.replace('.', '_'),  // MCP tool names can't have dots
-    flow.meta.description,
-    zodToJsonSchema(flow.extractionSchema),
-    async (params) => {
-      // Hydrate and render
-      const props = await hydrateFlow(flow.intentId, params)
-      const html = await renderFlowToHtml(flow, props)
-
-      return {
-        content: [{ type: 'text', text: html }]
-      }
-    }
-  )
-}
-```
-
-### Stateless Operation
-
-MCP is typically stateless. Each tool call is independent:
-
-```typescript
-server.tool('order.place', '...', schema, async (params) => {
-  // Create ephemeral session for this interaction
-  const session = createEphemeralSession()
-
-  // Hydrate props
-  const props = await hydrateFlow('order.place', params, session)
-
-  // Render to HTML
-  const html = renderToString(<PlaceOrderFlow {...props} />)
-
-  // For mutations, execute immediately or return confirmation
-  if (props.requiresConfirmation) {
-    return {
-      content: [{
-        type: 'text',
-        text: `${html}\n\nReply "confirm" to place this order.`
-      }]
-    }
-  }
-
-  return { content: [{ type: 'text', text: html }] }
-})
-```
-
-### Confirmation Pattern
-
-Handle mutations via follow-up messages:
-
-```typescript
-// First call: Show confirmation
-server.tool('order.place', ..., async (params) => {
-  const props = await hydrateFlow('order.place', params)
-  const html = renderConfirmationHtml(props)
-
-  // Store pending order in short-lived cache
-  await cache.set(`pending:${session.id}`, props, { ttl: 300 })
-
-  return {
-    content: [{
-      type: 'text',
-      text: html + '\n\nSay "confirm" to complete your order.'
-    }]
-  }
-})
-
-// Second call: Execute
-server.tool('order.confirm', 'Confirm pending order', {}, async () => {
-  const pending = await cache.get(`pending:${session.id}`)
-  if (!pending) {
-    return { content: [{ type: 'text', text: 'No pending order found.' }] }
-  }
-
-  const result = await executeOrder(pending)
-  await cache.delete(`pending:${session.id}`)
-
-  return {
-    content: [{
-      type: 'text',
-      text: renderSuccessHtml(result)
-    }]
-  }
-})
-```
-
-## Transport Selection Guide
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Choose Your Transport                    │
-├─────────────────────────────────────────────────────────────┤
-│                                                             │
-│  Building a native/web app?                                 │
-│    ├── Need real-time updates? ───► WebSocket (AG-UI)      │
-│    └── Standard interactions? ────► HTTP + SSE (AG-UI)     │
-│                                                             │
-│  Building an MCP integration?                               │
-│    └── AI agent tools ────────────► MCP (AG-UI adapter)    │
-│                                                             │
-│  Need maximum compatibility?                                │
-│    └── HTTP + SSE (AG-UI default)                          │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
-## Security by Transport
-
-AG-UI handles transport security. IntentFlow adds Flow-level authorization:
-
-| Transport | Auth Mechanism | IntentFlow Considerations |
-|-----------|---------------|---------------------------|
-| HTTP + SSE | Bearer token in header | Validate per-request |
-| WebSocket | Token in handshake | Validate on connect |
-| MCP | Host-provided auth | Validate tool call permissions |
-
-All transports should use TLS in production. See the [AG-UI security documentation](https://docs.ag-ui.com) for transport-layer security details.
+There is no WebSocket transport, no push from the server between runs, no resuming of a stream and no binary
+encoding. AG-UI defines a protobuf binding; IntentFlow does not offer it, whatever the `Accept` header says.
+[Deferred](../reference/deferred.md) lists what else version 0.1 leaves out.

@@ -1,481 +1,251 @@
 # Flows
 
-The **Flow** is the fundamental primitive in IntentFlow. Understanding Flows is understanding the framework.
+A **Flow** is the screen that answers an [intent](intents.md), one thing someone can ask your application for, such
+as placing an order, tracking it or cancelling it. Each intent has one. Unlike a page, a Flow has no URL. It opens
+when someone asks for it.
 
-## What is a Flow?
+A Flow brings three things together:
 
-A Flow is a self-contained unit of application functionality. Unlike a "page" or "screen" that exists at a URL, a Flow exists as a capability that can be invoked by intent.
+- **What goes in**: a schema for what can be read from the request (the *entities*), and one for what the
+  component shows (the *props*).
+- **What can happen**: a state machine, with the events that a user may send in each state.
+- **What it looks like**: a React component.
 
-Examples of Flows:
-- `order.place` — Build and submit a new order
-- `order.track` — Display order status and ETA
-- `order.cancel` — Cancel a pending order
-- `menu.browse` — Explore available items
-- `account.update_payment` — Change default payment method
+The first two are the definition, which the server and the client share. The component belongs to the client.
+The parts that only the server needs (how people ask for the intent, where the data comes from, what the events
+do) are registered on the server.
 
-Each Flow packages three things together:
+## A Definition
 
-| Aspect | Purpose | Implementation |
-|--------|---------|----------------|
-| **Intent Schema** | What data is needed to start this Flow | Zod schema |
-| **State Machine** | What states and transitions are valid | XState machine |
-| **Component** | How the Flow renders visually | React component |
+This is the whole definition of `order.cancel` in the [coffee shop
+example](../../examples/coffee-shop/README.md). It asks before it cancels an order, and tells the user when it
+is too late. The file is `flows/order/cancel/definition.ts`:
 
-## Flow Anatomy
+<!-- sample file shop/order.ts
+export * from 'repo/examples/coffee-shop/shop/order.ts'
+-->
 
-A Flow lives in a directory with this structure:
+```ts [flows/order/cancel/definition.ts]
+import { defineFlow, type EventUnion } from '@intentflow/core'
+import { assign, setup } from 'xstate'
+import * as z from 'zod'
+import { orderSchema } from '../../../shop/order.ts'
 
-```
-/flows/order/place/
-├── definition.ts    # Intent schema + state machine
-├── component.tsx    # Universal React component
-└── index.ts         # Exports
-```
+const events = { CONFIRM: null, KEEP: null }
+const internalEvents = { CANCELLED: null, REFUSED: z.object({ reason: z.string() }) }
 
-### The Definition (`definition.ts`)
-
-The definition declares the Flow's identity, input requirements, and behavioral rules.
-
-```typescript
-import { z } from 'zod'
-import { createMachine } from 'xstate'
-import { defineFlow } from '@intentflow/core'
-
-// Shared schemas
-const menuItemSchema = z.object({
-  id: z.string().uuid(),
-  name: z.string(),
-  price: z.number().positive(),
-  options: z.array(z.object({
-    id: z.string(),
-    name: z.string(),
-    choices: z.array(z.object({
-      id: z.string(),
-      label: z.string(),
-      priceModifier: z.number().default(0),
-    })),
-  })).optional(),
-})
-
-const orderItemSchema = z.object({
-  item: menuItemSchema,
-  quantity: z.number().int().positive(),
-  selectedOptions: z.record(z.string()).optional(),
-  specialInstructions: z.string().optional(),
-})
-
-export const placeOrderFlow = defineFlow({
-  // Unique identifier used for intent matching
-  intentId: 'order.place',
-
-  // Human-readable metadata for registry/documentation
-  meta: {
-    title: 'Place Order',
-    description: 'Build and submit a new order',
-    category: 'orders',
-  },
-
-  // Schema defining required and optional props
-  schema: z.object({
-    items: z.array(orderItemSchema).min(1),
-    location: z.object({
-      id: z.string().uuid(),
-      name: z.string(),
-      address: z.string(),
-      estimatedTime: z.number(), // minutes
-    }),
-    paymentMethods: z.array(z.object({
-      id: z.string().uuid(),
-      label: z.string(),
-      type: z.enum(['card', 'wallet', 'gift_card']),
-    })).min(1),
-  }),
-
-  // State machine governing Flow lifecycle
-  machine: createMachine({
-    id: 'placeOrder',
-    initial: 'review',
-    states: {
-      review: {
-        on: {
-          CONFIRM: 'processing',
-          EDIT_ITEM: 'editing',
-          REMOVE_ITEM: {
-            actions: 'removeItem',
-            target: 'review',
-          },
-          CANCEL: 'cancelled',
-        },
-      },
-      editing: {
-        on: {
-          SAVE: 'review',
-          CANCEL: 'review',
-        },
-      },
-      processing: {
-        on: {
-          SUCCESS: 'confirmed',
-          FAILURE: 'error',
-        },
-      },
-      confirmed: {
-        type: 'final',
-        meta: {
-          followUp: 'order.track', // Suggest next Flow
-        },
-      },
-      error: {
-        on: {
-          RETRY: 'processing',
-          CANCEL: 'cancelled',
-        },
-      },
-      cancelled: {
-        type: 'final',
-      },
-    },
-  }),
-})
-```
-
-### The Component (`component.tsx`)
-
-The component renders the Flow's visual representation. It receives validated props and the current state machine context.
-
-```tsx
-import { Stack, Text, Button, Card } from '@intentflow/ui'
-import { useFlowState, useFlowDispatch } from '@intentflow/react'
-import type { PlaceOrderFlowProps } from './definition'
-
-export function PlaceOrderFlow(props: PlaceOrderFlowProps) {
-  const state = useFlowState()
-  const dispatch = useFlowDispatch()
-
-  if (state.matches('review')) {
-    const total = calculateTotal(props.items)
-
-    return (
-      <Stack padding="$4" gap="$3">
-        <Text variant="heading">Review Order</Text>
-        <Text variant="caption">{props.location.name} · {props.location.estimatedTime} min</Text>
-
-        {props.items.map((orderItem, index) => (
-          <OrderItemCard
-            key={index}
-            item={orderItem}
-            onEdit={() => dispatch({ type: 'EDIT_ITEM', index })}
-            onRemove={() => dispatch({ type: 'REMOVE_ITEM', index })}
-          />
-        ))}
-
-        <Card variant="subtle">
-          <Stack direction="row" justify="between">
-            <Text>Total</Text>
-            <Text variant="bold">${total.toFixed(2)}</Text>
-          </Stack>
-        </Card>
-
-        <PaymentSelector
-          methods={props.paymentMethods}
-          selected={state.context.selectedPaymentId}
-          onSelect={(id) => dispatch({ type: 'SELECT_PAYMENT', id })}
-        />
-
-        <Stack direction="row" gap="$2">
-          <Button variant="secondary" onPress={() => dispatch('CANCEL')}>
-            Cancel
-          </Button>
-          <Button variant="primary" onPress={() => dispatch('CONFIRM')}>
-            Place Order · ${total.toFixed(2)}
-          </Button>
-        </Stack>
-      </Stack>
-    )
-  }
-
-  if (state.matches('processing')) {
-    return <ProcessingSpinner message="Placing your order..." />
-  }
-
-  if (state.matches('confirmed')) {
-    return (
-      <SuccessCard
-        title="Order Placed!"
-        message={`Your order will be ready in ~${props.location.estimatedTime} minutes`}
-        orderId={state.context.orderId}
-        action={{
-          label: 'Track Order',
-          onPress: () => dispatch({ type: 'NAVIGATE', to: 'order.track' }),
-        }}
-      />
-    )
-  }
-
-  if (state.matches('error')) {
-    return (
-      <ErrorCard
-        message={state.context.errorMessage}
-        onRetry={() => dispatch('RETRY')}
-        onCancel={() => dispatch('CANCEL')}
-      />
-    )
-  }
-
-  return null
-}
-```
-
-## Flow Lifecycle
-
-A Flow moves through a predictable lifecycle:
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│                                                             │
-│  1. INVOKE                                                  │
-│     AI matches user intent → selects Flow from Registry     │
-│                                                             │
-│  2. HYDRATE                                                 │
-│     Server fetches required data → validates against schema │
-│                                                             │
-│  3. RENDER                                                  │
-│     Server emits protocol instruction → client renders UI   │
-│                                                             │
-│  4. INTERACT                                                │
-│     User actions dispatch events → state machine transitions│
-│                                                             │
-│  5. MUTATE (if applicable)                                  │
-│     Terminal states may trigger server-side mutations       │
-│                                                             │
-│  6. COMPLETE                                                │
-│     Flow reaches final state → dismissed or replaced        │
-│                                                             │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Invoke
-
-The AI layer receives user input and determines which Flow to invoke:
-
-```
-User: "I want to order a cappuccino"
-AI:   Intent detected → order.place
-      Entities extracted → { item: "cappuccino", quantity: 1 }
-```
-
-Intent matching can use embeddings, keyword matching, or explicit tool selection—the mechanism is pluggable. What matters is the output: a specific `intentId` and optional extracted entities.
-
-### Hydrate
-
-The server fetches data needed to populate the Flow's props:
-
-```typescript
-// Server-side orchestration
-const props = await hydrateFlow('order.place', {
-  userId: session.userId,
-  entities: { item: 'cappuccino', quantity: 1 },
-  context: { locationId: session.preferredLocation }
-})
-
-// Returns validated props:
-// {
-//   items: [{ item: { id: '...', name: 'Cappuccino', price: 4.50 }, quantity: 1 }],
-//   location: { id: '...', name: 'Main St', estimatedTime: 8 },
-//   paymentMethods: [...]
-// }
-```
-
-The schema ensures props are complete and correctly typed before rendering.
-
-### Render
-
-The server emits an AG-UI event with the IntentFlow render payload:
-
-```json
-{
-  "type": "CUSTOM",
-  "name": "intentflow.render",
-  "value": {
-    "intentId": "order.place",
-    "instanceId": "flow_abc123",
-    "props": {
-      "items": [{
-        "item": { "id": "item_123", "name": "Cappuccino", "price": 4.50 },
-        "quantity": 1
-      }],
-      "location": {
-        "id": "loc_456",
-        "name": "123 Main St",
-        "estimatedTime": 8
-      },
-      "paymentMethods": [
-        { "id": "pm_789", "label": "Visa ••4242", "type": "card" }
-      ]
-    }
-  }
-}
-```
-
-The client receives the AG-UI event, looks up `order.place` in its component registry, and renders the corresponding component with the provided props.
-
-### Interact
-
-User interactions dispatch events to the state machine:
-
-```typescript
-// User taps "Place Order"
-dispatch('CONFIRM')
-
-// State transitions: review → processing
-// Client re-renders to show processing state
-```
-
-For events that require server involvement (like submitting the order), the client sends an AG-UI event to the server:
-
-```json
-{
-  "type": "CUSTOM",
-  "name": "intentflow.event",
-  "value": {
-    "instanceId": "flow_abc123",
-    "event": "CONFIRM",
-    "payload": {
-      "selectedPaymentId": "pm_789"
-    }
-  }
-}
-```
-
-The server processes the event, executes the order mutation, and responds with a transition event.
-
-### Complete
-
-When the state machine reaches a final state (`confirmed`, `cancelled`), the Flow is complete. The orchestration layer may:
-
-- Dismiss the Flow and return to ambient listening
-- Automatically invoke a follow-up Flow (e.g., `order.track`)
-- Present options for next actions
-
-## Flow Categories
-
-Flows generally fall into patterns:
-
-### Display Flows
-Read-only presentation of information.
-
-```typescript
-defineFlow({
-  intentId: 'order.track',
-  schema: z.object({
-    orderId: z.string(),
-    status: z.enum(['received', 'preparing', 'ready', 'picked_up']),
-    items: z.array(orderItemSchema),
-    estimatedReadyTime: z.string().datetime(),
-    location: locationSchema,
-  }),
-  machine: createMachine({
-    id: 'trackOrder',
-    initial: 'viewing',
-    states: {
-      viewing: {
-        on: {
-          REFRESH: 'viewing',
-          DISMISS: 'done',
-        },
-      },
-      done: { type: 'final' },
-    },
-  }),
-})
-```
-
-### Action Flows
-Collect input and execute a mutation.
-
-State pattern: `review → processing → success/error`
-
-### Wizard Flows
-Multi-step processes with branching paths.
-
-State pattern: `step1 → step2 → step3 → review → submit → complete`
-
-### Confirmation Flows
-Simple yes/no decisions.
-
-```typescript
-defineFlow({
+/** Asks before it cancels an order */
+export const cancelOrderFlow = defineFlow({
   intentId: 'order.cancel',
-  schema: z.object({
-    orderId: z.string(),
-    orderSummary: z.string(),
-    refundAmount: z.number().optional(),
-    refundEligible: z.boolean(),
+  meta: {
+    title: 'Cancel Order',
+    description: 'Cancel an order that is not ready yet, after asking for confirmation',
+    category: 'orders',
+    displayMode: 'modal',
+  },
+  entities: z.object({
+    orderId: z.string().optional().describe('Order number; the latest order without one'),
   }),
-  machine: createMachine({
-    id: 'cancelOrder',
+  schema: z.object({ order: orderSchema }),
+  events,
+  internalEvents,
+  permissions: { auth: 'authenticated' },
+  machine: setup({
+    types: {} as {
+      /** Why the order can no longer be cancelled */
+      context: { refusal: string | null }
+      events: EventUnion<typeof events> | EventUnion<typeof internalEvents>
+    },
+  }).createMachine({
+    context: { refusal: null },
     initial: 'confirming',
     states: {
-      confirming: {
+      confirming: { on: { CONFIRM: 'cancelling', KEEP: 'kept' } },
+      cancelling: {
+        tags: 'busy',
         on: {
-          CONFIRM: 'processing',
-          DECLINE: 'declined',
+          CANCELLED: 'cancelled',
+          REFUSED: {
+            target: 'refused',
+            actions: assign({ refusal: ({ event }) => event.reason }),
+          },
         },
       },
-      processing: {
-        on: {
-          SUCCESS: 'cancelled',
-          FAILURE: 'error',
-        },
-      },
+      // Not final, as the Flow that opened this one would close it before the reason is read
+      refused: { on: { KEEP: 'kept' } },
       cancelled: { type: 'final' },
-      declined: { type: 'final' },
-      error: {
-        on: {
-          RETRY: 'processing',
-          DECLINE: 'declined',
-        },
-      },
+      kept: { type: 'final' },
     },
   }),
 })
+
+export type CancelOrderFlow = typeof cancelOrderFlow
 ```
 
-## Composing Flows
+| Option | What it is |
+| --- | --- |
+| `intentId` | The name of the intent that the Flow answers, lower case and dotted. See [Intents](intents.md#the-name-of-an-intent) |
+| `meta.title` | Shown to users when the Flow has to be named. Required |
+| `meta.description` | What the Flow does, in a sentence. A model reads it to choose. Required |
+| `meta.category` | Groups Flows in the registry |
+| `meta.displayMode` | `inline` (the default), `modal`, `sheet` or `fullscreen`. See [Rendering](rendering.md#display-modes) |
+| `meta.dismissable` | Whether the user can close it before it is finished. `true` by default |
+| `entities` | What a caller may supply: a model, an MCP host, the client or another Flow. None by default |
+| `schema` | The props. Only your server makes them |
+| `events` | The events a client may send, each with a schema for its payload, or `null` for none |
+| `internalEvents` | Events that only the server raises, with their payloads |
+| `machine` | An XState 5 machine, made with `setup(...).createMachine(...)` or `createMachine(...)` |
+| `permissions` | Who may use it: `auth`, `roles`, `scopes`, `features`. See [Registry](registry.md#permissions) |
+| `version` | Sent along in each snapshot. For your information only |
 
-Flows can invoke other Flows. A "Reorder Previous" flow might compose:
+`EventUnion` turns the maps of schemas into the types of the machine's events, so that they are written down
+once. From the definition you also get `FlowProps`, `FlowEntities`, `FlowEvent`, `FlowContext` and
+`FlowStateValue`, for example `FlowProps<CancelOrderFlow>`.
 
-1. `order.history` (Display Flow) — Show past orders
-2. `order.place` (Action Flow) — Place the selected order
-3. `order.track` (Display Flow) — Track the new order
+## Entities Are Not Props
 
-The parent Flow's state machine manages the composition:
+The user says "cancel my order". They have not said which one, what is in it, or what they get back. So the
+entities of this Flow are one optional `orderId`, and its props are a complete order.
 
-```typescript
-machine: createMachine({
-  id: 'reorderFlow',
-  initial: 'selectingOrder',
-  states: {
-    selectingOrder: {
-      invoke: { src: 'order.history' },
-      on: {
-        'done.selected': 'placingOrder',
-        'done.dismissed': 'cancelled',
-      },
-    },
-    placingOrder: {
-      invoke: { src: 'order.place' },
-      on: {
-        'done.confirmed': 'tracking',
-        'done.cancelled': 'cancelled',
-      },
-    },
-    tracking: {
-      invoke: { src: 'order.track' },
-      on: { 'done.*': 'complete' },
-    },
-    complete: { type: 'final' },
-    cancelled: { type: 'final' },
+Your **hydrator** makes the second from the first, on the server, with data that no caller can supply. In the
+coffee shop, the part of `flows/order/cancel/server.ts` that does it is:
+
+<!-- sample file flows/session.ts
+export * from 'repo/examples/coffee-shop/flows/session.ts'
+-->
+
+<!-- sample file flows/order/find-order.ts
+export * from 'repo/examples/coffee-shop/flows/order/find-order.ts'
+-->
+
+<!-- sample file shop/shop.ts
+export * from 'repo/examples/coffee-shop/shop/shop.ts'
+-->
+
+<!-- sample setup
+import { cancellationRefusal, type Shop } from './shop/shop.ts'
+import { findOrder } from './flows/order/find-order.ts'
+import { cancelOrderFlow } from './flows/order/cancel/definition.ts'
+declare const shop: Shop
+-->
+
+```ts
+import { defineHydrator, HydrationError } from '@intentflow/server'
+
+const hydrator = defineHydrator({
+  flow: cancelOrderFlow,
+  hydrate({ entities, session }) {
+    const order = findOrder(shop, session, entities.orderId)
+    const refusal = cancellationRefusal(order)
+    if (refusal) throw new HydrationError(refusal, { suggest: 'order.track' })
+    return { order }
   },
 })
 ```
+
+A `HydrationError` is a reason that the user can be told, such as "Order 1001 is ready for pickup, so it can
+no longer be cancelled." With `suggest`, a user who asked in words is offered that Flow instead. Without a
+hydrator, the entities are the props.
+
+## The State Machine
+
+The machine starts with the props as its `input`, so its context can begin with them:
+
+<!-- sample setup
+import { assign, setup } from 'xstate'
+-->
+
+```ts
+const machine = setup({
+  types: {} as {
+    input: { paymentMethods: { id: string }[] }
+    context: { paymentMethodId: string | null }
+    events: { type: 'SELECT_PAYMENT'; id: string }
+  },
+}).createMachine({
+  context: ({ input }) => ({ paymentMethodId: input.paymentMethods[0]?.id ?? null }),
+  on: {
+    SELECT_PAYMENT: { actions: assign({ paymentMethodId: ({ event }) => event.id }) },
+  },
+})
+```
+
+It decides what is allowed, and nothing else. The server keeps it as JSON between two requests and no actor
+runs, so there is no `invoke`, no `after` and no spawned actor. Work belongs in a
+[handler](state-and-events.md#handlers), which answers with an event. Of the actions, `assign`
+has an effect, and so do `raise` without a delay and an `enqueueActions` made of these two. A delayed `raise`
+fails when the machine takes it, and any other action is ignored.
+
+This was different in the original design, where the machine called other Flows with `invoke`. Now a state
+names its child Flow in its `meta`; see [State and Events](state-and-events.md#child-flows).
+
+Two things to know about the context:
+
+- **The client sees all of it**, and so does an MCP host's model. Keep secrets out.
+- **It must be JSON.** Use an ISO string for a date. A `Date`, `Map`, `Set`, `NaN` or class instance is
+  refused with an error that names the field.
+
+## What `defineFlow` Refuses
+
+A definition that cannot work throws a `FlowDefinitionError` when your app loads, with the Flow and the part
+at fault, for example `Flow "order.place": events.CONFRIM: no state of the machine handles this event`. It
+checks that:
+
+- `intentId` is lower case words joined by dots, and `meta.title` and `meta.description` are there
+- `schema`, `entities` and every payload are Zod 4 object schemas that survive JSON: no dates, maps, sets,
+  bigints or transforms. Use `z.iso.datetime()` for a date
+- every event is handled by some state, with a target or an action
+- no event is both a client event and an internal one, and no client event is named `done` or starts with
+  `done.`
+- the machine has no `invoke` and no `after`
+- the `output` of a final state is not lost, which happens when the root of the machine has no `output` too
+
+The registry then checks how the Flows fit together; see [Registry](registry.md#what-it-refuses).
+
+## The Life of a Flow
+
+1. **Match.** A message is matched to the intent, and its entities are read. A client, an MCP host or another
+   Flow can also ask for it by name.
+2. **Hydrate.** The server checks the permissions and the entities, and calls your hydrator. The result is
+   checked against `schema`.
+3. **Start.** The machine starts, the instance is stored, and a snapshot goes to the client.
+4. **Render.** The client renders the component for the `intentId`.
+5. **Interact.** Each event the user sends is checked, applied to the machine, stored and answered with a new
+   snapshot. If the event has a handler, that runs next, and its result is one more snapshot.
+6. **Finish.** In a final state the instance is `done`. It stays on the screen, with its output and perhaps a
+   [follow-up](state-and-events.md#follow-ups), until it is dismissed or expires.
+
+An instance also ends as `dismissed` when the user closes it, when another one takes its place, or when its
+parent Flow closes. After 30 minutes without a change it expires; `instanceTtlMs` changes that.
+
+## Kinds of Flows
+
+The framework knows one kind. In practice they follow a few patterns:
+
+| Pattern | States | In the coffee shop |
+| --- | --- | --- |
+| **Display**: shows something | one state, and events that refresh or filter | `order.track` |
+| **Action**: collects input and does something | `reviewing` → `processing` → `confirmed` or `failed` | `order.place` |
+| **Confirmation**: asks yes or no | `confirming` → `cancelling` → `cancelled`, or `kept` | `order.cancel` |
+| **Wizard**: several steps, perhaps with branches | a state for each step, then as an action | `menu.browse`: the list, then the size and quantity of one item |
+
+An action needs a state between the button and the result. A snapshot goes out as soon as the machine has
+accepted the event, before the handler runs, and with `CONFIRM: 'confirmed'` the user would be told that the
+order is placed while the payment is still running.
+
+## Files
+
+In the example, each Flow has a folder:
+
+```text
+flows/order/cancel/
+├── definition.ts   what goes in, and what can happen; shared by server and client
+├── server.ts       the intent, the hydrator and the handlers
+├── component.tsx   what the user sees in each state
+└── index.ts        the definition and the component, for the client
+```
+
+This is a convention, and nothing looks for these files. Keep the server part out of what the client imports,
+or your prices and queries end up in the browser bundle.
+
+[Building Flows](../guides/building-flows.md) writes one from start to finish.

@@ -1,0 +1,84 @@
+.name-panel {
+  position: relative;
+  color: var(--print-blue);
+  background: var(--cup-white);
+  border-radius: var(--corner);
+}
+
+.name-panel dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin: 0;
+}
+
+.name-panel dl > div {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 12px 10px 8px 14px;
+}
+
+.name-panel dl > div + div {
+  min-width: 9.75rem;
+  border-left: var(--printed-line);
+}
+
+.name-panel dt {
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+}
+
+.name-panel dd {
+  margin: 0;
+}
+
+.name-panel-name {
+  container-type: inline-size;
+}
+
+/* A long name gets smaller, and breaks once it would be too small to read */
+.name-panel-name .handwriting {
+  --handwriting-size: min(5.75rem, 100cqi / (var(--letters) * 0.42));
+  width: fit-content;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.name-panel-pickup {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  --handwriting-size: 3.625rem;
+  font-weight: 800;
+}
+
+@container (max-width: 20rem) {
+  .name-panel dl > div + div {
+    min-width: 0;
+  }
+
+  .name-panel-pickup {
+    --handwriting-size: 2.75rem;
+  }
+}
+
+/* Large text on a small screen */
+@container (max-width: 16rem) {
+  .name-panel dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .name-panel dl > div + div {
+    border-top: var(--printed-line);
+    border-left: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .name-panel {
+    border: 1px solid;
+  }
+}

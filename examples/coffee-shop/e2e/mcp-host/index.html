@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>MCP Host</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font: 14px / 1.5 system-ui;
+      }
+      body {
+        max-width: 40rem;
+        margin: 1rem auto;
+        padding: 0 1rem;
+      }
+      iframe {
+        width: 100%;
+        height: 0;
+        border: 0;
+      }
+      pre {
+        max-height: 8rem;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="view"></div>
+    <h2 id="calls">Calls From the View</h2>
+    <ol aria-labelledby="calls"></ol>
+    <h2 id="model">What the Model Reads</h2>
+    <ol aria-labelledby="model"></ol>
+    <script type="module" src="./host.ts"></script>
+  </body>
+</html>

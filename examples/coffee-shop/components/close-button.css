@@ -1,0 +1,55 @@
+.close-button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  color: var(--cup-white);
+  /* Its own blue, for when white paper scrolls under it */
+  background: var(--print-blue);
+  border: 0;
+  border-radius: var(--corner);
+  cursor: pointer;
+}
+
+.close-button:hover {
+  background-image: linear-gradient(var(--white-veil) 0 100%);
+}
+
+button.close-button:focus-visible {
+  outline: 3px solid var(--cup-white);
+  outline-offset: -3px;
+}
+
+.close-button::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  clip-path: polygon(
+    17.8% 7.2%,
+    50% 39.4%,
+    82.2% 7.2%,
+    92.8% 17.8%,
+    60.6% 50%,
+    92.8% 82.2%,
+    82.2% 92.8%,
+    50% 60.6%,
+    17.8% 92.8%,
+    7.2% 82.2%,
+    39.4% 50%,
+    7.2% 17.8%
+  );
+}
+
+/* A fill is gone in the colors of the system, so an edge says where the button is */
+@media (forced-colors: active) {
+  .close-button {
+    border: 1px solid;
+  }
+
+  .close-button::before {
+    background: ButtonText;
+  }
+}

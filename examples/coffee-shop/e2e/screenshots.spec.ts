@@ -1,0 +1,80 @@
+import { expect, picture, test } from './coffee-shop.ts'
+
+const sizes = [
+  { name: 'desktop', width: 1280, height: 900 },
+  { name: 'mobile', width: 390, height: 844 },
+]
+
+for (const { name, ...viewport } of sizes) {
+  test.describe(name, () => {
+    // The inspector is open or closed by the width the page loads at
+    test.use({ viewport })
+
+    test(`pictures of the main states, ${name}`, async ({ shop, page }, { project }) => {
+      const take = async (state: string) => {
+        await page.waitForTimeout(400)
+        await page.screenshot({ path: picture(`${project.name}/${name}-${state}`), fullPage: true })
+      }
+      await take('01-start')
+
+      await shop.say('Show me the menu')
+      await expect(shop.flow('Menu')).toBeVisible()
+      await take('02-menu')
+
+      await shop.flow('Menu').getByRole('button', { name: 'Choose Cappuccino' }).click()
+      await expect(shop.flow('Menu').getByRole('button', { name: /^Order This/ })).toBeVisible()
+      await take('02-menu-item')
+      await shop.flow('Menu').getByRole('button', { name: 'Back to Menu' }).click()
+
+      await shop.say('Order a large latte')
+      const order = shop.flow('Place Order')
+      await expect(order).toBeVisible()
+      await take('03-order')
+
+      await order.getByRole('button', { name: 'Add Item' }).click()
+      await expect(shop.overlay('Menu')).toBeVisible()
+      await take('04-add-item')
+      const menu = shop.overlay('Menu')
+      await menu.getByRole('button', { name: 'Choose Cappuccino' }).click()
+      await expect(menu.getByRole('button', { name: 'Add Item: $4.50' })).toBeVisible()
+      await take('04-add-item-choice')
+      await menu.getByRole('button', { name: 'Add Item: $4.50' }).click()
+      await expect(menu).toBeHidden()
+      await order.getByRole('button', { name: 'Add Item' }).click()
+      await menu.getByRole('button', { name: 'Pastries' }).click()
+      await menu.getByRole('button', { name: 'Choose Butter Croissant' }).click()
+      await take('04-add-item-one-size')
+      await menu.getByRole('button', { name: 'Add Item: $3.75' }).click()
+      await expect(menu).toBeHidden()
+      await take('04-item-added')
+
+      await order.getByRole('button', { name: /^Mastercard/ }).click()
+      await order.getByRole('button', { name: /^Place Order/ }).click()
+      await expect(order.getByRole('button', { name: 'Placing Order' })).toBeVisible()
+      await take('05-processing')
+      await expect(order.getByRole('alert')).toBeVisible()
+      await take('06-declined')
+
+      await order.getByRole('button', { name: /^Visa/ }).click()
+      await order.getByRole('button', { name: /^Try Again/ }).click()
+      await expect(order.getByRole('button', { name: 'Track Order' })).toBeVisible()
+      await take('07-confirmed')
+
+      const tracking = await shop.track(order)
+      await take('08-tracking')
+      await tracking.getByRole('button', { name: 'Cancel Order' }).click()
+      await expect(shop.overlay('Cancel Order')).toBeVisible()
+      await take('09-cancel')
+      await shop.overlay('Cancel Order').getByRole('button', { name: 'Cancel Order' }).click()
+      await expect(shop.overlay('Cancel Order')).toBeHidden()
+      await take('10-cancelled')
+
+      await shop.say('menu or track my order')
+      await take('11-question')
+      if (name === 'mobile') {
+        await shop.inspectorToggle.click()
+        await take('12-inspector')
+      }
+    })
+  })
+}

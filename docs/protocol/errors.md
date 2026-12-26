@@ -1,503 +1,258 @@
-# Error Handling
+# Errors
 
-This document specifies error handling patterns in the IntentFlow Protocol.
-
-## Error Philosophy
-
-1. **Errors are data** — Errors are structured messages, not exceptions
-2. **Recoverable by default** — Most errors should offer a path forward
-3. **Client-friendly** — Error messages are safe to display to users
-4. **Debug-rich** — Details are available for debugging without exposing internals
-
-## Error Message Structure
-
-```typescript
-interface ErrorMessage {
-  type: 'ERROR'
-  messageId: string
-  timestamp: string
-  version: '1.0'
-
-  // Classification
-  code: ErrorCode
-  category: ErrorCategory
-
-  // User-facing
-  message: string           // Safe to display to users
-  title?: string            // Short error title
-
-  // Context
-  instanceId?: string       // Related Flow instance
-  inReplyTo?: string        // Triggering message
-
-  // Debug info (may be filtered in production)
-  details?: Record<string, unknown>
-  stack?: string
-
-  // Recovery
-  recoverable: boolean
-  recovery?: RecoveryAction[]
-  retryAfter?: number       // Seconds
-}
-
-type ErrorCategory =
-  | 'validation'    // Input/schema errors
-  | 'permission'    // Auth/authorization errors
-  | 'state'         // Invalid state transition
-  | 'external'      // External service failure
-  | 'internal'      // Server errors
-
-interface RecoveryAction {
-  type: 'retry' | 'modify' | 'dismiss' | 'navigate'
-  label: string
-  action?: string           // Event to dispatch
-  payload?: Record<string, unknown>
-}
-```
-
-## Error Codes
-
-### Validation Errors (4xx equivalent)
-
-| Code | Description | Typical Cause |
-|------|-------------|---------------|
-| `INVALID_MESSAGE` | Malformed protocol message | Bad JSON, missing fields |
-| `INVALID_PROPS` | Props don't match schema | Type mismatch, missing required |
-| `INVALID_EVENT` | Unknown event type | Typo, client/server mismatch |
-| `INVALID_TRANSITION` | Event not valid in current state | UI out of sync |
-| `INVALID_PAYLOAD` | Event payload invalid | Bad user input |
-
-**Example:**
+An error is a message with a code, a text for the user, and what the user can do about it. This one came back
+for an order with a size that does not exist:
 
 ```json
 {
-  "type": "ERROR",
-  "code": "INVALID_PROPS",
+  "code": "INVALID_PAYLOAD",
   "category": "validation",
-  "message": "Please provide a valid quantity",
-  "details": {
-    "field": "quantity",
-    "expected": "positive integer",
-    "received": -1
-  },
+  "message": "Some of the details are missing or not valid.",
   "recoverable": true,
-  "recovery": [
-    {
-      "type": "modify",
-      "label": "Fix quantity",
-      "action": "EDIT_ITEM"
-    }
-  ]
-}
-```
-
-### State Errors
-
-| Code | Description | Typical Cause |
-|------|-------------|---------------|
-| `FLOW_NOT_FOUND` | Intent ID not in registry | Invalid intentId |
-| `INSTANCE_NOT_FOUND` | Flow instance doesn't exist | Expired, dismissed |
-| `INSTANCE_EXPIRED` | Flow instance timed out | Session timeout |
-| `STATE_CONFLICT` | Concurrent modification | Race condition |
-
-**Example:**
-
-```json
-{
-  "type": "ERROR",
-  "code": "INVALID_TRANSITION",
-  "category": "state",
-  "message": "This order has already been submitted",
-  "instanceId": "flow_abc123",
   "details": {
-    "currentState": "confirmed",
-    "attemptedEvent": "CONFIRM"
+    "issues": [
+      {
+        "path": "size",
+        "code": "invalid_value",
+        "message": "Invalid option: expected one of \"small\"|\"medium\"|\"large\"|\"regular\""
+      }
+    ]
   },
-  "recoverable": true,
-  "recovery": [
-    {
-      "type": "navigate",
-      "label": "Track Order",
-      "action": "NAVIGATE",
-      "payload": { "intentId": "order.track" }
-    }
-  ]
+  "instanceId": "66fdd0dd-c3ef-4234-a5d9-3306fff40bc4",
+  "eventId": "event-2"
 }
 ```
 
-### Permission Errors
+A client shows the `message` beside the Flow named by `instanceId` and goes on. Most errors change nothing: the
+Flow is as it was, and the user can try something else.
 
-| Code | Description | Typical Cause |
-|------|-------------|---------------|
-| `AUTH_REQUIRED` | Authentication needed | No/expired token |
-| `PERMISSION_DENIED` | Insufficient permissions | Missing role/scope |
-| `RATE_LIMITED` | Too many requests | Abuse prevention |
+## Where Errors Arrive
 
-**Example:**
+| Where                                      | When                                                                 | What it means                         |
+| ------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------- |
+| `CUSTOM` event named `intentflow.error`    | Something was refused or failed. The run finishes as usual            | About one act, or one instance        |
+| HTTP status of 400 or more, with a JSON body | The request was not taken. See [Transport](transport.md#refusals-before-the-stream) | Nothing has happened |
+| `RUN_ERROR`                                | The run as a whole broke. Nothing follows it                          | The outcome is unknown. Send a `sync` |
+
+The first two carry the payload below. `RUN_ERROR` has only a `message` and a `code`:
 
 ```json
 {
-  "type": "ERROR",
-  "code": "PERMISSION_DENIED",
-  "category": "permission",
-  "message": "You don't have access to this feature",
-  "details": {
-    "required": ["admin"],
-    "current": ["customer"]
-  },
-  "recoverable": false
+  "type": "RUN_ERROR",
+  "message": "Something went wrong. Please try again.",
+  "code": "INTERNAL_ERROR"
 }
 ```
 
-### External Errors
+Handlers, hydrators, matchers and agents that fail do not lead to a `RUN_ERROR`. They are an `intentflow.error`, or an answer
+in words. A `RUN_ERROR` is rare, and comes from something like a value that JSON cannot hold. A prompt can meet
+a failure of the matcher or the agent, such as a language model that cannot be reached: the user gets a text that asks
+them to try again, and no error. What the server refuses an agent is the [result of its tool
+call](messages.md#an-answer-from-an-agent), and no error either.
 
-| Code | Description | Typical Cause |
-|------|-------------|---------------|
-| `HYDRATION_FAILED` | Failed to fetch props data | Database/API error |
-| `MUTATION_FAILED` | Failed to execute action | Payment declined, etc. |
-| `SERVICE_UNAVAILABLE` | Downstream service down | Outage, timeout |
+## Payload
 
-**Example:**
+| Field         | Type    | Present   | Meaning                                                                                      |
+| ------------- | ------- | --------- | -------------------------------------------------------------------------------------------- |
+| `code`        | string  | always    | One of the [codes](#codes)                                                                   |
+| `category`    | string  | always    | `validation`, `state`, `permission`, `external` or `internal`                                |
+| `message`     | string  | always    | Safe to show to the user. Never the text of an unexpected exception                          |
+| `recoverable` | boolean | always    | Whether the user can do something about it, such as trying again or changing what they entered |
+| `instanceId`  | string  | sometimes | The instance it is about. Without one, it belongs to the run                                 |
+| `eventId`     | string  | sometimes | The client's message it answers                                                              |
+| `details`     | object  | sometimes | `issues`, for a validation error. [More in debug mode](#debug-mode)                          |
+| `retryAfter`  | number  | sometimes | Seconds to wait before another try                                                           |
+| `recovery`    | array   | sometimes | [Actions to offer](#recovery)                                                                |
+
+An issue in `details.issues` has the `path` of the field, such as `lines[0].item`, a `code` from Zod and a
+`message` in technical words. It is meant for marking a field, not for the user to read.
+
+The messages that IntentFlow writes itself are in English. The ones your handlers and hydrators throw are passed on
+as they are.
+
+## Codes
+
+"HTTP" is the status when the error comes before the stream. Inside a stream the status is always 200, whatever the
+code. The column "Recoverable" is the usual value; the server's code can say otherwise for a single error, so read the
+field and not the code.
+
+### Validation
+
+| Code                 | HTTP | Recoverable | When                                                                             | What a client does                                             |
+| -------------------- | ---- | ----------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `INVALID_MESSAGE`    | 400  | no          | The request is not a valid message. In a stream: a prompt that is too long, which is recoverable | A mistake in the client, unless recoverable: then show it |
+| `INVALID_ENTITIES`   | 400  | yes         | The `entities` of an `invoke` do not fit the Flow                                | Ask for the fields in `issues`, then `invoke` again            |
+| `INVALID_PROPS`      | 500  | no          | The server's own hydrator or handler produced props that do not fit the Flow     | Show it. Only the server's developer can fix it                 |
+| `INVALID_EVENT`      | 400  | no          | The Flow has no such event for clients, or may not be closed yet                 | A mistake in the client, or a version that is too old or too new |
+| `INVALID_PAYLOAD`    | 400  | yes         | The payload does not fit the event                                               | Mark the fields in `issues`                                    |
+| `INVALID_TRANSITION` | 409  | yes         | The event is not possible in the current state, or its instance is closed        | Show the snapshot that came with it                            |
+
+### State
+
+| Code                 | HTTP | Recoverable | When                                                                             | What a client does                                             |
+| -------------------- | ---- | ----------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `FLOW_NOT_FOUND`     | 404  | no          | The server has no Flow with this `intentId`                                      | Show it. After a deployment: dismiss the instance              |
+| `INSTANCE_NOT_FOUND` | 404  | no          | No such instance in this thread for this user. It never existed, is gone, or is somebody else's | Remove the instance, and say why if the user was acting in it |
+| `INSTANCE_EXPIRED`   | 410  | no          | It expired and the store still has it. The memory store answers `INSTANCE_NOT_FOUND` instead | The same                                        |
+| `STATE_CONFLICT`     | 409  | yes         | The instance has changed since the `expectedRevision` that came with the event, or an event it was built on has failed. Also: another process changed it at the same time, or a deployment changed its state machine | Show the snapshot that came with it; another try is a new event with the new revision. If none came, send a `sync`, and remove the instance if it does not come back |
+
+### Permission
+
+| Code                | HTTP | Recoverable | When                                                                              | What a client does                                             |
+| ------------------- | ---- | ----------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `AUTH_REQUIRED`     | 401  | yes         | The Flow, or the whole endpoint, needs a signed-in user                           | Sign the user in, then try again with a new `eventId`           |
+| `PERMISSION_DENIED` | 403  | no          | The user may not use this Flow. In the result of an agent's tool call also: only the user may do this | Show it                                      |
+| `RATE_LIMITED`      | 429  | yes         | Only if your own code throws it. An agent, not the client, gets it for a tool call beyond `maximumToolCalls` | Wait for `retryAfter` seconds                |
+
+### External
+
+| Code                  | HTTP | Recoverable | When                                                                            | What a client does                                             |
+| --------------------- | ---- | ----------- | ------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `HYDRATION_FAILED`    | 502  | yes         | The Flow could not open: its data could not be loaded, or there is a reason to tell, such as "You have not ordered anything yet." | Show it, with the `recovery` if there is one |
+| `MUTATION_FAILED`     | 502  | yes         | An event's handler failed. The Flow is back in the state before the event        | Show it in the Flow. Another try is a new event                |
+| `SERVICE_UNAVAILABLE` | 503  | yes         | Only if your own code throws it. `@intentflow/react` uses it for a server that cannot be reached, and a tool call that an agent left unfinished has it | Try again later |
+
+### Internal
+
+| Code             | HTTP | Recoverable | When                                                                                 | What a client does                                             |
+| ---------------- | ---- | ----------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `INTERNAL_ERROR` | 500  | yes         | Anything unexpected. The server's `onError` has the cause                            | Show it. Another try is a new event                            |
+| `TIMEOUT`        | 504  | yes         | A handler or a hydrator took longer than `handlerTimeoutMs`. As after any other failure, the Flow is back in the state before the event | Show it. The work may still have succeeded, so do not repeat it unasked |
+
+These are all the codes. If a later version adds one, a client that does not know it can go by `category` and
+`recoverable`. The TypeScript client passes such an error on to your component with the code it came with. For a request
+that was refused before the stream, it uses `INTERNAL_ERROR` and keeps the unknown code in `details.code`.
+
+`recoverable: true` never means that a client may repeat something by itself. It is a hint that a way on can be offered
+to the user. The only thing to repeat unasked is a request whose connection broke off, with the same `eventId`; see
+[Broken Connections](transport.md#broken-connections).
+
+## What Has Changed After an Error
+
+| The server refused or failed               | The instance                                         | Snapshot                                       |
+| ------------------------------------------ | ---------------------------------------------------- | ---------------------------------------------- |
+| An `event`, with `INVALID_TRANSITION`      | Unchanged                                            | The current one comes first                    |
+| An `event` or `dismiss` with an `expectedRevision`, with `STATE_CONFLICT` | Unchanged by it       | The current one comes first                    |
+| An `event`, with another refusal           | Unchanged                                            | None                                           |
+| The handler of an `event`                  | Back in the state before it, with a higher revision  | One with the event applied, then one without   |
+| An `invoke`                                | None was opened                                      | None                                           |
+| A `dismiss`, with another refusal          | Unchanged                                            | None                                           |
+
+This is a payment that failed because the provider was down. The Flow goes to `processing` and back to `reviewing`,
+and the error follows:
+
+```json
+[
+  {
+    "revision": 2,
+    "status": "active",
+    "state": "processing",
+    "tags": ["busy"],
+    "events": [],
+    "ackEventIds": ["event-28"]
+  },
+  {
+    "revision": 3,
+    "status": "active",
+    "state": "reviewing",
+    "tags": [],
+    "events": [
+      "CHANGE_SIZE",
+      "CHANGE_QUANTITY",
+      "REMOVE_ITEM",
+      "ADD_TO_ORDER",
+      "SELECT_PAYMENT",
+      "ADD_ITEM",
+      "CONFIRM"
+    ]
+  }
+]
+```
 
 ```json
 {
-  "type": "ERROR",
   "code": "MUTATION_FAILED",
   "category": "external",
-  "message": "Your payment was declined. Please try a different card.",
-  "instanceId": "flow_abc123",
-  "details": {
-    "processor": "stripe",
-    "declineCode": "insufficient_funds"
-  },
+  "message": "Place Order did not work. Please try again.",
   "recoverable": true,
-  "recovery": [
-    {
-      "type": "modify",
-      "label": "Try Different Card",
-      "action": "CHANGE_PAYMENT"
-    },
-    {
-      "type": "dismiss",
-      "label": "Cancel Order"
-    }
-  ]
+  "instanceId": "01af079d-e4ae-43af-ad80-c77bda8fc99a",
+  "eventId": "event-28"
 }
 ```
 
-### Internal Errors
+After the second snapshot the `eventId` is no longer in `ackEventIds`. If the request is repeated with the same
+`eventId`, the handler does not run again: the server sends the snapshot and the same error.
 
-| Code | Description | Typical Cause |
-|------|-------------|---------------|
-| `INTERNAL_ERROR` | Unexpected server error | Bug, unhandled exception |
-| `TIMEOUT` | Operation timed out | Slow dependency |
+A failure can also be a state. When the card is declined, the coffee shop's handler raises an event that leads to the
+state `failed`, with the reason in the `context`. That is no error for the protocol, and the Flow's own component shows
+it. [Building Flows](../guides/building-flows.md) says when to use which.
 
-**Example:**
+## Recovery
+
+`recovery` lists what to offer the user as buttons. Here the user wanted to cancel an order and has none:
 
 ```json
 {
-  "type": "ERROR",
-  "code": "INTERNAL_ERROR",
-  "category": "internal",
-  "message": "Something went wrong. Please try again.",
+  "code": "HYDRATION_FAILED",
+  "category": "external",
+  "message": "You have not ordered anything yet.",
   "recoverable": true,
-  "retryAfter": 5,
-  "recovery": [
-    {
-      "type": "retry",
-      "label": "Try Again"
-    }
-  ]
+  "eventId": "event-17",
+  "recovery": [{ "type": "invoke", "label": "Place Order", "intentId": "order.place" }]
 }
 ```
 
-## Error Handling Patterns
+| Field      | Type   | Meaning                                                                                              |
+| ---------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| `type`     | string | `invoke` opens another Flow, `retry` does the same again, `modify` lets the user change what they entered, `dismiss` closes the Flow |
+| `label`    | string | Text of the button                                                                                   |
+| `intentId` | string | The intent whose Flow to open, for `invoke`                                                          |
+| `entities` | object | The entities for it                                                                                  |
+| `event`    | string | The event to send to the instance                                                                    |
 
-### Client-Side Error Handling
+`type` and `label` are always there. IntentFlow itself only sends `invoke`, when a hydrator throws a `HydrationError`
+with a `suggest`. The others are for errors that your own handlers throw, and mean what your client makes of them:
+`@intentflow/react` hands them to your component and does nothing by itself.
 
-```typescript
-function handleError(error: ErrorMessage) {
-  // Log for debugging
-  console.error('[IntentFlow]', error.code, error.details)
+In answer to a prompt, the same failure is not an `intentflow.error`. It comes as a text and a
+[question](messages.md#questions) with the other Flow as its option.
 
-  // Check if related to active Flow
-  if (error.instanceId) {
-    const flow = activeFlows.get(error.instanceId)
-    if (flow) {
-      // Update Flow state to show error
-      flow.error = error
-      rerenderFlow(error.instanceId)
-      return
-    }
-  }
+## Errors From Your Server Code
 
-  // Global error handling
-  if (error.recoverable && error.recovery?.length) {
-    showErrorWithRecovery(error)
-  } else {
-    showFatalError(error)
-  }
-}
+A handler or a hydrator that throws a `FlowError` chooses the code and the text. The options go into the payload:
 
-function showErrorWithRecovery(error: ErrorMessage) {
-  // Render error UI with recovery options
-  render(
-    <ErrorCard
-      title={error.title}
-      message={error.message}
-      actions={error.recovery.map(action => ({
-        label: action.label,
-        onPress: () => executeRecovery(action)
-      }))}
-    />
-  )
-}
+```ts
+import { FlowError } from '@intentflow/core'
 
-function executeRecovery(action: RecoveryAction) {
-  switch (action.type) {
-    case 'retry':
-      retryLastAction()
-      break
-    case 'modify':
-      dispatchEvent(action.action, action.payload)
-      break
-    case 'dismiss':
-      dismissCurrentFlow()
-      break
-    case 'navigate':
-      invokeFlow(action.payload.intentId)
-      break
-  }
-}
-```
-
-### Flow Component Error Handling
-
-```tsx
-export function PlaceOrderFlow(props: Props) {
-  const state = useFlowState()
-  const error = useFlowError()
-
-  // Handle Flow-specific errors
-  if (error) {
-    return (
-      <ErrorState
-        error={error}
-        onRetry={() => dispatch('RETRY')}
-        onCancel={() => dispatch('CANCEL')}
-      />
-    )
-  }
-
-  if (state.matches('error')) {
-    // State machine error state
-    return (
-      <ErrorCard
-        message={state.context.errorMessage}
-        onRetry={() => dispatch('RETRY')}
-      />
-    )
-  }
-
-  // Normal rendering...
-}
-```
-
-### Server-Side Error Generation
-
-```typescript
-// Structured error creation
-import { createError } from '@intentflow/core'
-
-async function handleEvent(instanceId: string, event: string, payload: unknown) {
-  const instance = await getInstance(instanceId)
-
-  if (!instance) {
-    throw createError({
-      code: 'INSTANCE_NOT_FOUND',
-      message: 'This session has expired. Please start over.',
-      recoverable: true,
-      recovery: [{
-        type: 'navigate',
-        label: 'Start New Order',
-        payload: { intentId: 'order.place' }
-      }]
-    })
-  }
-
-  if (!instance.machine.can(event)) {
-    throw createError({
-      code: 'INVALID_TRANSITION',
-      message: `Cannot ${event.toLowerCase()} from current state`,
-      instanceId,
-      details: {
-        currentState: instance.state,
-        attemptedEvent: event,
-        allowedEvents: instance.machine.allowedEvents()
-      }
-    })
-  }
-
-  // Process event...
-}
-```
-
-### Error Middleware
-
-```typescript
-// Express error middleware
-app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
-  // Convert to protocol error
-  const protocolError = toProtocolError(err)
-
-  // Log full details server-side
-  logger.error({
-    code: protocolError.code,
-    message: protocolError.message,
-    details: protocolError.details,
-    stack: err.stack,
-    request: {
-      path: req.path,
-      body: req.body
-    }
-  })
-
-  // Return sanitized error to client
-  res.status(errorToStatus(protocolError.code)).json({
-    ...protocolError,
-    // Remove sensitive details in production
-    details: process.env.NODE_ENV === 'development' ? protocolError.details : undefined,
-    stack: undefined
-  })
-})
-
-function errorToStatus(code: ErrorCode): number {
-  switch (code) {
-    case 'INVALID_MESSAGE':
-    case 'INVALID_PROPS':
-    case 'INVALID_EVENT':
-    case 'INVALID_TRANSITION':
-    case 'INVALID_PAYLOAD':
-      return 400
-    case 'AUTH_REQUIRED':
-      return 401
-    case 'PERMISSION_DENIED':
-      return 403
-    case 'FLOW_NOT_FOUND':
-    case 'INSTANCE_NOT_FOUND':
-      return 404
-    case 'STATE_CONFLICT':
-      return 409
-    case 'RATE_LIMITED':
-      return 429
-    case 'SERVICE_UNAVAILABLE':
-      return 503
-    default:
-      return 500
-  }
-}
-```
-
-## Retry Strategies
-
-### Automatic Retry
-
-For transient errors, implement automatic retry with backoff:
-
-```typescript
-async function sendEventWithRetry(
-  instanceId: string,
-  event: string,
-  payload: unknown,
-  options = { maxRetries: 3, baseDelay: 1000 }
-) {
-  let lastError: ErrorMessage
-
-  for (let attempt = 0; attempt < options.maxRetries; attempt++) {
-    try {
-      return await sendEvent(instanceId, event, payload)
-    } catch (error) {
-      lastError = error as ErrorMessage
-
-      // Only retry transient errors
-      if (!isTransientError(lastError)) {
-        throw lastError
-      }
-
-      // Respect retryAfter if provided
-      const delay = lastError.retryAfter
-        ? lastError.retryAfter * 1000
-        : options.baseDelay * Math.pow(2, attempt)
-
-      await sleep(delay)
-    }
-  }
-
-  throw lastError
-}
-
-function isTransientError(error: ErrorMessage): boolean {
-  return ['TIMEOUT', 'SERVICE_UNAVAILABLE', 'INTERNAL_ERROR'].includes(error.code)
-}
-```
-
-### User-Initiated Retry
-
-For non-transient errors, let users decide:
-
-```tsx
-function ErrorWithRetry({ error, onRetry }: Props) {
-  const [retrying, setRetrying] = useState(false)
-
-  const handleRetry = async () => {
-    setRetrying(true)
-    try {
-      await onRetry()
-    } finally {
-      setRetrying(false)
-    }
-  }
-
-  return (
-    <Card variant="error">
-      <Text>{error.message}</Text>
-      {error.recoverable && (
-        <Button onPress={handleRetry} disabled={retrying}>
-          {retrying ? 'Retrying...' : 'Try Again'}
-        </Button>
-      )}
-    </Card>
-  )
-}
-```
-
-## Error Telemetry
-
-Track errors for monitoring and improvement:
-
-```typescript
-function reportError(error: ErrorMessage, context: ErrorContext) {
-  // Send to error tracking service
-  Sentry.captureException(new Error(error.message), {
-    tags: {
-      errorCode: error.code,
-      category: error.category,
-      intentId: context.intentId,
-      recoverable: error.recoverable
-    },
-    extra: {
-      details: error.details,
-      instanceId: error.instanceId,
-      userAction: context.userAction
-    }
-  })
-
-  // Track for analytics
-  analytics.track('flow_error', {
-    code: error.code,
-    category: error.category,
-    intentId: context.intentId,
-    recovered: false // Update if user successfully recovers
+export function assertOpen(minutesUntilOpen: number): void {
+  if (minutesUntilOpen <= 0) return
+  throw new FlowError('SERVICE_UNAVAILABLE', 'The shop is closed right now.', {
+    retryAfter: minutesUntilOpen * 60,
+    recovery: [{ type: 'invoke', label: 'See the Menu', intentId: 'menu.browse' }],
   })
 }
 ```
+
+Anything else that is thrown becomes `MUTATION_FAILED` or `HYDRATION_FAILED` with a general text, and the original goes
+to `onError` of `createFlowServer`. Its message never reaches the client.
+
+## Debug Mode
+
+With `createFlowServer({ debug: true })`, `details` has more: the state and the possible events for an
+`INVALID_TRANSITION`, the reason for a refused permission, and the text of the exception behind a failure. The failed
+payment then says:
+
+```json
+{
+  "code": "MUTATION_FAILED",
+  "category": "external",
+  "message": "Place Order did not work. Please try again.",
+  "recoverable": true,
+  "details": { "cause": "Error: payment provider at 10.0.0.1 is down" },
+  "instanceId": "3397fe4c-1b6a-4230-8a43-d2ac4cc6fa3a",
+  "eventId": "event-22"
+}
+```
+
+Without it, `details` holds only `issues`. Never turn it on where users are: the text of an exception can name
+hosts, queries and keys.

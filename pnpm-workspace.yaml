@@ -1,0 +1,85 @@
+packages:
+  - packages/*
+  - examples/*
+  - site
+
+# One version of each shared dependency; packages refer to it as "catalog:"
+catalog:
+  '@ag-ui/client': ^1.0.8
+  '@ag-ui/core': ^1.0.8
+  '@ai-sdk/anthropic': ^4.0.128
+  '@ai-sdk/mcp': ^2.0.122
+  '@ai-sdk/openai': ^4.0.144
+  '@babel/core': ^7.29.21
+  '@clack/prompts': ^1.9.0
+  '@fontsource-variable/libre-franklin': ^5.3.1
+  '@fontsource/covered-by-your-grace': ^5.3.1
+  '@hono/node-server': ^2.2.0
+  '@modelcontextprotocol/client': ^2.6.0
+  '@modelcontextprotocol/core': ^2.6.0
+  '@modelcontextprotocol/ext-apps': ^2.2.0
+  '@modelcontextprotocol/node': ^2.1.3
+  '@modelcontextprotocol/server': ^2.6.0
+  # Exact: inf/node/Dockerfile installs the browser build of this version
+  '@playwright/test': 1.66.1
+  # Exact, with react-native: the versions of Expo SDK 58
+  '@react-native/babel-preset': 0.88.2
+  '@testing-library/dom': ^10.4.2
+  '@testing-library/react': ^16.3.3
+  '@testing-library/react-native': ^14.1.1
+  '@testing-library/user-event': ^14.6.1
+  '@types/markdown-it': ^14.1.2
+  '@types/node': ^26.6.12
+  '@types/react': ^19.3.4
+  '@types/react-dom': ^19.3.0
+  '@vitejs/plugin-react': ^6.4.0
+  '@vitest/coverage-v8': ^5.1.2
+  ai: ^7.1.20
+  ajv: ^8.20.0
+  ajv-formats: ^3.0.1
+  happy-dom: ^21.0.4
+  hono: ^5.0.5
+  jsdom: ^31.3.0
+  markdown-it: ^14.1.0
+  oxfmt: 0.84.0
+  oxlint: ^1.99.0
+  oxlint-tsgolint: ^7.1.2000
+  publint: ^0.3.25
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  # Exact: vitest-native covers 0.86 to 0.88 only
+  react-native: 0.88.2
+  # Exact: @ag-ui/client pins it, and its agents return Observables of this copy
+  rxjs: 7.8.1
+  test-renderer: ^1.3.4
+  tsdown: ^0.23.12
+  typescript: ~7.1.2
+  vite: ^8.4.6
+  vite-plugin-singlefile: ^2.3.4
+  vitepress: ^1.6.4
+  vitest: ^5.1.2
+  # Exact: a beta
+  vitest-native: 0.16.2
+  # The one VitePress uses
+  vue: ^3.5.13
+  xstate: ^5.33.5
+  zod: ^4.6.7
+
+# Fail the install when a dependency has a build script that is not listed in allowBuilds
+strictDepBuilds: true
+allowBuilds:
+  # Comes with the Vite of VitePress. Its script only checks the binary, which is a dependency of its own
+  esbuild: false
+
+# For the hosted search of VitePress, which the site does not use
+peerDependencyRules:
+  allowedVersions:
+    '@docsearch/react>@types/react': '19'
+    '@docsearch/react>react': '19'
+    '@docsearch/react>react-dom': '19'
+
+# node_modules are Docker volumes, so replacing them never needs a confirmation
+confirmModulesPurge: false
+
+# The version is pinned in package.json
+updateNotifier: false

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#
+# Asks how to use the example and saves the answers in .env, for `make configure` and `make init`
+#
+
+set -e
+
+bin=$(dirname "$0")
+
+"$bin/ensure-vendors"
+RUN_SERVICE=setup exec "$bin/run" node examples/coffee-shop/setup/index.ts

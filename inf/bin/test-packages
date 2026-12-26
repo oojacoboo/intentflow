@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+#
+# Tests the packages as a user installs them, for `make test-packages`; runs in the container
+#
+# Packs them, installs the tarballs into a new project made from inf/test-packages, and runs what is in it:
+# once with the versions of the workspace, and once with the lowest ones that the packages say they support.
+# The projects are outside the workspace, so nothing in them resolves to the workspace's source.
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+work=$(mktemp --directory)
+trap 'rm -rf "$work"' EXIT
+export TARBALLS=$work/tarballs
+
+# Another build would replace dist between the build and the packing
+exec {lock}> /pnpm-store/build.lock
+flock "$lock"
+inf/bin/pack "$TARBALLS"
+exec {lock}>&-
+
+# Makes the project <name> with the tarballs, and pins what further arguments say, each "<package> <version>"
+make_project() {
+    local project=$work/$1
+    shift
+    cp -R inf/test-packages "$project"
+    # For the catalog, and the lockfile for the versions the workspace has
+    cp pnpm-workspace.yaml pnpm-lock.yaml "$project"
+    {
+        echo "overrides:"
+        for package in packages/*/; do
+            name=$(basename "$package")
+            echo "  '@intentflow/$name': 'file:$(echo "$TARBALLS/intentflow-$name"-*.tgz)'"
+        done
+        for pin in "$@"; do
+            echo "  '${pin% *}': '${pin#* }'"
+        done
+    } >> "$project/pnpm-workspace.yaml"
+}
+
+# Runs everything there is in the project <name>, on Node <version> if there is one
+test_project() {
+    cd "$work/$1"
+    local options=(--strict-peer-dependencies --config.auto-install-peers=false)
+    pnpm install --no-frozen-lockfile "${options[@]}"
+    [ -z "$2" ] || pnpm add --workspace-root --save-dev "${options[@]}" "node@runtime:$2"
+    pnpm exec node --version
+    # Node runs TypeScript without the flag from 22.18 on
+    pnpm exec node --experimental-strip-types --test --test-reporter spec
+    for resolution in bundler nodenext; do
+        echo "Checking the published types with moduleResolution $resolution"
+        pnpm exec tsc --project tsconfig.json --moduleResolution "$resolution" \
+            --module "${resolution/bundler/esnext}"
+    done
+    cd - > /dev/null
+}
+
+echo "With the versions of the workspace"
+make_project current
+test_project current
+
+echo "With the lowest versions the packages support"
+lowest=$(node inf/test-packages/lowest-versions.ts)
+mapfile -t peers < <(grep -v '^node ' <<< "$lowest")
+make_project lowest "${peers[@]}"
+test_project lowest "$(sed -n 's/^node //p' <<< "$lowest")"

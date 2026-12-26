@@ -1,0 +1,147 @@
+/* In the color of the text around it */
+.shop-mark {
+  display: block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+}
+
+.shop-mark-cups {
+  fill: currentColor;
+}
+
+.shop-mark-smile {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.mark {
+  display: block;
+  overflow: visible;
+  color: var(--marker-black);
+  pointer-events: none;
+}
+
+.mark-red {
+  color: var(--red-pen);
+}
+
+.mark path {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Stretched to what it is drawn around or under, with the pen as thick as before */
+.mark-stretched path {
+  vector-effect: non-scaling-stroke;
+}
+
+.ring,
+.hand-drawn-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.double-underline {
+  width: 100%;
+  height: 14px;
+}
+
+.strike {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  width: calc(100% - 16px);
+  height: 24px;
+  translate: 0 -50%;
+}
+
+.check-mark {
+  width: 100%;
+  max-width: 68px;
+  aspect-ratio: 68 / 52;
+}
+
+.cross {
+  flex: none;
+  width: 32px;
+  height: 36px;
+}
+
+/* 62 is longer than each stroke that is drawn this way */
+.mark-drawing {
+  stroke-dasharray: 62;
+  animation: draw-mark 1.6s ease-in-out infinite;
+}
+
+.half-check-mark .mark-drawing {
+  /* Without motion the second half stays away, and half a check mark is left */
+  stroke-dashoffset: 63;
+  animation-duration: 2.4s;
+}
+
+@keyframes draw-mark {
+  0% {
+    stroke-dashoffset: 62;
+  }
+  50%,
+  85% {
+    stroke-dashoffset: 0;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+
+/* The box a hand checks */
+
+.printed-box {
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+
+.printed-box rect {
+  fill: var(--cup-white);
+  stroke: var(--print-blue);
+  stroke-width: 2;
+}
+
+.printed-box path {
+  fill: none;
+  stroke: var(--marker-black);
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark-drawing {
+    animation: none;
+  }
+}
+
+/* The system replaces the colors of text and paper, and leaves those of a drawing as they are */
+@media (forced-colors: active) {
+  .mark,
+  .shop-mark {
+    color: CanvasText;
+  }
+
+  .printed-box rect,
+  .printed-box path {
+    stroke: currentColor;
+  }
+
+  .printed-box rect {
+    fill: none;
+  }
+}

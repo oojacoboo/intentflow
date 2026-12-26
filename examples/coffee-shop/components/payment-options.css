@@ -1,0 +1,79 @@
+.payment-options {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.payment-options legend {
+  padding: 0 0 8px;
+  font-size: 1.25rem;
+  font-weight: 900;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.payment-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  margin: 0;
+  padding: 0 0 6px;
+  color: var(--print-blue);
+  background: transparent;
+  border: 0;
+  border-top: var(--printed-line);
+  font-family: inherit;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.payment-option:hover:not(:disabled) {
+  background: var(--print-blue-tint);
+}
+
+.payment-option:disabled {
+  color: var(--print-blue-faded);
+  cursor: default;
+}
+
+button.payment-option:focus-visible {
+  position: relative;
+  /* Over the rows it touches */
+  z-index: 1;
+  outline: 3px solid var(--marker-black);
+  outline-offset: 3px;
+}
+
+.payment-option-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: 12px;
+  line-height: 1.53;
+  overflow-wrap: break-word;
+}
+
+.payment-option-note {
+  color: var(--print-blue-faded);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.43;
+}
+
+.payment-option-declined .handwriting {
+  --handwriting-size: 2rem;
+  color: var(--red-pen);
+  line-height: 2.125rem;
+}
+
+@media (forced-colors: active) {
+  .payment-option-declined .handwriting {
+    color: CanvasText;
+  }
+}

@@ -1,0 +1,19 @@
+.problem {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 20px;
+  color: var(--red-pen);
+  background: var(--cup-white);
+  font-family: var(--printed-font);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.problem p {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: break-word;
+}

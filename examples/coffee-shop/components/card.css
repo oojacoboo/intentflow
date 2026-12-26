@@ -1,0 +1,103 @@
+.card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  max-width: 28rem;
+  color: var(--print-blue);
+  /* Under the white paper too, which would show as a pale line at the corners of the block */
+  background: var(--print-blue);
+  border-bottom: 6px solid var(--print-blue);
+  border-radius: var(--corner);
+  font-family: var(--printed-font);
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.card p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.printed-block {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 24px;
+  color: var(--cup-white);
+  background: var(--print-blue);
+  border-radius: var(--corner) var(--corner) 0 0;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 2.5rem;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  overflow-wrap: break-word;
+  text-wrap: balance;
+}
+
+.card-paper {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 20px;
+  padding: 20px 24px 28px;
+  background: var(--cup-white);
+}
+
+.card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 148 to 192 pixels in a card of 400, as "Cancel Order" has a box; below each other where they do not fit */
+.card-actions-side-by-side {
+  flex-flow: row wrap;
+  gap: 12px;
+}
+
+.card-actions-side-by-side > * {
+  flex: 3 1 8.5rem;
+}
+
+.card-actions-side-by-side > * + * {
+  flex: 7 1 10.25rem;
+}
+
+.white-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--print-blue);
+  background: var(--cup-white);
+  border-radius: var(--corner);
+}
+
+/* A fill is gone in the colors of the system */
+@media (forced-colors: active) {
+  .card,
+  .white-box {
+    border: 1px solid;
+  }
+}
+
+@container (max-width: 24rem) {
+  .printed-block {
+    padding: 20px 16px;
+  }
+
+  .card-paper {
+    padding-inline: 16px;
+  }
+}
+
+/* Large text on a small screen */
+@container (max-width: 16rem) {
+  .card-title {
+    font-size: 1.875rem;
+  }
+}

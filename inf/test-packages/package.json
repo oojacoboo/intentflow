@@ -1,0 +1,29 @@
+{
+  "name": "intentflow-test-packages",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@intentflow/core": "*",
+    "@intentflow/mcp": "*",
+    "@intentflow/react": "*",
+    "@intentflow/server": "*",
+    "@intentflow/ui": "*",
+    "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
+    "ai": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "xstate": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@playwright/test": "catalog:",
+    "@types/json-schema": "^7.0.15",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

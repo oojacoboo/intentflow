@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#
+# Prints the example app's logs and follows them, for `make tail-log`
+#
+
+set -e
+
+arguments=(--tail "${lines:-100}")
+if [ "$follow" != no ]; then
+    arguments+=(--follow)
+fi
+if [ -n "$service" ]; then
+    arguments+=("$service")
+fi
+
+exec "$(dirname "$0")/compose" logs "${arguments[@]}"

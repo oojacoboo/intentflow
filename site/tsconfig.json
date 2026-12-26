@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2024", "dom"],
+    "jsx": "react-jsx",
+    "types": ["node", "vitepress/client"],
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": [".vitepress/**/*.ts", "scripts", "e2e", "playwright.config.ts"],
+  "exclude": [".vitepress/cache", "dist"]
+}

@@ -1,0 +1,198 @@
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 48px;
+  margin: 0;
+  padding: 6px 12px;
+  color: var(--print-blue);
+  background: var(--cup-white);
+  border: 2px solid var(--print-blue);
+  border-radius: var(--corner);
+  font-family: var(--printed-font);
+  font-size: 1rem;
+  font-weight: 800;
+  /* Any other height puts the words off the middle of the button by a pixel */
+  line-height: normal;
+  text-align: center;
+  cursor: pointer;
+}
+
+/* With the element, so that it wins from a focus ring of the page around it */
+button.button:focus-visible {
+  outline: 3px solid var(--marker-black);
+  outline-offset: 3px;
+}
+
+button.button:disabled,
+button.button[aria-disabled='true'] {
+  cursor: default;
+}
+
+.button:not(.button-primary) .printed-box {
+  width: 27px;
+  height: 30px;
+}
+
+.button-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.button-icon path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+}
+
+/* Primary */
+
+.button-primary {
+  gap: 12px;
+  min-height: 60px;
+  color: var(--cup-white);
+  background: var(--print-blue);
+  border: 0;
+  font-size: 1.1875rem;
+}
+
+.button-primary .printed-box rect {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+}
+
+.button-primary .printed-box path {
+  stroke-width: 4;
+}
+
+.button-primary:hover:not(:disabled),
+.button-primary[aria-busy='true'] {
+  background: var(--print-blue-pressed);
+}
+
+.button-primary[aria-busy='true'] .printed-box rect {
+  fill: var(--cup-white);
+  stroke: var(--cup-white);
+}
+
+.button-primary:disabled {
+  color: var(--print-blue-faded);
+  background: var(--print-blue-tint);
+}
+
+.button-primary:disabled .printed-box rect {
+  stroke-dasharray: 5 4;
+}
+
+/* Secondary */
+
+.button-secondary:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--print-blue-tint);
+}
+
+/* Destructive */
+
+.button-destructive {
+  color: var(--red-pen);
+  border-color: var(--red-pen);
+}
+
+.button.button-destructive .printed-box {
+  width: 25px;
+  height: 28px;
+}
+
+.button-destructive .printed-box rect {
+  fill: none;
+  stroke: currentColor;
+}
+
+.button-destructive .printed-box path {
+  stroke: var(--red-pen);
+}
+
+.button-destructive:hover:not(:disabled, [aria-disabled='true']) {
+  box-shadow: inset 0 0 0 2px var(--red-pen);
+}
+
+.button-secondary:disabled,
+.button-destructive:disabled {
+  color: var(--print-blue-faded);
+  border: 2px dashed currentColor;
+}
+
+.button-destructive:disabled .printed-box rect {
+  stroke-dasharray: 4 4;
+}
+
+/* Ghost: a word, underlined, and struck through under the pointer */
+
+.button-ghost,
+.button-link {
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  font-weight: 700;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 4px;
+}
+
+.button-ghost:hover:not(:disabled, [aria-disabled='true']) {
+  text-decoration: line-through 3px;
+}
+
+.button-link:hover:not(:disabled, [aria-disabled='true']) {
+  text-decoration-thickness: 3px;
+}
+
+.button-ghost:disabled,
+.button-ghost[aria-disabled='true'],
+.button-link:disabled,
+.button-link[aria-disabled='true'] {
+  text-decoration: none;
+}
+
+.button-ghost:disabled,
+.button-link:disabled {
+  color: var(--print-blue-faded);
+}
+
+/* On the printed blue */
+
+.printed-block .button {
+  color: var(--cup-white);
+  background: transparent;
+  border-color: currentColor;
+}
+
+.printed-block .button:hover:not(.button-ghost, .button-link, :disabled, [aria-disabled='true']) {
+  background: var(--white-veil);
+}
+
+.printed-block .button:disabled {
+  color: var(--print-blue-off);
+}
+
+.printed-block button.button:focus-visible {
+  outline-color: var(--cup-white);
+}
+
+/* A fill is gone in the colors of the system, so an edge says where the button is */
+@media (forced-colors: active) {
+  .button-primary {
+    border: 2px solid;
+  }
+
+  .button-primary[aria-busy='true'] .printed-box rect {
+    fill: none;
+    stroke: currentColor;
+  }
+
+  .button-destructive .printed-box path {
+    stroke: currentColor;
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "name": "@intentflow/mcp",
+  "version": "0.1.0",
+  "description": "MCP server and MCP App view for IntentFlow",
+  "keywords": [
+    "agent",
+    "ai",
+    "generative-ui",
+    "intentflow",
+    "mcp",
+    "mcp-apps",
+    "model-context-protocol"
+  ],
+  "homepage": "https://intentflow.ing",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oojacoboo/intentflow.git",
+    "directory": "packages/mcp"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.*",
+    "!src/**/*.test-d.*"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@intentflow/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./view": {
+      "@intentflow/source": "./src/view.ts",
+      "types": "./dist/view.d.ts",
+      "default": "./dist/view.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@intentflow/core": "workspace:^",
+    "@intentflow/server": "workspace:^",
+    "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/core": "catalog:",
+    "@modelcontextprotocol/ext-apps": "catalog:"
+  },
+  "devDependencies": {
+    "@intentflow/react": "workspace:*",
+    "@modelcontextprotocol/node": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-singlefile": "catalog:",
+    "xstate": "catalog:",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@intentflow/react": "workspace:^",
+    "@modelcontextprotocol/server": "^2.6.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "xstate": "^5.33.0",
+    "zod": "^4.5.0"
+  },
+  "peerDependenciesMeta": {
+    "@intentflow/react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-dom": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

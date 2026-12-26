@@ -1,0 +1,55 @@
+{
+  "name": "@intentflow/core",
+  "version": "0.1.0",
+  "description": "Definitions of Flows, the screens that answer an intent, with the state machine runtime and wire protocol of IntentFlow",
+  "keywords": [
+    "agent",
+    "ai",
+    "generative-ui",
+    "intentflow",
+    "state-machine",
+    "xstate",
+    "zod"
+  ],
+  "homepage": "https://intentflow.ing",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oojacoboo/intentflow.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.*",
+    "!src/**/*.test-d.*"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@intentflow/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check-types": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "xstate": "catalog:",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "xstate": "^5.33.0",
+    "zod": "^4.5.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

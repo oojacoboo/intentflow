@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#
+# Runs docker compose on this project, with the environment docker-compose.yml needs for every command
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+export NODE_VERSION=$(< .node-version)
+export HOST_UID=$(id -u)
+export HOST_GID=$(id -g)
+
+exec docker compose --project-directory . --file inf/docker-compose.yml "$@"

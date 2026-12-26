@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#
+# Installs the workspace's dependencies into the container volumes, for `make install-vendors`
+#
+# The lock is a file in the pnpm store volume, which every container shares, so callers take turns.
+#
+
+set -e
+
+exec "$(dirname "$0")/run" flock --verbose /pnpm-store/install.lock pnpm install

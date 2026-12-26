@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#
+# Starts the website and waits until it answers, for `make start-site` and `make preview-site`
+#
+# Usage: start-site <dev|preview>
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+compose=inf/bin/compose
+export SITE_SCRIPT=$1
+
+if [ "$SITE_SCRIPT" = preview ] && [ ! -f site/dist/CNAME ]; then
+    echo "There is no site to preview; run make build-site first" >&2
+    exit 1
+fi
+
+"$compose" build node
+# Both read which files there are when they start, so one that runs already has to start again
+if ! "$compose" --profile site up --detach --force-recreate --wait --wait-timeout 120 site; then
+    "$compose" --profile site logs --tail 50 site
+    exit 1
+fi
+
+echo
+echo "Site: http://$("$compose" --profile site port site 4103)"

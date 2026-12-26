@@ -1,0 +1,52 @@
+{
+  "name": "@intentflow/coffee-shop",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev:server": "BUILD_FROM_SOURCE=yes pnpm run build:view && node --watch --conditions=@intentflow/source server/index.ts",
+    "dev:web": "vite",
+    "start:server": "node --conditions=@intentflow/source server/index.ts",
+    "mcp:stdio": "node --conditions=@intentflow/source mcp/stdio.ts",
+    "build": "vite build && pnpm run build:view",
+    "build:view": "vite build --config mcp/view/vite.config.ts",
+    "preview": "vite preview",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ag-ui/client": "catalog:",
+    "@ai-sdk/anthropic": "catalog:",
+    "@ai-sdk/openai": "catalog:",
+    "@fontsource-variable/libre-franklin": "catalog:",
+    "@fontsource/covered-by-your-grace": "catalog:",
+    "@hono/node-server": "catalog:",
+    "@intentflow/core": "workspace:*",
+    "@intentflow/mcp": "workspace:*",
+    "@intentflow/react": "workspace:*",
+    "@intentflow/server": "workspace:*",
+    "@intentflow/ui": "workspace:*",
+    "@modelcontextprotocol/server": "catalog:",
+    "ai": "catalog:",
+    "hono": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "xstate": "catalog:",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@clack/prompts": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/ext-apps": "catalog:",
+    "@playwright/test": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "vite": "catalog:",
+    "vite-plugin-singlefile": "catalog:"
+  }
+}

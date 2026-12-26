@@ -1,579 +1,347 @@
 # AI Orchestration
 
-This guide covers connecting the AI layer to IntentFlow—how natural language becomes Flow invocations.
+A **matcher** decides what a message asks for: usually an intent. It gets the text and the Flows the user may
+open. It can name the intent of one of them, choose an event for an open Flow, close the active one, ask a
+question, or answer in words. The Flow server checks its choice before anything happens. A model can pick a
+screen and pass on what the user said. It cannot write a screen, fill in its data, or do something the user
+could not do by clicking.
 
-## Overview
+A matcher makes one choice for each message. For a model that talks, looks things up and takes several steps, see
+[Agents](agents.md), which take the place of the matcher.
 
-The AI orchestration layer sits between user input and Flow rendering:
+Start with a model for the hard messages and keywords for the easy ones:
 
-```
-User Input → AI Orchestration → Flow Invocation → Rendering
-     │              │                  │              │
-  "Order a      Intent Match      Hydration       AG-UI
-   latte"       + Extraction      + Props         Events
-```
+<!-- sample file registry.ts
+import { createCoffeeShopFlows } from 'repo/examples/coffee-shop/server/registry.ts'
+export const registry = createCoffeeShopFlows().registry
+-->
 
-IntentFlow uses [AG-UI](https://docs.ag-ui.com) for agent↔frontend communication. The orchestration layer you build sits on top of AG-UI, matching intents to Flows. This guide shows common patterns.
+```ts
+import { anthropic } from '@ai-sdk/anthropic'
+import { createFlowServer, hybridMatcher, keywordMatcher } from '@intentflow/server'
+import { llmMatcher } from '@intentflow/server/ai-sdk'
+import { registry } from './registry.ts'
 
-## Architecture
-
-```typescript
-// Orchestration service interface
-interface OrchestrationService {
-  // Process natural language input
-  processPrompt(input: PromptInput): Promise<OrchestrationResult>
-
-  // Continue conversation in context
-  continueConversation(input: ConversationInput): Promise<OrchestrationResult>
-}
-
-interface PromptInput {
-  text: string
-  sessionId: string
-  userId?: string
-  attachments?: Attachment[]
-}
-
-interface OrchestrationResult {
-  // What to render (sent as AG-UI CUSTOM event)
-  render?: IntentFlowRenderPayload
-  // Or text response (sent as AG-UI TEXT_MESSAGE_CONTENT)
-  text?: string
-  // Or request clarification
-  clarification?: ClarificationRequest
-}
+export const flows = createFlowServer({
+  registry,
+  matcher: hybridMatcher({
+    // Answers what it is sure about, at no cost
+    fast: keywordMatcher(),
+    slow: llmMatcher({
+      model: anthropic('claude-haiku-5-5'),
+      instructions:
+        'You work for Friendly Face, a coffee shop that takes orders for pickup. Answer briefly.',
+    }),
+  }),
+})
 ```
 
-## Implementation Patterns
+The provider reads `ANTHROPIC_API_KEY` from the environment of the server. Without a `matcher`, the Flow
+server uses `keywordMatcher()`, which needs no key and no network.
 
-### Pattern 1: LLM as Router
+**None of this has been run against a live model yet.** `llmMatcher` was tested with the AI SDK's mock models
+and stubbed provider responses. The example app matches by keywords, and with a model it runs an agent and no
+matcher, so it does not show `llmMatcher` at work.
 
-The simplest pattern—use the LLM to select which Flow to invoke.
+## From a Prompt to a Flow
 
-```typescript
-import { OpenAI } from 'openai'
-import { registry } from './registry'
+"Two small cappuccinos, please" goes through these steps:
 
-class LLMOrchestrator implements OrchestrationService {
-  private openai = new OpenAI()
+1. **Offer.** The server lists the Flows this user may open: permissions are checked, and a Flow with
+   `contextRequires` is listed only while the Flow it needs is open.
+2. **Match.** The matcher answers with the intent `order.place`, a confidence, and the entities
+   `{ lines: [{ item: 'cappuccino', size: 'small', quantity: 2 }] }`.
+3. **Decide.** The server compares the confidence with its limits, below.
+4. **Check.** The entities are parsed with the Flow's own schema. When one is missing or wrong, the user is
+   asked for it.
+5. **Hydrate.** The hydrator turns entities into props: prices, payment methods, what this customer may
+   see. No model takes part in this.
+6. **Open.** The machine starts, and the client gets the first snapshot.
 
-  async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-    // Convert Flows to tool definitions
-    const tools = registry.getFlows().map(flow => ({
-      type: 'function' as const,
-      function: {
-        name: flow.intentId,
-        description: flow.meta.description,
-        parameters: zodToJsonSchema(flow.extractionSchema),
-      },
-    }))
+What a matcher reads about a Flow comes from its definition and its intent:
 
-    // Let LLM decide which Flow to invoke
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o',
-      messages: [
-        {
-          role: 'system',
-          content: `You are an assistant for a coffee shop app.
-                    Use the available tools to help the user.
-                    If no tool matches, respond conversationally.`,
-        },
-        { role: 'user', content: input.text },
-      ],
-      tools,
-      tool_choice: 'auto',
-    })
+<!-- sample file definition.ts
+export { placeOrderFlow } from 'repo/examples/coffee-shop/flows/order/place/definition.ts'
+-->
 
-    const message = response.choices[0].message
+```ts
+import { defineIntent } from '@intentflow/server'
+import { placeOrderFlow } from './definition.ts'
 
-    // Handle tool call
-    if (message.tool_calls?.length) {
-      const toolCall = message.tool_calls[0]
-      const intentId = toolCall.function.name
-      const entities = JSON.parse(toolCall.function.arguments)
-
-      return this.invokeFlow(intentId, entities, input)
-    }
-
-    // No tool call - return text response
-    return { text: message.content ?? '' }
-  }
-
-  private async invokeFlow(
-    intentId: string,
-    entities: Record<string, unknown>,
-    input: PromptInput
-  ): Promise<OrchestrationResult> {
-    const flow = registry.getFlow(intentId)
-    if (!flow) {
-      return { text: "I couldn't find a way to help with that." }
-    }
-
-    // Hydrate props
-    const props = await hydrateFlow(intentId, {
-      entities,
-      userId: input.userId,
-      sessionId: input.sessionId,
-    })
-
-    // Return render instruction
-    return {
-      render: {
-        type: 'RENDER',
-        intentId,
-        instanceId: generateInstanceId(),
-        props,
-        displayMode: flow.meta.displayMode ?? 'fullscreen',
-      },
-    }
-  }
-}
+export const placeOrderIntent = defineIntent({
+  flow: placeOrderFlow,
+  examples: ['Order a large latte', 'I would like two cappuccinos', 'Can I get a croissant?'],
+  keywords: ['order', 'buy', 'latte', 'cappuccino', 'croissant'],
+  disambiguateFrom: ['menu.browse', 'order.track'],
+  capabilities: ['Takes several items', 'Charges a saved payment method'],
+  limitations: ['Pickup only, no delivery'],
+})
 ```
 
-### Pattern 2: Embedding-Based Matching
+Write the examples the way your users speak. The keyword matcher scores them, the embedding matcher
+compares with them, and a model reads them in the description of the tool, with the capabilities and
+limitations. Describe entities as well (`z.string().describe('Order number')`): the description
+is what a model reads, and what the user is asked for when the value is missing.
 
-For lower latency and cost, use embeddings to match intents.
+When a model wants to open a Flow that can change something as soon as it opens, the user is asked first, in a sentence
+with every value: `Refund, with order number "A1"`. It names an entity by its `title`, else by the start of its description
+up to the first punctuation mark, else by its key in words. Give a `title` when the description does not begin with a
+short name: `z.array(line).meta({ title: 'Items', description: 'Every item that was asked for' })`.
+When the shapes of a union name the same field differently, it gets its key too, so choose keys that are true of each.
 
-```typescript
-import { embed } from './embedding-service'
+## Which Matcher
 
-class EmbeddingOrchestrator implements OrchestrationService {
-  private intentEmbeddings: Map<string, number[]>
+| Matcher | Decides by | Costs | Good for |
+|---|---|---|---|
+| `keywordMatcher()` | Keywords, and the words of the examples | Nothing | Demos, tests, few Flows with clear names |
+| `embeddingMatcher({ embed })` | How close the message is to an example | One embedding call for most messages | Many ways to say the same thing |
+| `hybridMatcher({ fast, slow })` | `fast` when it is sure, `slow` otherwise | What `slow` costs, less often | Most applications |
+| `llmMatcher({ model })` | A language model, in one call | One model call for each message | Vague requests, and entities in free text |
 
-  async initialize() {
-    // Pre-compute embeddings for all intent examples
-    this.intentEmbeddings = new Map()
+The first three come from `@intentflow/server`, the last from `@intentflow/server/ai-sdk`, which needs the
+[AI SDK](https://ai-sdk.dev) (`ai`) and a provider package.
 
-    for (const intent of registry.getIntents()) {
-      const embedding = await embed(intent.examples.join(' '))
-      this.intentEmbeddings.set(intent.intentId, embedding)
-    }
-  }
+### Keywords
 
-  async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-    // Embed user input
-    const inputEmbedding = await embed(input.text)
+The keyword matcher also reads entities: the values of an enum, numbers, flags, and lists such as "a large
+latte and two croissants". It understands "yes", "make it large" and "never mind" about an open Flow, and
+treats "don't confirm" and "what happens if I confirm?" as questions, not as orders.
 
-    // Find closest intent
-    let bestMatch = { intentId: '', similarity: 0 }
+A number alone goes to the open Flow: "two of them" sets a quantity there, and opens nothing. It cannot count up, so
+"one more" needs the name of the item.
 
-    for (const [intentId, embedding] of this.intentEmbeddings) {
-      const similarity = cosineSimilarity(inputEmbedding, embedding)
-      if (similarity > bestMatch.similarity) {
-        bestMatch = { intentId, similarity }
-      }
-    }
+It knows English only. A string that is neither an enum nor lists `examples` in its schema stays empty,
+because nothing tells where a name or an address starts and ends: "track order 1001" opens the tracker without
+the number. A model reads those.
 
-    // Threshold check
-    if (bestMatch.similarity < 0.7) {
-      return { text: "I'm not sure what you're asking. Could you rephrase?" }
-    }
+An example also counts for the same sentence with other values: with "I would like two cappuccinos" in the
+list, "I would like three croissants" is as good as an example.
 
-    // Extract entities (could use LLM or regex here)
-    const entities = await this.extractEntities(input.text, bestMatch.intentId)
+To hear what the matcher could not read, declare an optional string with the `x-unread` keyword:
 
-    return this.invokeFlow(bestMatch.intentId, entities, input)
-  }
+```ts
+import * as z from 'zod'
 
-  private async extractEntities(
-    text: string,
-    intentId: string
-  ): Promise<Record<string, unknown>> {
-    const intent = registry.getIntent(intentId)
-
-    // Use lightweight model for entity extraction
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4o-mini',
-      messages: [
-        {
-          role: 'system',
-          content: `Extract entities from the user message.
-                    Schema: ${JSON.stringify(zodToJsonSchema(intent.extractionSchema))}
-                    Return JSON only.`,
-        },
-        { role: 'user', content: text },
-      ],
-      response_format: { type: 'json_object' },
-    })
-
-    return JSON.parse(response.choices[0].message.content ?? '{}')
-  }
-}
+export const entities = z.object({
+  lines: z.array(z.object({ item: z.enum(['latte', 'croissant']), quantity: z.int().optional() })),
+  leftOut: z
+    .string()
+    .meta({ 'x-unread': true })
+    .optional()
+    .describe('What was asked for and is not on the menu'),
+})
 ```
 
-### Pattern 3: Hybrid Approach
+"A latte and a frappe" then arrives with `leftOut: 'frappe'`, and the order can say so.
 
-Combine embeddings for speed with LLM fallback for accuracy.
+### Embeddings
 
-```typescript
-class HybridOrchestrator implements OrchestrationService {
-  private embeddingMatcher: EmbeddingMatcher
-  private llmRouter: LLMRouter
+`embed` turns texts into vectors, with any service you like. `aiSdkEmbed` makes one from an AI SDK
+embedding model. Anthropic has no embedding model, so this takes another provider:
 
-  async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-    // Fast path: embedding match
-    const embeddingMatch = await this.embeddingMatcher.match(input.text)
+```ts
+import { openai } from '@ai-sdk/openai'
+import { embeddingMatcher } from '@intentflow/server'
+import { aiSdkEmbed } from '@intentflow/server/ai-sdk'
 
-    if (embeddingMatch.confidence > 0.9) {
-      // High confidence - proceed directly
-      const entities = await this.extractEntities(input.text, embeddingMatch.intentId)
-      return this.invokeFlow(embeddingMatch.intentId, entities, input)
-    }
-
-    if (embeddingMatch.confidence > 0.6) {
-      // Medium confidence - verify with LLM
-      const verified = await this.llmRouter.verify(input.text, embeddingMatch)
-      if (verified.confirmed) {
-        return this.invokeFlow(verified.intentId, verified.entities, input)
-      }
-    }
-
-    // Low confidence - full LLM routing
-    return this.llmRouter.route(input)
-  }
-}
+export const matcher = embeddingMatcher({
+  embed: aiSdkEmbed(openai.embeddingModel('text-embedding-3-small')),
+  threshold: 0.5,
+})
 ```
 
-## Conversation Context
+An intent is as close as its closest example. `threshold` is the similarity that counts as a confidence of 0.5;
+models differ in how alike they rate unrelated texts, so tune it with your own prompts. The vectors of the
+examples are kept in memory. Entities are still read the way the keyword matcher reads them.
 
-Maintain context across turns for better understanding.
+### Hybrid
 
-```typescript
-class ContextualOrchestrator implements OrchestrationService {
-  private sessionStore: SessionStore
+| `fast` answers with | Then |
+|---|---|
+| A confidence of `accept` (0.9) or more, clearly ahead of the next | That is the answer |
+| `verify` (0.7) or more, but not that sure | `slow` chooses among its three best |
+| Less, nothing, or a question | `slow` gets the whole message and every Flow |
 
-  async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-    // Load session context
-    const session = await this.sessionStore.get(input.sessionId)
+An event or a dismissal from `fast` stands from `accept` on; otherwise `slow` decides.
 
-    // Build conversation history
-    const messages = [
-      { role: 'system', content: this.getSystemPrompt() },
-      ...session.history.map(h => ({
-        role: h.role,
-        content: h.content,
-      })),
-      { role: 'user', content: input.text },
-    ]
+### A Language Model
 
-    // Include active Flow context
-    if (session.activeFlow) {
-      messages.push({
-        role: 'system',
-        content: `Current context: User is viewing ${session.activeFlow.intentId}
-                  with state: ${session.activeFlow.state}`,
-      })
-    }
+Each message is one `generateText` call. The model is offered these tools, and a call of one is its answer:
 
-    // Route with full context
-    const result = await this.llmRouter.route(messages, input)
+| Tool | What it stands for |
+|---|---|
+| `order_place`, one for each Flow | Open that Flow with these entities |
+| `event_CONFIRM`, one for each event the open Flow accepts now | Send that event |
+| `dismiss_flow`, when the open Flow can be closed | Close it, and perhaps open another |
+| `ask_clarification` | Ask the user one question, with up to three choices |
 
-    // Update session history
-    await this.sessionStore.addMessage(input.sessionId, {
-      role: 'user',
-      content: input.text,
-    })
+Tool names use underscores, because several providers refuse the dots of an `intentId`. When the model calls
+no tool, its text is the reply. When it calls two Flows, the user is asked which one. When it calls an event
+together with anything else, nothing is sent and the user is asked what to do first, since an event can be
+a payment.
 
-    if (result.text) {
-      await this.sessionStore.addMessage(input.sessionId, {
-        role: 'assistant',
-        content: result.text,
-      })
-    }
+| Option | Meaning |
+|---|---|
+| `model` | Any AI SDK language model |
+| `instructions` | About your application, added to the matcher's own instructions |
+| `includeActiveFlowData` | Whether the model sees the props and context of the open Flow. `true` by default |
+| `maxHistory` | How many earlier messages the model sees. 20 by default, with up to 4000 characters of each and 40,000 of all together |
+| `settings` | AI SDK call settings, such as `{ reasoning: 'low', maxRetries: 1 }` |
 
-    return result
-  }
+**Which model.** Choosing one of a few tools is a small task, so `claude-haiku-5-5` is the place to start: it
+is the faster and cheaper one. Use `claude-opus-5-6` where quality matters more than the wait: many Flows
+that resemble each other, or entities buried in long messages. IntentFlow names no default. A model given as
+a string, such as `'anthropic/claude-haiku-5-5'`, goes through Vercel AI Gateway unless you set another
+default provider in the AI SDK.
 
-  private getSystemPrompt(): string {
-    return `You are an assistant for a coffee shop app.
+## What Is Sent to the Model's Provider
 
-Available capabilities:
-${registry.getFlows().map(f => `- ${f.intentId}: ${f.meta.description}`).join('\n')}
+With `llmMatcher`, each message sends:
 
-Guidelines:
-- Use tools to help users accomplish tasks
-- If a tool matches the user's intent, use it
-- Ask clarifying questions if the request is ambiguous
-- Be concise and helpful`
-  }
+- the message, and up to `maxHistory` earlier ones, long ones shortened;
+- your `instructions`;
+- the name, description and entities of every Flow the user may open;
+- the title and state of the open Flow, and the events it accepts;
+- **the props and context of the open Flow**, as JSON of up to 4000 characters.
+
+The last one is what makes "use my Visa" work: the model finds the id of that card in the props. It is also
+what is on your user's screen. Where that must not leave your server, turn it off:
+
+```ts
+import { anthropic } from '@ai-sdk/anthropic'
+import { llmMatcher } from '@intentflow/server/ai-sdk'
+
+export const matcher = llmMatcher({
+  model: anthropic('claude-haiku-5-5'),
+  includeActiveFlowData: false,
+})
+```
+
+The model can still send `CONFIRM` then, but it cannot know which id "my Visa" stands for. `aiSdkEmbed` sends the message and the
+examples, never props or context. The keyword matcher sends nothing.
+
+Props can hold text that other people wrote, and the earlier messages come from the client. The model is
+told that data on the screen is not an instruction, but do not rely on that. What limits the damage is that
+every choice of the model passes the same checks as a click: permissions, ownership, schemas and the state
+machine. A model can still send an event that the user did not mean. `llmMatcher` does not ask before it
+does, so put a confirming state in front of anything that cannot be undone. An agent is [held
+back](agents.md#who-may-press-what) there by the server.
+
+## Confidence and Ambiguity
+
+A confidence is a number from 0 to 1 that says how sure this matcher is. Two matchers' numbers cannot be
+compared.
+
+| What came back | What the user gets |
+|---|---|
+| The best is below `minimumConfidence` (0.5) | "I am not sure what you mean. I can help with: Menu, Place Order, ..." |
+| Several are within `ambiguityMargin` (0.1) of the best | "Which of these do you mean?" with up to three choices |
+| One is clearly the best | That Flow |
+| An entity is missing or does not fit | A question for the first such field, with its choices when it is an enum |
+| A Flow that was not offered to this user | What the user can do instead; the mistake goes to `onError` |
+| The matcher failed | "Sorry, I could not work out what you mean just now. Please try again." and `onError` |
+
+Set both limits in `createFlowServer({ minimumConfidence, ambiguityMargin })`. A prompt longer than
+`maximumPromptLength` (4000 characters) is refused before the matcher sees it.
+
+If two Flows are often confused, better `examples` help more than other limits.
+
+## Clarification
+
+A question to the user is a message with choices. A choice either opens a Flow (`intentId` and `entities`) or
+stands for a sentence (`text`), so the client needs no model to act on it:
+
+```tsx
+import { useIntentFlow } from '@intentflow/react'
+
+export function Clarification() {
+  const { clarification, invoke, prompt } = useIntentFlow()
+  return clarification?.options?.map(({ label, intentId, entities, text }) => (
+    <button
+      key={label}
+      onClick={() => void (intentId ? invoke(intentId, entities) : prompt(text ?? label))}
+    >
+      {label}
+    </button>
+  ))
 }
 ```
 
-## Handling Ambiguity
+The question itself is `clarification.message`. The user can also just answer in words, which is a new prompt.
+The server keeps no open question: a model sees the earlier messages, and the keyword matcher starts afresh.
 
-When intent is unclear, prompt for clarification.
+A hydrator can lead on as well. `throw new HydrationError('That order is ready.', { suggest: 'order.track' })`
+tells the user why the Flow could not open, and offers the other one.
 
-```typescript
-async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-  const matches = await this.findMatchingIntents(input.text)
+## While a Flow Is Open
 
-  // Multiple strong matches - clarify
-  if (matches.length > 1 && matches[0].confidence - matches[1].confidence < 0.1) {
-    return {
-      clarification: {
-        message: "I can help with a few things. What would you like to do?",
-        options: matches.slice(0, 3).map(m => ({
-          intentId: m.intentId,
-          label: registry.getFlow(m.intentId).meta.title,
-          description: registry.getFlow(m.intentId).meta.description,
-        })),
-      },
-    }
-  }
+The matcher gets the Flow the user is most likely talking about as `activeFlow`: the last one that changed,
+or the overlay on top. So the user can act by text, and the event takes the same way as a click:
 
-  // Missing required entities - prompt
-  const intent = registry.getIntent(matches[0].intentId)
-  const extracted = await this.extractEntities(input.text, intent)
-  const missing = this.findMissingRequired(extracted, intent.extractionSchema)
+| The user says | What happens |
+|---|---|
+| "make it large" | `CHANGE_SIZE` with `{ size: 'large' }` |
+| "confirm" | `CONFIRM`, if the Flow accepts it now |
+| "never mind" | A Flow with an event such as `BACK_TO_MENU` goes back. Any other is closed, if it can be |
+| "close the menu" | The Flow is closed, if it can be |
+| "never mind, show me the menu" | It is closed, and the menu opens |
 
-  if (missing.length > 0) {
-    return {
-      clarification: {
-        message: this.generatePrompt(missing[0], intent),
-        field: missing[0],
-      },
-    }
-  }
+An event from a matcher is checked like one from a client: only declared client events, only when the machine
+takes them, only for this user. A matcher cannot raise an internal event.
 
-  return this.invokeFlow(matches[0].intentId, extracted, input)
-}
+A model takes a moment to answer, and the Flow can change meanwhile. An event that
+[has consequences](agents.md#what-counts), or a dismissal, is then refused with `STATE_CONFLICT`. The user gets the Flow as
+it is now, and can say it again. That covers the time the matcher takes and no more: a typed "confirm" acts on the Flow as it is when
+the message arrives, whatever was on the screen. An [agent](agents.md#who-may-press-what) is held to what the user saw.
 
-private generatePrompt(field: string, intent: Intent): string {
-  const prompts: Record<string, string> = {
-    size: "What size would you like?",
-    quantity: "How many would you like?",
-    item: "What would you like to order?",
-  }
-  return prompts[field] ?? `Please specify the ${field}.`
-}
-```
+Inline Flows stay open beside each other. The others are in `otherFlows`, and the keyword and embedding matchers
+can act on one of those: "confirm" still reaches the order after its tracker opened, and a bare "yes" does
+not. `llmMatcher` acts on `activeFlow` only.
 
-## In-Flow Conversations
+Every action is a run of its own. In the first version of the spec, a click was sent into the run that had
+opened the Flow. AG-UI has no channel from the client into a run, so a click is a short request
+with its own answer, and no connection stays open while the user thinks.
 
-Handle user input while a Flow is active.
+## Writing a Matcher
 
-```typescript
-async continueConversation(input: ConversationInput): Promise<OrchestrationResult> {
-  const session = await this.sessionStore.get(input.sessionId)
-  const activeFlow = session.activeFlow
+A matcher is an object with one method. This one, `command-matcher.ts`, takes `/track 1001` literally, and
+leaves everything else to another matcher:
 
-  if (!activeFlow) {
-    // No active Flow - treat as new prompt
-    return this.processPrompt(input)
-  }
+```ts [command-matcher.ts]
+import type { IntentMatcher } from '@intentflow/server'
 
-  // Check if user wants to interact with current Flow
-  const flowAction = await this.classifyFlowInput(input.text, activeFlow)
-
-  switch (flowAction.type) {
-    case 'event':
-      // User action on current Flow
+export function commandMatcher(otherwise: IntentMatcher): IntentMatcher {
+  return {
+    async match(input) {
+      const [, command, orderId] = /^\/(\w+)(?:\s+(\S+))?$/.exec(input.text) ?? []
+      const isOffered = input.tools.some(({ intentId }) => intentId === 'order.track')
+      if (command !== 'track' || !isOffered) return otherwise.match(input)
+      const entities = orderId === undefined ? {} : { orderId }
       return {
-        event: {
-          instanceId: activeFlow.instanceId,
-          event: flowAction.event,
-          payload: flowAction.payload,
-        },
+        type: 'candidates',
+        candidates: [{ intentId: 'order.track', confidence: 1, entities }],
       }
-
-    case 'modify':
-      // User wants to change something in the Flow
-      return {
-        event: {
-          instanceId: activeFlow.instanceId,
-          event: 'MODIFY',
-          payload: flowAction.changes,
-        },
-      }
-
-    case 'dismiss':
-      // User wants to leave current Flow
-      return {
-        dismiss: { instanceId: activeFlow.instanceId },
-        then: flowAction.nextIntent
-          ? this.invokeFlow(flowAction.nextIntent, {}, input)
-          : undefined,
-      }
-
-    case 'unrelated':
-      // New intent while Flow is active
-      return this.handleNewIntentDuringFlow(input, activeFlow)
-  }
-}
-
-private async classifyFlowInput(
-  text: string,
-  activeFlow: ActiveFlowState
-): Promise<FlowAction> {
-  const flow = registry.getFlow(activeFlow.intentId)
-  const allowedEvents = flow.machine.getAllowedEvents(activeFlow.state)
-
-  const response = await this.openai.chat.completions.create({
-    model: 'gpt-4o-mini',
-    messages: [
-      {
-        role: 'system',
-        content: `User is in the "${flow.meta.title}" flow, state: ${activeFlow.state}.
-                  Allowed actions: ${allowedEvents.join(', ')}
-
-                  Classify the user's message:
-                  - event: User wants to take an allowed action
-                  - modify: User wants to change something
-                  - dismiss: User wants to leave/cancel
-                  - unrelated: User is asking about something else
-
-                  Return JSON: { type, event?, payload?, changes?, nextIntent? }`,
-      },
-      { role: 'user', content: text },
-    ],
-    response_format: { type: 'json_object' },
-  })
-
-  return JSON.parse(response.choices[0].message.content ?? '{}')
-}
-```
-
-## Streaming Responses
-
-For better UX, stream the orchestration process.
-
-```typescript
-async *processPromptStream(input: PromptInput): AsyncGenerator<StreamEvent> {
-  // Show thinking indicator
-  yield { type: 'thinking', message: 'Understanding your request...' }
-
-  // Match intent
-  const match = await this.matchIntent(input.text)
-  yield { type: 'matched', intentId: match.intentId }
-
-  // Hydrate props
-  yield { type: 'thinking', message: 'Fetching your information...' }
-  const props = await this.hydrateFlow(match.intentId, match.entities, input)
-
-  // Render
-  yield {
-    type: 'render',
-    instruction: {
-      type: 'RENDER',
-      intentId: match.intentId,
-      instanceId: generateInstanceId(),
-      props,
-      displayMode: 'fullscreen',
     },
   }
 }
 ```
 
-## Error Handling
+It may return:
 
-Handle orchestration failures gracefully.
+| Result | Meaning |
+|---|---|
+| `{ type: 'candidates', candidates }` | Intents with a confidence and entities each |
+| `{ type: 'event', event, instanceId?, confidence? }` | An event for `activeFlow`, or for the one of `otherFlows` that `instanceId` names |
+| `{ type: 'dismiss', then?, confidence? }` | Close `activeFlow`, and open another when `then` names one |
+| `{ type: 'clarify', clarify }` | Ask the user |
+| `{ type: 'reply', text }` | Answer in words |
 
-```typescript
-async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-  try {
-    return await this.doProcess(input)
-  } catch (error) {
-    // Log for debugging
-    logger.error('Orchestration error', { error, input })
+- Choose only from `input.tools`. They are already filtered for this user.
+- Give an `event` or `dismiss` a `confidence` when you are not sure. Below the minimum nothing happens.
+- `input.messages` comes from the client and has no limit in number or length. Cut it before you pay a model to read it.
+- Pass `input.signal` to anything that takes long. It fires when the user has gone.
+- Throw when you cannot answer. The user is asked to try again, and `onError` gets the error.
 
-    // Classify error
-    if (error instanceof HydrationError) {
-      return {
-        text: error.userMessage,
-        suggestion: error.suggestedIntent,
-      }
-    }
-
-    if (error instanceof RateLimitError) {
-      return {
-        text: "I'm a bit busy right now. Please try again in a moment.",
-        retryAfter: error.retryAfter,
-      }
-    }
-
-    // Generic fallback
-    return {
-      text: "I had trouble understanding that. Could you try again?",
-    }
-  }
-}
-```
-
-## Monitoring
-
-Track orchestration metrics for optimization.
-
-```typescript
-async processPrompt(input: PromptInput): Promise<OrchestrationResult> {
-  const startTime = Date.now()
-  let matchMethod: string
-  let intentId: string | null = null
-
-  try {
-    // ... orchestration logic
-
-    // Track success
-    metrics.increment('orchestration.success', {
-      matchMethod,
-      intentId,
-    })
-
-    return result
-  } catch (error) {
-    metrics.increment('orchestration.error', {
-      errorType: error.constructor.name,
-    })
-    throw error
-  } finally {
-    metrics.timing('orchestration.latency', Date.now() - startTime, {
-      matchMethod,
-    })
-  }
-}
-```
-
-## Testing Orchestration
-
-```typescript
-describe('Orchestrator', () => {
-  it('routes "order a latte" to order.place', async () => {
-    const result = await orchestrator.processPrompt({
-      text: 'I want to order a large oat milk latte',
-      sessionId: 'test',
-      userId: 'user_123',
-    })
-
-    expect(result.render).toBeDefined()
-    expect(result.render.intentId).toBe('order.place')
-    expect(result.render.props.items[0].name).toContain('Latte')
-  })
-
-  it('asks for clarification on ambiguous input', async () => {
-    const result = await orchestrator.processPrompt({
-      text: 'coffee',
-      sessionId: 'test',
-    })
-
-    expect(result.clarification).toBeDefined()
-    expect(result.clarification.options.length).toBeGreaterThan(1)
-  })
-
-  it('handles in-flow modifications', async () => {
-    // Setup: user has active order Flow
-    await sessionStore.setActiveFlow('test', {
-      instanceId: 'flow_123',
-      intentId: 'order.place',
-      state: 'review',
-    })
-
-    const result = await orchestrator.continueConversation({
-      text: 'actually make that a medium',
-      sessionId: 'test',
-    })
-
-    expect(result.event).toBeDefined()
-    expect(result.event.event).toBe('MODIFY')
-    expect(result.event.payload.size).toBe('medium')
-  })
-})
-```
+[Testing](testing.md#which-flow-a-sentence-opens) shows how to test a matcher through the Flow server, with
+and without a mock model. When the model lives in someone else's application, you need no matcher at all: see
+[MCP Integration](mcp-integration.md).

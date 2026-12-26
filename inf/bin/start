@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+#
+# Starts what the example needs, waits until it answers and says how to use it, for `make start`
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+compose=inf/bin/compose
+run=inf/bin/run
+setup=examples/coffee-shop/setup/start.ts
+
+echo "Building the image, if it changed, and starting the example"
+"$compose" --progress quiet build node
+inf/bin/ensure-vendors
+
+# INTENTFLOW_USE of .env, which `make configure` sets
+use=$("$run" node "$setup" use < /dev/null)
+case "$use" in
+    mcp)
+        services=(server)
+        others=(web)
+        ;;
+    browser)
+        services=(server web)
+        others=()
+        ;;
+    *)
+        echo "There are no services for INTENTFLOW_USE=$use" >&2
+        exit 1
+        ;;
+esac
+
+# From before the setting was changed
+if [ ${#others[@]} -gt 0 ]; then
+    "$compose" stop "${others[@]}"
+fi
+
+began=$(date +%s)
+# Orphans are containers of services that an earlier version of the compose file had
+if ! "$compose" up --remove-orphans --detach --wait --wait-timeout 120 "${services[@]}"; then
+    # Without what an earlier start printed, which can look as if this one had worked
+    "$compose" logs --since "$began" --tail 50 "${services[@]}"
+    echo >&2
+    echo "The example did not start; the reason is above." >&2
+    echo "If a port is taken, set WEB_PORT, AGENT_PORT or MCP_PORT in .env; .env.dist has the defaults." >&2
+    exit 1
+fi
+
+# Prints http://localhost:<port> of a service, from its port in the container
+address() {
+    local published
+    published=$("$compose" port "$1" "$2")
+    echo "http://localhost:${published##*:}"
+}
+
+message=(--mcp "$(address server 4102)/mcp")
+if [ "$use" = browser ]; then
+    message+=(--web "$(address web 4100)")
+else
+    message+=(--repository "$PWD" --docker-folder "$(dirname "$(command -v docker)")")
+fi
+exec "$run" node "$setup" message "${message[@]}" < /dev/null

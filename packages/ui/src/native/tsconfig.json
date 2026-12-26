@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    // React Native has no DOM; its own types declare the globals it has
+    "lib": ["es2023"],
+    "customConditions": ["@intentflow/source", "react-native"]
+  },
+  "include": [".", "../index.native.ts"],
+  "exclude": []
+}

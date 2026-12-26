@@ -1,0 +1,111 @@
+name: intentflow
+
+x-node: &node
+  image: intentflow-node:dev
+  init: true
+  volumes:
+    - .:/intentflow
+    - pnpm-store:/pnpm-store
+    # Dependencies stay in volumes, so the host only gets empty mount points. Each one is also in node/Dockerfile
+    - root-node-modules:/intentflow/node_modules
+    - core-node-modules:/intentflow/packages/core/node_modules
+    - server-node-modules:/intentflow/packages/server/node_modules
+    - react-node-modules:/intentflow/packages/react/node_modules
+    - ui-node-modules:/intentflow/packages/ui/node_modules
+    - mcp-node-modules:/intentflow/packages/mcp/node_modules
+    - coffee-shop-node-modules:/intentflow/examples/coffee-shop/node_modules
+    - site-node-modules:/intentflow/site/node_modules
+
+x-app: &app
+  <<: *node
+  pull_policy: never
+  working_dir: /intentflow/examples/coffee-shop
+  # Healthy once the port answers, whatever the status
+  healthcheck:
+    test: ['CMD', 'node', '-e', 'fetch("http://127.0.0.1:" + process.env.PORT)']
+    interval: 10s
+    timeout: 5s
+    start_period: 60s
+    start_interval: 1s
+
+services:
+  # One-off commands, a new container each, for the Makefile recipes
+  node:
+    <<: *node
+    profiles: [tools]
+    build:
+      context: .
+      dockerfile: inf/node/Dockerfile
+      args:
+        - NODE_VERSION=${NODE_VERSION:?is set from .node-version by inf/bin/compose}
+        - HOST_UID
+        - HOST_GID
+    # Chromium crashes on Docker's default of 64 MB
+    shm_size: 1gb
+    environment:
+      - CI
+
+  # Asks the questions of `make configure`, and installs the agent programs of vendors and signs in to them
+  setup:
+    extends:
+      service: node
+    volumes:
+      # The programs, with a folder `bin`
+      - agent-cli:/agent-cli
+      # Their home folder, which holds the developer's sign-in. Only this service and the server have it
+      - agent-home:/agent-home
+
+  # One shop, for its web page and for MCP hosts
+  server:
+    # For its two volumes, as it is the server that runs the programs
+    extends:
+      service: setup
+    <<: *app
+    build: !reset null
+    profiles: !reset []
+    command: pnpm run dev:server
+    ports:
+      - 127.0.0.1:${AGENT_PORT:-4101}:4101
+      - 127.0.0.1:${MCP_PORT:-4102}:4102
+    environment:
+      - PORT=4101
+      # The host port of the same name is in .env too, which this keeps out
+      - MCP_PORT=4102
+    # The model keys and INTENTFLOW_*. Read from the file alone, so a key exported in the shell is never
+    # used unasked
+    env_file:
+      - path: .env
+        required: false
+
+  web:
+    <<: *app
+    command: pnpm run dev:web
+    ports:
+      - 127.0.0.1:${WEB_PORT:-4100}:4100
+    environment:
+      - PORT=4100
+      - AGENT_URL=http://server:4101
+
+  # The website, from source or as built; see bin/start-site
+  site:
+    <<: *app
+    profiles: [site]
+    working_dir: /intentflow/site
+    command: pnpm run ${SITE_SCRIPT:-dev}
+    ports:
+      - 127.0.0.1:${SITE_PORT:-4103}:4103
+    environment:
+      - PORT=4103
+
+volumes:
+  agent-cli:
+  agent-home:
+  pnpm-store:
+  root-node-modules:
+  core-node-modules:
+  server-node-modules:
+  react-node-modules:
+  ui-node-modules:
+  mcp-node-modules:
+  coffee-shop-node-modules:
+  site-node-modules:

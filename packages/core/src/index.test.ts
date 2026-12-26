@@ -1,0 +1,46 @@
+import { expect, test } from 'vitest'
+import * as core from './index.ts'
+
+test('loads outside a browser and exports the public API', () => {
+  expect(typeof document).toBe('undefined')
+  expect(Object.keys(core).toSorted()).toEqual([
+    'CLARIFY_EVENT',
+    'CLIENT_MESSAGE_KEY',
+    'DISPLAY_MODES',
+    'ERROR_CODES',
+    'FLOW_ACTIVITY_TYPE',
+    'FLOW_ERROR_EVENT',
+    'FlowDefinitionError',
+    'FlowError',
+    'PENDING_EVENT_IDS_KEY',
+    'SHOWN_REVISIONS_KEY',
+    'SNAPSHOT_VERSION',
+    'acceptedEvents',
+    'applyEvent',
+    'applyPatch',
+    'assertPropsSchema',
+    'canAccept',
+    'checkPermissions',
+    'clarifyPayloadSchema',
+    'clientMessageSchema',
+    'createToolNameMap',
+    'defineFlow',
+    'dropNullOptionals',
+    'errorStatus',
+    'flowErrorPayloadSchema',
+    'flowSnapshotSchema',
+    'matchesState',
+    'parseClientEvent',
+    'parseHandlerResult',
+    'parsePermissions',
+    'pendingEventIdsSchema',
+    'restoreFromSnapshot',
+    'restoreMachine',
+    'shownRevisionsSchema',
+    'startMachine',
+    'stateMeta',
+    'toIssues',
+    'toToolInputSchema',
+    'toolName',
+  ])
+})

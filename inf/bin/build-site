@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#
+# Builds what https://intentflow.ing serves into site/dist, for `make build-site`
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+run=inf/bin/run
+
+"$run" pnpm --filter @intentflow/site run build:pages
+echo intentflow.ing > site/dist/CNAME
+# Without it GitHub runs the files through Jekyll
+touch site/dist/.nojekyll
+
+"$run" pnpm --silent --filter @intentflow/site run check:pages

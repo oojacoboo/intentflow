@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#
+# Runs one command in a new container and removes it afterwards; any number can run at once
+#
+# RUN_SERVICE picks another service of docker-compose.yml than `node`
+#
+
+set -e
+
+arguments=(--rm --no-deps)
+if [ ! -t 0 ] || [ ! -t 1 ]; then
+    arguments+=(--no-TTY)
+fi
+
+exec "$(dirname "$0")/compose" --progress quiet run "${arguments[@]}" "${RUN_SERVICE:-node}" "$@"

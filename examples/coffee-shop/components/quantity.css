@@ -1,0 +1,58 @@
+/* As high as what is beside it */
+.quantity-box {
+  display: grid;
+}
+
+/* The two digits of a ten have to fit too */
+.quantity-box .handwriting {
+  --handwriting-size: calc(6.5rem - var(--letters) * 1rem);
+}
+
+.quantity-stepper {
+  display: flex;
+  border: 1.5px solid var(--cup-white);
+  border-radius: var(--corner);
+}
+
+.quantity-stepper button {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 44px;
+  margin: 0;
+  padding: 0;
+  color: var(--cup-white);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.quantity-stepper button:focus-visible {
+  outline: 3px solid var(--cup-white);
+  outline-offset: 3px;
+}
+
+.quantity-stepper button + button {
+  border-left: 1.5px solid var(--cup-white);
+}
+
+.quantity-stepper button:hover:not(:disabled, [aria-disabled='true']) {
+  background: var(--white-veil);
+}
+
+.quantity-stepper button:is(:disabled, [aria-disabled='true']) {
+  color: var(--print-blue-off);
+  background: var(--print-blue-pressed);
+  cursor: default;
+}
+
+.quantity-stepper path {
+  stroke: currentColor;
+  stroke-width: 2.6;
+}
+
+@container (max-width: 20rem) {
+  .quantity-box .handwriting {
+    --handwriting-size: calc(5.5rem - var(--letters) * 1rem);
+  }
+}

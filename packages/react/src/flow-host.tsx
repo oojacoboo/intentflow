@@ -1,0 +1,62 @@
+import type { DisplayMode, FlowSnapshot } from '@intentflow/core'
+import type { ComponentType, ReactNode } from 'react'
+import { useClientState, useIntentFlowContext } from './context.ts'
+import { FlowRenderer } from './flow-renderer.tsx'
+
+/** What FlowHost gives the component that presents a Flow; `FlowContainer` of `@intentflow/ui` fits */
+export interface FlowHostContainerProps {
+  displayMode: DisplayMode
+  dismissable: boolean
+  /** Returns a promise that settles when the server has answered */
+  onDismiss: () => void | Promise<void>
+  instanceId: string
+  /** The Flow's title */
+  accessibilityLabel?: string
+  children?: ReactNode
+}
+
+export interface FlowHostProps {
+  /** Presents each Flow in its display mode. Without one, Flows are rendered one after the other */
+  container?: ComponentType<FlowHostContainerProps>
+  /** Leaves out the Flows that are rendered elsewhere, such as inline ones in a transcript */
+  filter?: (snapshot: FlowSnapshot) => boolean
+}
+
+/** Renders the live Flows in arrival order, each child Flow after its parent */
+export function FlowHost({ container: Container, filter }: FlowHostProps) {
+  const { client } = useIntentFlowContext('<FlowHost>')
+  const flows = useClientState(client, (state) => state.flows)
+  return childrenAfterParents(filter ? flows.filter(filter) : flows).map(
+    ({ instanceId, displayMode, dismissable, title }) =>
+      Container ? (
+        <Container
+          key={instanceId}
+          instanceId={instanceId}
+          displayMode={displayMode}
+          dismissable={dismissable}
+          accessibilityLabel={title}
+          onDismiss={() => client.dismiss(instanceId)}
+        >
+          <FlowRenderer instanceId={instanceId} />
+        </Container>
+      ) : (
+        <FlowRenderer key={instanceId} instanceId={instanceId} />
+      ),
+  )
+}
+
+/** After a sync a child may arrive before its parent, and would then open underneath it */
+function childrenAfterParents(flows: FlowSnapshot[]): FlowSnapshot[] {
+  const ordered = new Set<FlowSnapshot>()
+  const add = (flow: FlowSnapshot) => {
+    if (ordered.has(flow)) return
+    ordered.add(flow)
+    for (const child of flows) if (child.parentInstanceId === flow.instanceId) add(child)
+  }
+  const instanceIds = new Set(flows.map(({ instanceId }) => instanceId))
+  const roots = flows.filter(
+    ({ parentInstanceId }) => !parentInstanceId || !instanceIds.has(parentInstanceId),
+  )
+  for (const flow of [...roots, ...flows]) add(flow)
+  return [...ordered]
+}

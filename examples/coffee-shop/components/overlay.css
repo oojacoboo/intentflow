@@ -1,0 +1,98 @@
+/* The modal and the sheet of @intentflow/ui, by the class names that its README lists under "Your Own Look" */
+
+.if-dialog {
+  color: var(--print-blue);
+  background: var(--cup-white);
+  font-family: var(--printed-font);
+}
+
+.if-dialog::backdrop {
+  background: var(--blue-veil);
+}
+
+.if-dialog-modal {
+  border-radius: var(--corner);
+}
+
+@media (max-width: 39.99rem) {
+  .if-dialog-sheet {
+    border-radius: 12px 12px 0 0;
+  }
+}
+
+/* The shop's button has a color and corners of its own */
+.if-dialog-close {
+  background: none;
+}
+
+/* A card fills the overlay it is in. The dialog has the corners, and cuts off what is in it */
+
+.if-dialog:has(.card) {
+  background: var(--print-blue);
+}
+
+.if-dialog-panel:has(> .card) {
+  container-type: inline-size;
+  gap: 0;
+  padding: 0 0 env(safe-area-inset-bottom);
+}
+
+.if-dialog .card {
+  flex: 1;
+  max-width: none;
+}
+
+.if-dialog .card,
+.if-dialog .printed-block {
+  border-radius: 0;
+}
+
+.if-dialog-sheet .card {
+  border-bottom: 0;
+}
+
+/* Close is on the line of the title, which it takes no height from */
+
+.if-dialog-close:has(~ .card) {
+  top: 8px;
+  margin: 22px 12px -66px 0;
+}
+
+.if-dialog-close ~ .card .card-title {
+  padding-right: 44px;
+}
+
+.if-dialog-modal .printed-block {
+  padding-top: 24px;
+}
+
+/* A sheet is lower, with a smaller title */
+
+.if-dialog-sheet .if-dialog-close:has(~ .card) {
+  margin-block: 12px -56px;
+}
+
+.if-dialog-sheet .printed-block {
+  gap: 22px;
+  padding-top: 18px;
+}
+
+.if-dialog-sheet .card-title {
+  font-size: 2rem;
+}
+
+@container (max-width: 24rem) {
+  .if-dialog-close:has(~ .card) {
+    margin-right: 4px;
+  }
+}
+
+@container (max-width: 20rem) {
+  .if-dialog-modal .card-title {
+    font-size: 2rem;
+  }
+
+  .if-dialog-modal .if-dialog-close:has(~ .card) {
+    margin-block: 18px -62px;
+  }
+}

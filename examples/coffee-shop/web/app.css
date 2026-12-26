@@ -1,0 +1,771 @@
+/* The page around the Flows, in the inks and type of components/tokens.css */
+
+:root {
+  /* As wide as the card of an inline Flow */
+  --column: 28rem;
+  --code-font: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body {
+  margin: 0;
+  background: var(--print-blue-tint);
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.app {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100dvh;
+  color: var(--print-blue);
+  background: var(--print-blue-tint);
+  font-family: var(--printed-font);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+/* Weaker than the rings the components have of their own */
+:where(.app) :focus-visible {
+  outline: 3px solid var(--marker-black);
+  outline-offset: 3px;
+}
+
+/* The shop's sign: its mark, its name and a line under it, each of any width */
+
+.masthead {
+  grid-column: 1 / -1;
+  display: flex;
+  /* The button goes below the name where large text leaves no room beside it */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  color: var(--cup-white);
+  background: var(--print-blue);
+}
+
+.masthead > div {
+  flex: 1 1 auto;
+  /* Beside the mark at any size of text */
+  max-width: calc(100% - 50px);
+  min-width: 0;
+  text-wrap: balance;
+}
+
+.masthead h1 {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 800;
+  line-height: 1.25rem;
+  letter-spacing: -0.02em;
+}
+
+.masthead p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.1875rem;
+}
+
+.inspector-toggle {
+  flex: none;
+  min-height: 44px;
+  padding: 0 10px;
+  color: inherit;
+  background: transparent;
+  border: 1.5px solid var(--cup-white);
+  border-radius: var(--corner);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: normal;
+  cursor: pointer;
+}
+
+.inspector-toggle:hover {
+  background: var(--white-veil);
+}
+
+.inspector-toggle[aria-expanded='true'] {
+  color: var(--print-blue);
+  background: var(--cup-white);
+}
+
+.masthead :focus-visible {
+  outline-color: var(--cup-white);
+}
+
+/* The conversation */
+
+main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.conversation {
+  /* Holds what is hidden visually, which would lengthen the page otherwise */
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 28px max(1rem, calc((100% - var(--column)) / 2)) 24px;
+  overflow-y: auto;
+}
+
+.conversation-log {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.welcome h2 {
+  /* Room for the tail of the handwritten y */
+  margin: 0 0 0.45em;
+  font-size: 3.125rem;
+  font-weight: 900;
+  line-height: 1.08;
+  letter-spacing: -0.04em;
+}
+
+.welcome h2 > span {
+  white-space: nowrap;
+}
+
+/* In the line, which the bigger letters may not make higher */
+.welcome h2 .handwriting {
+  --handwriting-size: 1.6em;
+  display: inline;
+  line-height: 0;
+}
+
+.welcome p {
+  margin: 0;
+}
+
+.welcome .welcome-note {
+  margin-top: 8px;
+  color: var(--print-blue-faded);
+  font-size: 0.875rem;
+}
+
+.welcome ul {
+  list-style: '';
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.welcome a {
+  display: inline-block;
+  padding-block: 12px;
+  color: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-decoration: underline 1.5px;
+  text-underline-offset: 4px;
+}
+
+.welcome a:hover {
+  color: var(--print-blue-pressed);
+  text-decoration-thickness: 3px;
+}
+
+.message {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.message-assistant {
+  white-space: pre-wrap;
+}
+
+/* White paper, on which the customer writes */
+.message-user {
+  position: relative;
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 13px 20px;
+  color: var(--marker-black);
+  background: var(--cup-white);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+
+.stopped {
+  margin: 0;
+  color: var(--print-blue-faded);
+  font-size: 0.875rem;
+}
+
+.inline-flow,
+.inline-flow .card {
+  scroll-margin-block: 1rem;
+}
+
+.inline-flow [role='alert'] {
+  /* With the title of the Flow above it */
+  scroll-margin-block: 5rem 1rem;
+}
+
+/* What is left of a Flow that was put away */
+.inline-flow:empty {
+  display: none;
+}
+
+.choices {
+  list-style: '';
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.choices li {
+  display: grid;
+  grid-template-columns: minmax(auto, max-content) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  font-size: 0.875rem;
+}
+
+.run-error {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.run-error .problem {
+  flex: 1 0 100%;
+}
+
+/* Keeps its place while nothing is under way, so that nothing below it moves */
+.busy {
+  height: 24px;
+  margin-block: -12px 12px;
+}
+
+.busy output {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  height: 100%;
+  opacity: 0;
+  /* A run that is over at once shows nothing */
+  animation: appear 0s 0.25s forwards;
+}
+
+.busy i {
+  width: 8px;
+  height: 8px;
+  background: var(--print-blue);
+  border-radius: 50%;
+  animation: pulse 1.2s infinite;
+}
+
+.busy i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.busy i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes appear {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pulse {
+  0%,
+  60%,
+  100% {
+    opacity: 0.3;
+  }
+  30% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy i {
+    animation: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .busy i {
+    background: CanvasText;
+  }
+}
+
+.suggestions {
+  list-style: '';
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+}
+
+.suggestions button {
+  min-height: 44px;
+  padding: 6px 12px;
+  color: var(--print-blue);
+  background: var(--cup-white);
+  border: var(--printed-line);
+  border-radius: var(--corner);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: normal;
+  cursor: pointer;
+}
+
+.suggestions button[aria-disabled='true'] {
+  color: var(--print-blue-faded);
+  border: 1.5px dashed var(--print-blue-faded);
+  cursor: default;
+  /* An answer that is there at once changes nothing */
+  transition:
+    color 0s 0.25s,
+    border 0s 0.25s;
+}
+
+.suggestions button:not([aria-disabled='true']):hover {
+  background: var(--print-blue-tint);
+}
+
+/* The prompt box, and the line that says what answers */
+
+.composer {
+  padding: 16px max(1rem, calc((100% - var(--column)) / 2));
+  background: var(--cup-white);
+  border-top: 3px solid var(--print-blue);
+}
+
+.composer form {
+  display: flex;
+  gap: 8px;
+}
+
+.message-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.composer input {
+  width: 100%;
+  height: 50px;
+  padding: 0 12px;
+  color: var(--marker-black);
+  background: var(--cup-white);
+  border: var(--printed-line);
+  border-radius: var(--corner);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.composer input::placeholder {
+  color: var(--print-blue-faded);
+  opacity: 1;
+}
+
+/* Chrome takes the ellipsis away while the field has focus, and would cut off large text in a letter */
+.composer input:focus::placeholder {
+  mask-image: linear-gradient(to left, transparent, #000 1em);
+}
+
+/* Inside the field, so that nothing moves when an answer begins or ends */
+.message-field:has(.stop) input {
+  padding-right: 5rem;
+}
+
+.stop {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 4.25rem;
+  padding: 0;
+  color: var(--print-blue);
+  background: var(--print-blue-tint);
+  border: var(--printed-line);
+  border-radius: 0 var(--corner) var(--corner) 0;
+  font-weight: 800;
+  cursor: pointer;
+  visibility: hidden;
+  /* An answer that is there at once shows nothing */
+  animation: show 0s 0.25s forwards;
+}
+
+.stop:hover {
+  color: var(--cup-white);
+  background: var(--print-blue);
+}
+
+/* Inside, as the field has a ring of its own around it */
+.stop:focus-visible {
+  outline: 3px solid var(--print-blue);
+  outline-offset: -5px;
+}
+
+.stop:hover:focus-visible {
+  outline-color: var(--cup-white);
+}
+
+@keyframes show {
+  to {
+    visibility: visible;
+  }
+}
+
+.composer .button {
+  flex: none;
+  width: 4.75rem;
+  min-height: 50px;
+  padding: 0;
+  font-size: 1rem;
+}
+
+.waiting {
+  display: block;
+  font-size: 0.875rem;
+}
+
+.waiting:not(:empty) {
+  margin-top: 8px;
+}
+
+.mode-note {
+  margin: 0;
+  padding: 0 1rem 12px;
+  color: var(--print-blue-faded);
+  background: var(--cup-white);
+  font-size: 0.8125rem;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.mode-note code {
+  font-family: var(--code-font);
+}
+
+/* Under the hood: the same inks at a reading size, with nothing written by hand */
+
+aside {
+  min-height: 0;
+  padding: 16px;
+  overflow-y: auto;
+  background: var(--cup-white);
+  font-size: 0.875rem;
+}
+
+.inspector-section + .inspector-section {
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 3px solid var(--print-blue);
+}
+
+.inspector-section > header {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.inspector-section h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+}
+
+.inspector-section > header .button {
+  margin-right: -12px;
+  font-size: 0.875rem;
+}
+
+.hint {
+  margin: 0;
+  color: var(--print-blue-faded);
+}
+
+aside code,
+aside pre,
+.log-name {
+  font-family: var(--code-font);
+  font-size: 0.8125rem;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--print-blue-faded);
+}
+
+.facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.flow-details {
+  border: var(--printed-line);
+  border-radius: var(--corner);
+}
+
+article + article .flow-details {
+  margin-top: 8px;
+}
+
+aside summary {
+  cursor: pointer;
+}
+
+.flow-details > summary {
+  padding: 11px 12px;
+}
+
+.flow-details > summary code:first-of-type {
+  margin-inline: 4px 8px;
+  font-weight: 700;
+}
+
+.flow-details[open] > summary code:nth-of-type(2) {
+  display: none;
+}
+
+.flow-details > :not(summary) {
+  margin-inline: 12px;
+}
+
+.flow-details > :last-child {
+  margin-bottom: 4px;
+}
+
+.badge {
+  margin-left: 4px;
+  padding: 1px 6px;
+  color: var(--cup-white);
+  background: var(--print-blue);
+  border-radius: var(--corner);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.badge-quiet {
+  color: var(--print-blue);
+  background: var(--print-blue-tint);
+}
+
+.badge-failed {
+  color: var(--cup-white);
+  background: var(--red-pen);
+}
+
+.facts .tool-calls-row {
+  display: block;
+  grid-column: 1 / -1;
+}
+
+.tool-calls {
+  list-style: '';
+  margin: 0;
+  padding: 0;
+}
+
+.tool-calls > li {
+  border-top: 1.5px solid var(--print-blue-line);
+}
+
+.tool-calls summary {
+  padding-block: 11px;
+}
+
+.tool-calls h3 {
+  margin: 0;
+  color: var(--print-blue-faded);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.json summary {
+  width: fit-content;
+  padding-block: 11px;
+  font-weight: 700;
+}
+
+aside pre {
+  max-height: 20rem;
+  margin: 0 0 12px;
+  padding: 12px;
+  overflow: auto;
+  background: var(--print-blue-tint);
+  border-radius: var(--corner);
+  line-height: 1.45;
+}
+
+.log {
+  list-style: '';
+  margin: 0;
+  padding: 0;
+}
+
+.log-entry {
+  border-top: 1.5px solid var(--print-blue-line);
+}
+
+.log-entry summary {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-content: center;
+  align-items: baseline;
+  min-height: 44px;
+  padding-block: 6px;
+  list-style: none;
+}
+
+.log-entry summary::-webkit-details-marker {
+  display: none;
+}
+
+.log-direction {
+  color: var(--print-blue-faded);
+  font-size: 0.8125rem;
+}
+
+.log-entry-sent .log-direction,
+.log-entry-sent .log-name {
+  color: var(--print-blue);
+  font-weight: 800;
+}
+
+.log-entry-predicted .log-direction,
+.log-entry-predicted .log-name {
+  color: var(--print-blue-pressed);
+  font-style: italic;
+  font-weight: 700;
+}
+
+.log-name {
+  overflow-wrap: anywhere;
+}
+
+.log-entry time {
+  color: var(--print-blue-faded);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-summary {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--print-blue-faded);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 40rem) {
+  .masthead {
+    padding-inline: 24px;
+  }
+
+  .inspector-toggle {
+    padding-inline: 16px;
+    font-size: 0.875rem;
+  }
+
+  .conversation {
+    padding-top: 48px;
+  }
+
+  .welcome h2 {
+    font-size: 4.5rem;
+    line-height: 1;
+  }
+}
+
+/* Beside the conversation where there is room, instead of it where there is not */
+
+@media (min-width: 64rem) {
+  .app[data-inspecting] {
+    grid-template-columns: minmax(0, 1fr) 26rem;
+  }
+
+  aside {
+    padding-inline: 24px;
+    border-left: var(--printed-line);
+  }
+}
+
+@media (max-width: 63.99rem) {
+  .app[data-inspecting] main {
+    display: none;
+  }
+}
+
+@media (max-width: 22rem) {
+  /* The name and the button side by side at 320 pixels */
+  .masthead {
+    gap: 8px;
+  }
+
+  .inspector-toggle {
+    padding-inline: 6px;
+  }
+
+  /* Large text on a small screen: its second line fills the column */
+  .welcome h2 {
+    font-size: min(3.125rem, (100vw - 2rem) * 0.174);
+  }
+
+  .composer input {
+    padding-inline: 10px;
+  }
+
+  .composer input::placeholder {
+    font-size: 0.8125rem;
+  }
+
+  .composer .button {
+    width: 3.75rem;
+  }
+}
+
+/* A phone on its side has little height, which the conversation needs more than the rest */
+
+@media (max-height: 30rem) {
+  .masthead {
+    padding-block: 4px;
+  }
+
+  .masthead p,
+  .mode-note,
+  main:has(.message) .suggestions {
+    display: none;
+  }
+
+  .conversation {
+    padding-block: 12px;
+  }
+
+  .welcome h2 {
+    font-size: min(2.5rem, (100vw - 2rem) * 0.174);
+  }
+
+  .composer {
+    padding-block: 8px;
+  }
+}

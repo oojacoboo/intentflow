@@ -1,0 +1,4 @@
+# The image reads only the versions these two files pin; everything else is mounted at run time
+*
+!package.json
+!pnpm-workspace.yaml

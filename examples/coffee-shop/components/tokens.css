@@ -1,0 +1,24 @@
+:root {
+  /* What the shop prints */
+  --print-blue: #2337c6;
+  --print-blue-pressed: #18278f;
+  --print-blue-faded: #5261bc;
+  --print-blue-tint: #e3e8fb;
+  /* Lines and switched-off words on a printed block */
+  --print-blue-line: #8492e6;
+  --print-blue-off: #9aa6ee;
+  --cup-white: #ffffff;
+  /* Over the blue: under the pointer, and behind an overlay */
+  --white-veil: rgb(255 255 255 / 0.18);
+  --blue-veil: rgb(18 29 107 / 0.86);
+
+  /* What a hand adds */
+  --marker-black: #15161a;
+  --red-pen: #c9201d;
+
+  --printed-font: 'Libre Franklin', 'Franklin Gothic Medium', Arial, sans-serif;
+  --handwritten-font: 'Covered By Your Grace', 'Marker Felt', 'Comic Sans MS', cursive;
+
+  --corner: 4px;
+  --printed-line: 1.5px solid var(--print-blue);
+}

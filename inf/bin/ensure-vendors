@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#
+# Installs the dependencies when they are missing or older than the lockfile, for `make configure` and `make start`
+#
+
+set -e
+
+bin=$(dirname "$0")
+
+# pnpm keeps a copy of the lockfile it installed last
+if ! "$bin/run" cmp --silent pnpm-lock.yaml node_modules/.pnpm/lock.yaml < /dev/null; then
+    echo "Installing the dependencies, which are missing or not up to date"
+    "$bin/install-vendors"
+fi

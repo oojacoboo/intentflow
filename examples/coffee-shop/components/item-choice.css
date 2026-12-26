@@ -1,0 +1,51 @@
+.item-choice {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: 16px;
+}
+
+.item-choice-text {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.item-choice-name {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  overflow-wrap: break-word;
+}
+
+/* It takes focus to be read out, and there is nothing to press */
+.item-choice-name:focus {
+  outline: none;
+}
+
+.item-choice .option-strip {
+  grid-column: 1 / -1;
+}
+
+@container (max-width: 20rem) {
+  .item-choice {
+    grid-template-columns: 3.75rem minmax(0, 1fr);
+    column-gap: 12px;
+  }
+
+  .item-choice-name {
+    font-size: 1.5rem;
+  }
+}
+
+/* Large text on a small screen */
+@container (max-width: 16rem) {
+  .item-choice {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

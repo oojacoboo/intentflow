@@ -1,0 +1,20 @@
+.handwriting {
+  display: block;
+  color: var(--marker-black);
+  /* Whatever holds it says how large; never under 1.75rem, where the letters close up */
+  font-family: var(--handwritten-font);
+  font-size: max(1.75rem, var(--handwriting-size, 1.75rem));
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0;
+  white-space: nowrap;
+  transform: rotate(var(--tilt, 0deg));
+}
+
+/* The system puts a plate behind text, which would cover the edge of the box it is written in */
+@media (forced-colors: active) {
+  .handwriting {
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+}

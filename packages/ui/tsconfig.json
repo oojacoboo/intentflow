@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["es2023", "dom"],
+    "jsx": "react-jsx"
+  },
+  "include": ["src"],
+  "exclude": [
+    // It registers a theme, which would change the token names of the whole program
+    "src/register.test-d.tsx",
+    // Checked without the DOM, by src/native/tsconfig.json
+    "src/index.native.ts",
+    "src/native",
+    "src/entries.test-d.ts"
+  ]
+}

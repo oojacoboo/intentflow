@@ -1,0 +1,54 @@
+body {
+  margin: 0;
+  /* Set by the host. Only what is said outside of a Flow uses it; Flows have the inks of the shop */
+  color: var(--color-text-primary, CanvasText);
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+#root {
+  display: grid;
+  gap: 1rem;
+  /* Room for the focus ring of what is at the edge */
+  padding: 0.25rem;
+}
+
+article:has(~ .covering) {
+  display: none;
+}
+
+/* The host may be as white as the paper of a card */
+.card-paper {
+  /* No border, which would move the paper's edges off those of the block */
+  box-shadow:
+    inset 1.5px 0 var(--print-blue),
+    inset -1.5px 0 var(--print-blue);
+}
+
+.covering {
+  container-type: inline-size;
+  position: relative;
+  max-width: 28rem;
+}
+
+.covering:focus {
+  outline: none;
+}
+
+/* On the line of the title, with its mark at the edge of what is below */
+.covering .close-button {
+  position: absolute;
+  z-index: 1;
+  top: 22px;
+  right: 12px;
+}
+
+.covering .close-button ~ .card .card-title {
+  padding-right: 44px;
+}
+
+@container (max-width: 24rem) {
+  .covering .close-button {
+    top: 18px;
+    right: 4px;
+  }
+}

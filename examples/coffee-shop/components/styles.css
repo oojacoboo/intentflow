@@ -1,0 +1,22 @@
+/* Imported by the browser entry points only: the server runs the Flow definitions in Node, without CSS */
+@import './tokens.css';
+@import './base.css';
+@import './marks.css';
+@import './handwriting.css';
+@import './card.css';
+@import './overlay.css';
+@import './button.css';
+@import './close-button.css';
+@import './option-strip.css';
+@import './quantity.css';
+@import './menu-items.css';
+@import './item-choice.css';
+@import './order-line.css';
+@import './ordered-lines.css';
+@import './payment-options.css';
+@import './total.css';
+@import './name-panel.css';
+@import './status-strip.css';
+@import './status-text.css';
+@import './problem.css';
+@import './notice.css';

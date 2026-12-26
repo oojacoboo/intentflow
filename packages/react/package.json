@@ -1,0 +1,73 @@
+{
+  "name": "@intentflow/react",
+  "version": "0.1.0",
+  "description": "React client for IntentFlow: provider, hooks and the Flow host",
+  "keywords": [
+    "ag-ui",
+    "agent",
+    "ai",
+    "generative-ui",
+    "intentflow",
+    "react"
+  ],
+  "homepage": "https://intentflow.ing",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oojacoboo/intentflow.git",
+    "directory": "packages/react"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.*",
+    "!src/**/*.test-d.*"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@intentflow/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "@intentflow/source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check-types": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@ag-ui/client": "catalog:",
+    "@intentflow/core": "workspace:^"
+  },
+  "devDependencies": {
+    "@ag-ui/core": "catalog:",
+    "@intentflow/server": "workspace:*",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "xstate": "catalog:",
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "xstate": "^5.33.0",
+    "zod": "^4.5.0"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

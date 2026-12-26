@@ -1,0 +1,16 @@
+/* The strip, the words and the lines belong together, the last a little less */
+.printed-block:has(> .status-text) {
+  gap: 16px;
+}
+
+.status-text + .ordered-lines {
+  margin-top: 0;
+}
+
+.status-text h3 {
+  margin: 0 0 2px;
+  font-size: 1.75rem;
+  font-weight: 900;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}

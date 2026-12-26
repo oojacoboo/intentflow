@@ -1,0 +1,77 @@
+.status-strip {
+  list-style: '';
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  margin: 0;
+  padding: 0;
+  color: var(--print-blue-faded);
+  background: var(--cup-white);
+  border-radius: var(--corner);
+}
+
+.status-strip li {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  /* As high with a mark as without */
+  min-height: calc(82px + 1.25rem);
+  padding: 12px 0 10px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  letter-spacing: -0.01em;
+  text-align: center;
+}
+
+.status-strip li + li {
+  border-left: var(--printed-line);
+}
+
+.status-strip .status-reached {
+  color: var(--print-blue);
+  font-weight: 800;
+}
+
+@container (max-width: 21rem) {
+  .status-strip li {
+    min-height: calc(68px + 1.25rem);
+    font-size: 0.75rem;
+    letter-spacing: -0.02em;
+  }
+}
+
+/* Large text on a small screen: below each other, with the marks in a column of their own */
+@container (max-width: 16rem) {
+  .status-strip {
+    grid-auto-flow: row;
+  }
+
+  .status-strip li {
+    display: grid;
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    align-items: center;
+    min-height: 0;
+    padding: 8px 12px;
+    font-size: 0.875rem;
+    text-align: left;
+  }
+
+  .status-strip li > span {
+    grid-column: 2;
+  }
+
+  .status-strip li + li {
+    border-top: var(--printed-line);
+    border-left: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  .status-strip {
+    border: 1px solid;
+  }
+}

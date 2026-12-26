@@ -1,414 +1,191 @@
 # IntentFlow
 
-**A Framework for AI-Orchestrated Applications**
+Someone writes "Order two lattes", and your application opens its own order screen with two lattes in it.
 
-> Build applications where AI orchestrates real UI—not hallucinated widgets.
+IntentFlow is a TypeScript framework for that. An **intent** is one thing people can ask your application for, such
+as `order.place`. A **Flow** is the screen that answers it: typed, and with a state machine. Keywords, a language
+model or an agent in several steps finds the intent that a message asks for. Your server opens its Flow, fills it with
+data and controls what happens next, and your own React component renders it. A model can choose an intent and say what
+the user asked for. It cannot make up a screen or a price, and unless you allow it, it cannot place an order that the
+user has not seen.
 
----
+[Getting started](docs/getting-started.md) · [Documentation](docs/README.md) ·
+[Example app](examples/coffee-shop/README.md)
 
-## The Problem
+## An Intent
 
-We're building AI into our applications wrong.
+You describe an intent by how people ask for it. Its name, `order.place`, is in the Flow below. This is `order.server.ts`:
 
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                                                                             │
-│   TRADITIONAL APPS                 CHATBOTS                                 │
-│   ────────────────                 ────────                                 │
-│   ✓ Real UI                        ✗ Text-only or fake widgets              │
-│   ✓ Type-safe                      ✗ Hallucinated responses                 │
-│   ✓ Business logic                 ✗ No real integration                    │
-│   ✗ Rigid navigation               ✓ Natural language                       │
-│   ✗ Manual discovery               ✓ Conversational                         │
-│                                                                             │
-│                        What if you could have both?                         │
-│                                                                             │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+```ts [order.server.ts]
+import { defineIntent } from '@intentflow/server'
+import { placeOrderFlow } from './order.ts'
 
-**Traditional apps** are powerful but rigid. Users must learn navigation hierarchies to accomplish tasks.
-
-**Chatbots** are flexible but shallow. They generate text responses or ephemeral widgets with no real connection to your business logic. Users don't trust them for real transactions.
-
-## The Solution
-
-**IntentFlow** is a framework that lets AI orchestrate your real application UI, built on top of the [AG-UI Protocol](https://docs.ag-ui.com) and [A2UI](https://github.com/nickarls/A2UI) standards.
-
-```
-User: "Order my usual"
-         │
-         ▼
-┌─────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│                 │     │                 │     │                 │
-│   AI matches    │────▶│  Server builds  │────▶│  Client renders │
-│   intent to     │     │  props from     │     │  native UI      │
-│   "order.place" │     │  your database  │     │  component      │
-│                 │     │                 │     │                 │
-└─────────────────┘     └─────────────────┘     └─────────────────┘
-                                                        │
-                                                        ▼
-                                               ┌─────────────────┐
-                                               │ ┌─────────────┐ │
-                                               │ │ Order       │ │
-                                               │ │ ─────────── │ │
-                                               │ │ Cappuccino  │ │
-                                               │ │ Large, Oat  │ │
-                                               │ │             │ │
-                                               │ │[Place Order]│ │
-                                               │ └─────────────┘ │
-                                               │    Your real    │
-                                               │    React UI     │
-                                               └─────────────────┘
+export const placeOrderIntent = defineIntent({
+  flow: placeOrderFlow,
+  examples: ['Order two lattes', 'I would like a mocha'],
+  keywords: ['order', 'latte', 'mocha'],
+})
 ```
 
-The AI doesn't generate UI—it **selects** from pre-built, type-safe Flows you control.
+## Its Flow
 
----
+`order.ts` says what the Flow takes and shows, and what can happen in it:
 
-## How It Works
+```ts [order.ts]
+import { defineFlow, type EventUnion } from '@intentflow/core'
+import { assign, setup } from 'xstate'
+import * as z from 'zod'
 
-### The Protocol Stack
+const events = { CONFIRM: null, CANCEL: null } // What the browser may send
+const internalEvents = { SUCCESS: z.object({ orderId: z.string() }) } // What only the server can raise
 
-IntentFlow doesn't reinvent the wheel—it builds on proven protocols:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                           INTENTFLOW                                        │
-│            Flows, Schemas (Zod), State Machines (XState), Registry          │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                              AG-UI                                          │
-│            Agent↔User runtime protocol (events, streaming, state)           │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                              A2UI                                           │
-│            Declarative UI format (JSON → components)                        │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                     TRANSPORT (MCP / A2A / HTTP)                            │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
-
-| Layer | What It Does | Standard |
-|-------|--------------|----------|
-| **IntentFlow** | Flow orchestration, schemas, state machines | This framework |
-| **AG-UI** | Runtime protocol for agent↔frontend communication | [AG-UI Protocol](https://docs.ag-ui.com) |
-| **A2UI** | Declarative JSON format for UI rendering | [A2UI Spec](https://github.com/nickarls/A2UI) |
-| **Transport** | Wire protocol for data transfer | MCP, A2A, HTTP |
-
-### The Architecture
-
-```mermaid
-flowchart TB
-    subgraph User
-        input["'Order a large latte'"]
-    end
-
-    subgraph Brain ["Server (The Brain)"]
-        ai["AI Orchestration"]
-        registry["Flow Registry"]
-        hydrate["Hydration Layer"]
-        ai --> registry
-        registry --> hydrate
-    end
-
-    subgraph Protocol ["AG-UI + A2UI Protocol"]
-        msg["AG-UI events with A2UI components"]
-    end
-
-    subgraph Body ["Clients (The Body)"]
-        mobile["Mobile App<br/>(React Native)"]
-        web["Web App<br/>(React DOM)"]
-        mcp["MCP Server<br/>(Claude/ChatGPT)"]
-    end
-
-    input --> ai
-    hydrate --> msg
-    msg --> mobile
-    msg --> web
-    msg --> mcp
-```
-
-| Layer | Responsibility |
-|-------|----------------|
-| **Brain** | AI matches intents, fetches data, manages state |
-| **Protocol** | AG-UI handles events; A2UI defines UI structure |
-| **Body** | Native UI per platform (mobile, web, MCP) |
-
-### The Flow
-
-A **Flow** is the core primitive—a self-contained unit of functionality:
-
-```typescript
-// Definition: What data is needed + what states are valid
 export const placeOrderFlow = defineFlow({
   intentId: 'order.place',
-
-  schema: z.object({
-    items: z.array(orderItemSchema),
-    location: z.object({ name: z.string(), estimatedTime: z.number() }),
-    paymentMethods: z.array(paymentMethodSchema),
-  }),
-
-  machine: createMachine({
-    initial: 'review',
+  meta: { title: 'Place Order', description: 'Order one kind of drink for pickup' },
+  // What can be read from the request
+  entities: z.object({ drink: z.enum(['latte', 'mocha']), quantity: z.int().min(1).optional() }),
+  // What the component shows, which your server fills in. Money is in cents
+  schema: z.object({ drink: z.string(), quantity: z.int(), total: z.int() }),
+  events,
+  internalEvents,
+  machine: setup({
+    types: {} as {
+      context: { orderId: string | null }
+      events: EventUnion<typeof events> | EventUnion<typeof internalEvents>
+    },
+  }).createMachine({
+    context: { orderId: null },
+    initial: 'reviewing',
     states: {
-      review: { on: { CONFIRM: 'processing', CANCEL: 'cancelled' } },
-      processing: { on: { SUCCESS: 'confirmed', FAILURE: 'error' } },
+      reviewing: { on: { CONFIRM: 'processing', CANCEL: 'cancelled' } },
+      processing: {
+        on: { SUCCESS: { target: 'confirmed', actions: assign({ orderId: ({ event }) => event.orderId }) } },
+      },
       confirmed: { type: 'final' },
-      error: { on: { RETRY: 'processing' } },
       cancelled: { type: 'final' },
     },
   }),
 })
 ```
 
+The component is ordinary React. The hooks take their types from the definition:
+
 ```tsx
-// Component: How it renders (universal React)
-export function PlaceOrderFlow() {
-  const props = useFlowProps()
-  const state = useFlowState()
-  const dispatch = useFlowDispatch()
+import { useFlowDispatch, useFlowProps, useFlowState } from '@intentflow/react'
+import type { placeOrderFlow } from './order.ts'
 
-  if (state.matches('review')) {
-    return (
-      <Card>
-        <OrderSummary items={props.items} />
-        <Button onPress={() => dispatch('CONFIRM')}>Place Order</Button>
-      </Card>
-    )
-  }
-  // ... other states
+export function PlaceOrder() {
+  const { drink, quantity, total } = useFlowProps<typeof placeOrderFlow>()
+  const { context, matches, can } = useFlowState<typeof placeOrderFlow>()
+  const dispatch = useFlowDispatch<typeof placeOrderFlow>()
+
+  if (matches('confirmed')) return <p>Order {context.orderId} is being made.</p>
+  return (
+    <button disabled={!can('CONFIRM')} onClick={() => void dispatch('CONFIRM')}>
+      Order {quantity} × {drink} for ${(total / 100).toFixed(2)}
+    </button>
+  )
 }
 ```
 
-### The Protocol Flow
+[Getting Started](docs/getting-started.md) adds the rest of the server half, which looks up the price and takes
+the payment, and ends with a running app.
 
-IntentFlow uses AG-UI events to communicate between server and client:
+## How It Works
 
-```json
-{
-  "type": "RUN_STARTED",
-  "threadId": "thread_123",
-  "runId": "run_456"
-}
+1. A message reaches your Flow server. A matcher finds the intent it asks for, `order.place`, and reads the
+   **entities** from the message, such as `{ drink: 'latte', quantity: 2 }`. An [agent](docs/guides/agents.md) in its
+   place does this too, and can also answer questions, use your own tools and change what is open.
+2. The server opens the Flow of that intent: your **hydrator** turns the entities into complete **props** from your
+   own data, the state machine starts, and a snapshot of the Flow goes to the client.
+3. The client looks up the component for `order.place` and renders it.
+4. A click sends an event. The server checks that the Flow declares it, that the state machine takes it now
+   and that this user may do it. Then it runs your **handler** and sends the next snapshot.
+
+The server owns the state, so a client only ever asks for changes.
+
+## Try It Here
+
+You need Docker and `make`, and nothing else: Node and all dependencies stay in containers. Docker means Engine 25 or
+later with Compose 2.24 or later, which a current Docker Desktop has.
+
+```sh
+git clone https://github.com/oojacoboo/intentflow.git
+cd intentflow
+make init     # once: builds the image, installs the dependencies and asks how to use the example
+make start    # starts it, and prints what to do next
 ```
 
-```json
-{
-  "type": "CUSTOM",
-  "name": "intentflow.render",
-  "value": {
-    "intentId": "order.place",
-    "instanceId": "flow_abc123",
-    "props": {
-      "items": [{ "name": "Cappuccino", "size": "large", "price": 4.50 }],
-      "location": { "name": "123 Main St", "estimatedTime": 8 },
-      "paymentMethods": [{ "id": "pm_1", "label": "Visa ••4242" }]
-    },
-    "displayMode": "fullscreen"
-  }
-}
-```
+`make init` asks where you want to try the [coffee shop example](examples/coffee-shop/README.md):
 
-The client receives the AG-UI event, looks up `order.place` in its component registry, and renders your real UI using A2UI-compatible components.
+- **In your own agent.** `make start` starts an MCP server and prints how to connect Claude Code, Codex, Claude Desktop or
+  another agent to it. For Claude Code it is
+  `claude mcp add --transport http coffee-shop http://localhost:4102/mcp`. Then ask it for a large latte.
+- **In the browser.** `make start` prints the address of the shop, <http://localhost:4100>, and starts the MCP server
+  as well. You choose what answers there: a Claude or OpenAI model with your API key, Claude Code with your own
+  subscription (experimental, for your own use), or keywords, which need no account.
 
----
+`make configure` asks again. `make stop` stops everything, and `make help` lists the other commands, such as `make check`
+for types, lint and unit tests, and `make test-e2e` for the example in a browser.
 
-## Why IntentFlow?
+## Packages
 
-### vs. Traditional Apps
+| Package | What it is for |
+| --- | --- |
+| [`@intentflow/core`](packages/core/README.md) | `defineFlow`, the state machine runtime and the wire protocol |
+| [`@intentflow/server`](packages/server/README.md) | `defineIntent`, the registry, hydrators, handlers, matchers, the agent loop and the endpoint |
+| [`@intentflow/react`](packages/react/README.md) | The client, the hooks and the components that render Flows |
+| [`@intentflow/ui`](packages/ui/README.md) | Optional: a few accessible primitives, a theme, and modals and sheets |
+| [`@intentflow/mcp`](packages/mcp/README.md) | Optional: your Flows as tools and components in an MCP host |
 
-| Traditional | IntentFlow |
-|-------------|------------|
-| Open app → Menu → Drinks → Lattes → Customize → Add to cart | "Order a large oat milk latte" |
-| Navigate to Orders → Find order → Tap for details | "Where's my order?" |
-| Same UI components, rigid navigation | Same UI components, instant access |
+They are ES modules for React 19, Zod 4 and XState 5. The server uses nothing from Node, so it is meant for any
+runtime that has `Request` and `Response`. It has been run in Node only.
 
-### vs. Chatbots
+## How It Relates to Other Protocols
 
-| Chatbots | IntentFlow |
-|----------|------------|
-| AI generates text/widgets | AI selects your real components |
-| "I can help you order..." (text only) | Renders actual order form |
-| Hallucination risk | Constrained to registered Flows |
-| No real business logic | Full state machines, type-safe props |
-
-### The Benefits
-
-**For Developers:**
-- **Write once, render everywhere** — Same Flow works on mobile, web, and MCP
-- **Type-safe end-to-end** — Zod schemas validate props, XState governs transitions
-- **Separation of concerns** — AI logic on server, UI on client, protocol bridges them
-
-**For Business:**
-- **Brand consistency** — AI uses your exact design system, not generic widgets
-- **Safety** — AI cannot hallucinate actions outside your Flow Registry
-- **Future-proof** — Your Flows become tools for Claude, ChatGPT, and future agents via MCP
-
----
-
-## Universal Rendering
-
-One Flow definition renders appropriately on every platform:
-
-```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            order.place Flow                                 │
-├─────────────────────┬─────────────────────┬─────────────────────────────────┤
-│                     │                     │                                 │
-│   📱 Mobile         │   💻 Web            │   🤖 MCP (Claude)               │
-│   (React Native)    │   (React DOM)       │   (HTML)                        │
-│                     │                     │                                 │
-│  ┌───────────────┐  │  ┌───────────────┐  │  ┌─────────────────────────┐    │
-│  │ Review Order  │  │  │ Review Order  │  │  │ ## Order Summary        │    │
-│  │               │  │  │               │  │  │                         │    │
-│  │ Cappuccino    │  │  │ Cappuccino    │  │  │ - Cappuccino (large)    │    │
-│  │ Large · $4.50 │  │  │ Large · $4.50 │  │  │   $4.50                 │    │
-│  │               │  │  │               │  │  │                         │    │
-│  │ [Place Order] │  │  │ [Place Order] │  │  │ Ready in ~8 min         │    │
-│  │               │  │  │               │  │  │                         │    │
-│  │ Native View   │  │  │ DOM Element   │  │  │ Say "confirm" to order  │    │
-│  └───────────────┘  │  └───────────────┘  │  └─────────────────────────┘    │
-│                     │                     │                                 │
-└─────────────────────┴─────────────────────┴─────────────────────────────────┘
-```
-
----
-
-## Technical Overview
-
-### Recommended Stack
-
-| Layer | Technology |
-|-------|------------|
-| **Protocol** | [AG-UI](https://docs.ag-ui.com) — Agent↔User communication |
-| **UI Format** | [A2UI](https://github.com/nickarls/A2UI) — Declarative UI components |
-| **Schemas** | [Zod](https://zod.dev) — Runtime validation |
-| **State Machines** | [XState](https://xstate.js.org) — Finite state logic |
-| **Universal UI** | [Tamagui](https://tamagui.dev) or React Native Web |
-| **AI Orchestration** | Vercel AI SDK, LangChain, or direct LLM APIs |
-| **Transport** | MCP, HTTP, WebSocket, or SSE |
-
-### AG-UI Events (Extended by IntentFlow)
-
-| Event | Direction | Purpose |
-|-------|-----------|---------|
-| `RUN_STARTED` | Server → Client | Agent run begins |
-| `intentflow.render` | Server → Client | Display a Flow (custom event) |
-| `intentflow.transition` | Server → Client | Update Flow state (custom event) |
-| `STATE_SNAPSHOT` | Server → Client | Full state sync |
-| `CUSTOM` | Bidirectional | IntentFlow-specific events |
-| `RUN_FINISHED` | Server → Client | Agent run completes |
-
-### Flow Lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Invoke: User prompt
-    Invoke --> Hydrate: Intent matched
-    Hydrate --> Render: Props fetched
-    Render --> Interact: UI displayed
-    Interact --> Interact: State transitions
-    Interact --> Mutate: Terminal action
-    Mutate --> Complete: Success
-    Complete --> [*]
-```
-
----
-
-## Documentation
-
-Deep-dive into the concepts, protocol, and implementation guides:
-
-### Concepts
-- **[Philosophy](./docs/philosophy.md)** — Why Intent-Driven Architecture
-- **[Flows](./docs/concepts/flows.md)** — The core primitive explained
-- **[Intents](./docs/concepts/intents.md)** — Matching and entity extraction
-- **[Registry](./docs/concepts/registry.md)** — Discovery, permissions, versioning
-- **[Rendering](./docs/concepts/rendering.md)** — Universal UI model
-
-### Protocol
-- **[Overview](./docs/protocol/overview.md)** — Design principles
-- **[Messages](./docs/protocol/messages.md)** — Complete message reference
-- **[Transport](./docs/protocol/transport.md)** — HTTP, WebSocket, SSE, MCP
-- **[Errors](./docs/protocol/errors.md)** — Error handling patterns
-
-### Guides
-- **[Building Flows](./docs/guides/building-flows.md)** — Step-by-step tutorial
-- **[AI Orchestration](./docs/guides/ai-orchestration.md)** — LLM integration patterns
-- **[MCP Integration](./docs/guides/mcp-integration.md)** — Claude/ChatGPT tools
-
----
+- **[AG-UI](https://docs.ag-ui.com)** carries everything between client and server. A Flow is an AG-UI
+  activity, so any AG-UI client can receive one. IntentFlow adds what the activity holds, and the rules by
+  which it changes.
+- **[MCP Apps](https://github.com/modelcontextprotocol/ext-apps)** let an MCP host show a page from a server.
+  `@intentflow/mcp` uses them to render your components inside the host. A host without them gets each Flow as
+  text.
+- **[A2UI](https://github.com/a2ui-project/a2ui)** describes a screen as JSON for a host to draw. IntentFlow
+  does not need it: your components are code you wrote. An optional adapter, `@intentflow/server/a2ui`, offers
+  your Flows to an A2UI host that has registered those components.
 
 ## Status
 
-IntentFlow is in **active specification development**.
+This is v0.1.0. The API can still change, and the packages are not on npm yet; [Getting
+Started](docs/getting-started.md#1-install-the-packages) shows how to install them from this repo.
 
-We're defining the protocol, APIs, and reference patterns. Implementation packages are planned but not yet released.
+The website, <https://intentflow.ing>, will have a home page and this documentation, and is not online yet. Until it is,
+`make build-site` and then `make preview-site` serve it on <http://localhost:4103>. The coffee shop is not part of the
+website: it runs on your own computer, as [above](#try-it-here).
 
-### Roadmap
+Every package has unit and integration tests, and the example app is tested in Chromium, Firefox and WebKit, on
+keywords, on a scripted model, and in a small MCP host page of our own. These have not been tried:
 
-- [x] Core specification
-- [x] Protocol message format
-- [x] Documentation
-- [ ] `@intentflow/core` — Schema and state machine utilities
-- [ ] `@intentflow/react` — React bindings and hooks
-- [ ] `@intentflow/ui` — Universal component primitives
-- [ ] `@intentflow/mcp` — MCP server adapter
-- [ ] Reference implementation
+- a live model, in a matcher or in the agent (the tests use mocks and prepared answers)
+- Claude Code with a subscription as what answers in the browser (the tests use a stand-in for it)
+- a real MCP host, such as Claude or ChatGPT; Claude Code and Codex accept the commands that connect them, and nobody has
+  ordered through them yet
+- Safari itself, on a Mac or a phone; the tests use its engine on Linux
+- React Native on a device
+- more than one server process (two Flow servers with one store, in one process, are tested)
+- Deno, Bun, Cloudflare Workers and other runtimes besides Node
 
-### Get Involved
+What was left out of this version on purpose is in [Deferred](docs/reference/deferred.md).
 
-This is an open specification. We welcome:
+## Documentation
 
-- **Feedback** on the protocol design
-- **Use cases** we should consider
-- **Contributions** to documentation and specification
-- **Discussion** about implementation approaches
+- [Getting Started](docs/getting-started.md): from an empty folder to a Flow in your own app
+- [Philosophy](docs/philosophy.md): why Flows, and why the model may only choose
+- [Concepts](docs/README.md#concepts): intents, Flows, state and events, the registry, rendering
+- [Guides](docs/README.md#guides): building Flows, models, agents, MCP, testing, native apps, deployment
+- [Protocol](docs/README.md#protocol): what goes over the wire, for a client or server of your own
 
-Open an [issue](https://github.com/oojacoboo/intent-flow/issues) or start a [discussion](https://github.com/oojacoboo/intent-flow/discussions).
+Questions and bug reports are welcome in the [issues](https://github.com/oojacoboo/intentflow/issues).
 
----
+## License
 
-## Quick Comparison
-
-```
-┌────────────────────┬────────────────────┬────────────────────┐
-│   TRADITIONAL      │   CHATBOT          │   INTENTFLOW       │
-├────────────────────┼────────────────────┼────────────────────┤
-│                    │                    │                    │
-│   User taps        │   User types       │   User types       │
-│   Menu → Drinks    │   "order coffee"   │   "order coffee"   │
-│   → Lattes → ...   │        │           │        │           │
-│        │           │        ▼           │        ▼           │
-│        ▼           │   AI generates     │   AI selects       │
-│   Finally finds    │   text response    │   order.place Flow │
-│   the order form   │        │           │        │           │
-│        │           │        ▼           │        ▼           │
-│        ▼           │   "I can help      │   ┌──────────┐     │
-│   ┌──────────┐     │    you order a     │   │ Order    │     │
-│   │ Order    │     │    coffee! What    │   │ ──────── │     │
-│   │ ──────── │     │    size?"          │   │ Latte    │     │
-│   │ Latte    │     │                    │   │ Large    │     │
-│   │ Large    │     │   (no UI, just     │   │ $4.50    │     │
-│   │ $4.50    │     │    back & forth)   │   │          │     │
-│   │          │     │                    │   │ [Order]  │     │
-│   │ [Order]  │     │                    │   └──────────┘     │
-│   └──────────┘     │                    │                    │
-│                    │                    │                    │
-│   Real UI ✓        │   No actions ✗     │   Real UI ✓        │
-│   Rigid nav ✗      │   Flexible ✓       │   Flexible ✓       │
-│   Your design ✓    │   Generic ✗        │   Your design ✓    │
-│                    │                    │                    │
-└────────────────────┴────────────────────┴────────────────────┘
-```
-
----
-
-<p align="center">
-  <strong>IntentFlow</strong> — The protocol for AI-orchestrated applications.
-  <br/>
-  <a href="./docs">Documentation</a> · <a href="https://github.com/oojacoboo/intent-flow/issues">Issues</a> · <a href="https://github.com/oojacoboo/intent-flow/discussions">Discussions</a>
-</p>
-
----
-
-**License:** MIT
+[MIT](LICENSE)

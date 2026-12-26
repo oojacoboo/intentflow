@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#
+# Opens site/dist in a browser, for `make test-site`; serves it in the same container
+#
+
+set -e
+
+cd "$(dirname "$0")/../.."
+
+if [ ! -f site/dist/CNAME ]; then
+    echo "There is no site to test; run make build-site first" >&2
+    exit 1
+fi
+
+exec inf/bin/run pnpm --filter @intentflow/site run test:pages

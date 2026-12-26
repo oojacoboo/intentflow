@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+#
+# Runs the example app's Playwright suite in a container, for `make test-e2e`
+#
+# Playwright starts the servers it needs inside that container, so a running `make start` is untouched. The
+# container gets nothing from .env either: the suite tests the example as it is without one.
+#
+
+set -e
+
+arguments=()
+if [ -n "$spec" ]; then
+    arguments+=("$spec")
+fi
+
+browsers=("${browser:-chromium}")
+if [ "$browser" = all ]; then
+    browsers=(chromium firefox webkit)
+fi
+
+# Without it, Ctrl+C would go on with the next browser
+trap 'exit 130' INT
+
+# One after another: the shop has two customers, and the same test in two browsers would get in its own way
+failed=()
+for name in "${browsers[@]}"; do
+    echo "Testing in $name"
+    "$(dirname "$0")/run" env E2E_BROWSER="$name" \
+        pnpm --filter @intentflow/coffee-shop exec playwright test "${arguments[@]}" || failed+=("$name")
+done
+
+if [ ${#failed[@]} -gt 0 ]; then
+    echo "Failed in: ${failed[*]}" >&2
+    exit 1
+fi

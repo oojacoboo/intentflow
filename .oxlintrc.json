@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import", "react", "jsx-a11y", "vitest"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "typescript/no-unsafe-type-assertion": "off",
+    "typescript/no-unnecessary-type-assertion": "off",
+    "react/exhaustive-deps": "error",
+    "react/rules-of-hooks": "error",
+    "typescript/no-floating-promises": [
+      "error",
+      { "allowForKnownSafeCalls": [{ "from": "package", "name": "test", "package": "node:test" }] }
+    ],
+    "typescript/no-misused-promises": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/consistent-type-imports": "error",
+    "typescript/no-explicit-any": "error"
+  },
+  "overrides": [
+    {
+      // Nothing is installed there, so the linter sees every type of a package as an error
+      "files": ["inf/test-packages/**"],
+      "rules": { "typescript/no-redundant-type-constituents": "off" }
+    },
+    {
+      // React Native has roles and no tags
+      "files": ["packages/ui/src/native/**"],
+      "rules": { "jsx-a11y/prefer-tag-over-role": "off" }
+    }
+  ],
+  "ignorePatterns": ["dist", "coverage"]
+}

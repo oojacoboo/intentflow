@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to a pull request replaces the older run. On main each run ends, as it may be deploying;
+# of the waiting ones only the newest starts
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # CI is set on the runner and passed to the container, where pnpm then refuses an outdated lockfile
+      - name: Build the image and install dependencies
+        run: make init
+
+      - name: Check types, lint and test
+        run: make check
+
+      - name: Check the documentation
+        run: make check-docs
+
+      - name: Build
+        run: make build
+
+      - name: Test the packages as they are published
+        run: make test-packages
+
+      - name: Build the website and the documentation
+        run: make build-site
+
+      - name: Test the website in a browser
+        run: make test-site
+
+      - name: End-to-end tests in Chromium, Firefox and WebKit
+        run: make test-e2e browser=all
+
+      - name: Keep the Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: |
+            examples/coffee-shop/test-results
+            site/test-results
+          if-no-files-found: ignore
+
+      # What the tests above passed on is what the deploy job publishes
+      - name: Upload the site
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+          include-hidden-files: true
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

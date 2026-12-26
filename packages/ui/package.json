@@ -1,0 +1,81 @@
+{
+  "name": "@intentflow/ui",
+  "version": "0.1.0",
+  "description": "UI primitives, theme and Flow containers for IntentFlow components",
+  "keywords": [
+    "components",
+    "design-tokens",
+    "intentflow",
+    "primitives",
+    "react",
+    "ui"
+  ],
+  "homepage": "https://intentflow.ing",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oojacoboo/intentflow.git",
+    "directory": "packages/ui"
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.*",
+    "!src/**/*.test-d.*",
+    "!src/**/tsconfig.json"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "@intentflow/source": {
+        "browser": "./src/index.ts",
+        "react-native": "./src/index.native.ts",
+        "default": "./src/index.ts"
+      },
+      "types": "./dist/index.d.ts",
+      "browser": "./dist/index.js",
+      "react-native": "./dist/index.native.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "check-types": "tsc --noEmit && tsc --project tsconfig.register.json && tsc --noEmit --project src/native && tsc --project tsconfig.entries.json"
+  },
+  "devDependencies": {
+    "@babel/core": "catalog:",
+    "@react-native/babel-preset": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@testing-library/react-native": "catalog:",
+    "@testing-library/user-event": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-native": "catalog:",
+    "test-renderer": "catalog:",
+    "vitest-native": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-native": ">=0.79 <0.90"
+  },
+  "peerDependenciesMeta": {
+    "react-dom": {
+      "optional": true
+    },
+    "react-native": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  }
+}

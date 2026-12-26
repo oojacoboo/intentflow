@@ -1,0 +1,25 @@
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding-top: 12px;
+  border-top: 3px solid var(--print-blue);
+}
+
+.total-label {
+  font-size: 1.75rem;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+}
+
+.total-amount {
+  margin-left: auto;
+  rotate: -2deg;
+}
+
+.total-amount .handwriting {
+  /* A long amount in a narrow card gets smaller */
+  --handwriting-size: min(4.25rem, 64cqi / (var(--letters) * 0.45));
+}
