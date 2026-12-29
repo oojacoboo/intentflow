@@ -485,6 +485,24 @@ describe('what the model learns', () => {
     )
   })
 
+  test('of a child that has ended and still waits for its parent it learns nothing', async () => {
+    const { show } = await startConversation()
+    const { press, host, ui } = await show()
+    await press('Add Item')
+    await waitFor(() => expect(host.modelContext.at(-1)).toContain('The card "Menu" is open'))
+    const answer = createGate()
+    host.answerCalls(async (call, pass) => {
+      await answer.opened
+      return pass(call)
+    })
+    await press('Take mocha')
+    await waitFor(() => expect(host.modelContext).toHaveLength(2))
+    expect(host.modelContext[1]).toContain('in the state `review`')
+    expect(host.modelContext[1]).not.toContain('"Menu"')
+    answer.open()
+    expect(await ui.findByText('2 x <b>latte</b>, mocha for 4.5')).toBeTruthy()
+  })
+
   test('says nothing when it is only drawn, or the host does not take it', async () => {
     const { open, draw, show } = await startConversation()
     const result = await open()

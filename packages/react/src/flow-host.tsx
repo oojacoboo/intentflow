@@ -1,4 +1,5 @@
 import type { DisplayMode, FlowSnapshot } from '@intentflow/core'
+import { awaitsParent } from '@intentflow/core/runtime'
 import type { ComponentType, ReactNode } from 'react'
 import { useClientState, useIntentFlowContext } from './context.ts'
 import { FlowRenderer } from './flow-renderer.tsx'
@@ -6,6 +7,7 @@ import { FlowRenderer } from './flow-renderer.tsx'
 /** What FlowHost gives the component that presents a Flow; `FlowContainer` of `@intentflow/ui` fits */
 export interface FlowHostContainerProps {
   displayMode: DisplayMode
+  /** Also false for a child Flow that has ended, which closes by itself once its parent has taken the end */
   dismissable: boolean
   /** Returns a promise that settles when the Flow has closed, or could not be */
   onDismiss: () => void | Promise<void>
@@ -26,14 +28,15 @@ export interface FlowHostProps {
 export function FlowHost({ container: Container, filter }: FlowHostProps) {
   const { client } = useIntentFlowContext('<FlowHost>')
   const flows = useClientState(client, (state) => state.flows)
+  const pending = useClientState(client, (state) => state.pending)
   return childrenAfterParents(filter ? flows.filter(filter) : flows).map(
-    ({ instanceId, displayMode, dismissable, title }) =>
+    ({ instanceId, displayMode, dismissable, title, ...flow }) =>
       Container ? (
         <Container
           key={instanceId}
           instanceId={instanceId}
           displayMode={displayMode}
-          dismissable={dismissable}
+          dismissable={dismissable && !awaitsParent(flow, { pending })}
           accessibilityLabel={title}
           onDismiss={() => client.dismiss(instanceId)}
         >

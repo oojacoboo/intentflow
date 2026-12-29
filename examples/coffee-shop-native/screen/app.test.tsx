@@ -508,6 +508,81 @@ describe('a placed order', () => {
     expect(await heading('Cancelled')).toBeDefined()
   })
 
+  test('has its question over it, at work, until the shop has told how the order is', async () => {
+    const { fetch } = openShop()
+    await render(<Root />)
+    await track()
+    for (const [answer, atWork] of [
+      ['Keep Order', 'Keep Order'],
+      ['Cancel Order', 'Cancelling'],
+    ] as const) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await pressButton('Cancel Order')
+      await screen.findByRole('header', { name: /^Cancel Order .*\?$/ })
+      let letGo!: () => void
+      const isLetGo = new Promise<void>((resolve) => {
+        letGo = resolve
+      })
+      device.fetch = async (url, init) => {
+        if ((init?.method ?? 'GET') === 'GET') await isLetGo
+        return fetch(url, init)
+      }
+      await press(screen.getAllByRole('button', { name: answer }).at(-1)!)
+      expect(await screen.findByRole('button', { name: atWork, busy: true })).toBeDefined()
+      expect(overlays()).toHaveLength(1)
+      expect(screen.getByRole('header', { name: /^Cancel Order .*\?$/ })).toBeDefined()
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+      expect(screen.queryByRole('header', { name: 'Cancelled' })).toBeNull()
+
+      await act(async () => letGo())
+      await waitFor(() => expect(overlays()).toHaveLength(0))
+      // oxlint-enable no-await-in-loop
+    }
+    expect(await heading('Cancelled')).toBeDefined()
+    expect(announced.filter((text) => /Is Cancelled/.test(text))).toEqual([])
+  })
+
+  test('does not say that it is cancelling when somebody cancelled the order elsewhere', async () => {
+    const { fetch, requests } = openShop()
+    await render(<Root />)
+    await track()
+    await pressButton('Cancel Order')
+    await screen.findByRole('header', { name: /^Cancel Order .*\?$/ })
+    const { url } = requests.findLast((request) => /\/api\/orders\/\w+$/.test(request.url))!
+    const answer = await fetch(`${url}/cancellation`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'idempotency-key': 'elsewhere' },
+      body: '{}',
+    })
+    expect(answer.status).toBe(200)
+
+    let letGo!: () => void
+    const isLetGo = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+    let reads = 0
+    device.fetch = async (target, init) => {
+      // The first tells the question, and the second the tracker below it
+      if ((init?.method ?? 'GET') === 'GET' && (reads += 1) > 1) await isLetGo
+      return fetch(target, init)
+    }
+    let refreshed!: Promise<void>
+    await act(async () => {
+      refreshed = app.client!.refresh({ record: 'order', id: url.split('/').at(-1)! })
+    })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Close' })).toBeNull())
+    expect(overlays()).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: 'Cancelling' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Keep Order', disabled: false })).toBeNull()
+
+    await act(async () => {
+      letGo()
+      await refreshed
+    })
+    await waitFor(() => expect(overlays()).toHaveLength(0))
+    expect(await heading('Cancelled')).toBeDefined()
+  })
+
   test('says why it can no longer be cancelled', async () => {
     const { pass } = openShop()
     await render(<Root />)

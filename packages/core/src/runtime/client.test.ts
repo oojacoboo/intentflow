@@ -12,6 +12,7 @@ import { createShopClient, scriptedAgent, scriptedMatcher } from './testing/clie
 import { openAnswer, settled } from './testing/engine.ts'
 import { findsNothing, machineFlow, picking, waitsFor } from './testing/machines.ts'
 import {
+  browseMenuFlow,
   counterRegistration,
   createShopRegistry,
   customer,
@@ -438,10 +439,10 @@ describe('a prompt', () => {
   })
 
   test('gives an agent that has the definitions alone no tools, but how the Flows stand', async () => {
-    const { registry } = createShopRegistry()
+    const { registry, shop } = createShopRegistry()
     const turns: AgentTurn[] = []
     const { client, open, texts } = createShopClient({
-      registry: [placeOrderFlow],
+      registry: [placeOrderFlow, browseMenuFlow],
       runner: createRunner({ registry, session: customer }),
       agent: {
         async run(turn) {
@@ -450,12 +451,25 @@ describe('a prompt', () => {
         },
       },
     })
-    await open('order.place')
+    const { instanceId } = await open('order.place')
     await client.prompt('confirm')
     expect(turns[0]?.tools).toEqual([])
     expect(turns[0]?.flows).toMatchObject([{ title: 'Place Order', status: 'open' }])
     expect(turns[0]?.flows[0]?.events?.every(({ onlyUser }) => onlyUser)).toBe(true)
     expect(texts()).toEqual(['Please confirm it.'])
+
+    // Of the menu that has ended it hears nothing while the order takes the choice
+    await client.send(instanceId, 'ADD_ITEM')
+    const answer = openAnswer()
+    shop.addDrink = () => answer.promise
+    const { instanceId: menuId } = client.getState().flows[1]!
+    const chosen = client.send(menuId, { type: 'SELECT', drinkId: 'latte' })
+    await settled()
+    expect(client.getState().flows).toHaveLength(2)
+    await client.prompt('confirm')
+    expect(turns[1]?.flows.map(({ title }) => title)).toEqual(['Place Order'])
+    answer.answer(undefined)
+    await chosen
   })
 
   test('each has its answer below it, and hears what was said before', async () => {

@@ -1,7 +1,7 @@
 import { assign, createMachine, setup, type AnyStateMachine } from 'xstate'
 import * as z from 'zod'
 import { describe, expect, test } from 'vitest'
-import { defineFlow, type FlowSnapshot } from '../index.ts'
+import { defineFlow, FlowError, type FlowSnapshot } from '../index.ts'
 import {
   defineEventHandlers,
   defineHydrator,
@@ -9,9 +9,19 @@ import {
   type FlowRegistration,
   type HydrateInput,
 } from '../runtime.ts'
-import { createShopEngine, idsOf, lastOf, openAnswer, type Outcome } from './testing/engine.ts'
+import {
+  createShopEngine,
+  idsOf,
+  lastOf,
+  openAnswer,
+  refusalOf,
+  settled,
+  type Outcome,
+  type ShopEngineOptions,
+} from './testing/engine.ts'
+import { machineFlow, picking as pickingStates, waitsFor } from './testing/machines.ts'
 
-const steps = ({ changes }: Outcome) =>
+const steps = ({ changes }: Pick<Outcome, 'changes'>) =>
   changes.map(({ intentId, state, status }) => [intentId, state, status])
 
 /** An order that waits for a drink from the menu */
@@ -38,11 +48,11 @@ describe('a child Flow', () => {
     const outcome = await made.followSend(child.instanceId, select('espresso'))
     expect(steps(outcome)).toEqual([
       ['menu.browse', 'selected', 'done'],
+      ['order.place', 'review', 'active'],
+      ['order.place', 'review', 'active'],
       ['menu.browse', 'selected', 'dismissed'],
-      ['order.place', 'review', 'active'],
-      ['order.place', 'review', 'active'],
     ])
-    expect(outcome.changes[1]).toMatchObject({ dismissReason: 'completed' })
+    expect(outcome.changes[3]).toMatchObject({ dismissReason: 'completed' })
     expect(outcome).toEqual({ changes: outcome.changes, failures: [] })
     expect(made.engine.get(parentId)?.props.drinks).toMatchObject([
       { id: 'latte' },
@@ -132,9 +142,9 @@ describe('a child Flow', () => {
     const outcome = await made.followSend(child.instanceId, select('latte'))
     expect(steps(outcome)).toEqual([
       ['menu.browse', 'selected', 'done'],
-      ['menu.browse', 'selected', 'dismissed'],
       ['order.place', 'review', 'active'],
       ['order.place', 'adding', 'active'],
+      ['menu.browse', 'selected', 'dismissed'],
       ['menu.browse', 'browsing', 'active'],
     ])
     expect(outcome.error).toBeUndefined()
@@ -168,6 +178,415 @@ describe('a child Flow', () => {
       made.open('order.place'),
     ])
     expect(made.feed()).toEqual([['order.place', 'review']])
+  })
+})
+
+test('a child that its parent leaves before it has ended is cancelled', async () => {
+  const { made, parentId } = await openMenu()
+  const outcome = await made.followSend(parentId, 'CANCEL')
+  expect(lastOf(outcome, 'menu.browse')).toMatchObject({
+    status: 'dismissed',
+    dismissReason: 'cancelled',
+  })
+})
+
+/** What listeners are told of each time: the Flows by state and status, and the events that are at work */
+function listen({ engine }: ReturnType<typeof createShopEngine>) {
+  const told: { flows: unknown[]; pending: string[] }[] = []
+  engine.subscribe(() =>
+    told.push({
+      flows: steps({ changes: engine.getSnapshots() }),
+      pending: Object.values(engine.getPending()).flat(),
+    }),
+  )
+  return told
+}
+
+/** An order whose menu has ended, while the handler for the choice is at work until the shop answers */
+async function chooseSlowly(options?: ShopEngineOptions) {
+  const { made, parentId, child: menu } = await openMenu(createShopEngine(options))
+  const answer = openAnswer()
+  made.shop.addDrink = () => answer.promise
+  const told = listen(made)
+  const chosen = made.followSend(menu.instanceId, select('latte'))
+  await settled()
+  return { made, parentId, menuId: menu.instanceId, answer, told, chosen }
+}
+
+/** An order whose handler for the choice has failed, as the shop answers for the menu that opens anew */
+async function failToAdd(thrown: Error) {
+  const opened = await openMenu()
+  const { shop } = opened.made
+  const menuAnswer = openAnswer()
+  shop.addDrink = () => Promise.reject(thrown)
+  shop.readMenu = () => menuAnswer.promise
+  const chosen = opened.made.followSend(opened.child.instanceId, select('latte'))
+  await settled()
+  const keep = () =>
+    opened.made.engine
+      .getKept()
+      .map(({ intentId, status, unfinished }) => [intentId, status, unfinished])
+  return { ...opened, menuAnswer, chosen, keep }
+}
+
+const waiting = {
+  flows: [
+    ['order.place', 'review', 'active'],
+    ['menu.browse', 'selected', 'done'],
+  ],
+  pending: ['done.selected'],
+}
+
+describe('a child that has ended', () => {
+  test('stays while the handler of its parent takes the end, and closes with the answer', async () => {
+    const { made, menuId, answer, told, chosen } = await chooseSlowly()
+    expect(told).toEqual([waiting])
+    answer.answer({ props: { drinks: made.shop.drinks.slice(1) } })
+    const { changes } = await chosen
+    expect(told).toEqual([waiting, { flows: [['order.place', 'review', 'active']], pending: [] }])
+    expect(changes.at(-1)).toMatchObject({
+      instanceId: menuId,
+      status: 'dismissed',
+      dismissReason: 'completed',
+    })
+    expect(made.engine.getSnapshots()).toMatchObject([
+      { props: { drinks: made.shop.drinks.slice(1) } },
+    ])
+  })
+
+  test('closes in the same change as its parent goes on, when there is no handler', async () => {
+    const parent = machineFlow('wizard.run', { first: waitsFor('step.one', 'over'), over: {} })
+    const made = createShopEngine({ extraFlows: [parent, machineFlow('step.one', pickingStates)] })
+    const opened = await made.followOpen('wizard.run')
+    const told = listen(made)
+    const { instanceId } = lastOf(opened, 'step.one')
+    const outcome = await made.followSend(instanceId, 'PICK')
+    expect(told).toEqual([{ flows: [['wizard.run', 'over', 'active']], pending: [] }])
+    expect(lastOf(outcome, 'step.one')).toMatchObject({ dismissReason: 'completed' })
+  })
+
+  test.each([
+    ['fails', undefined, 'MUTATION_FAILED'],
+    ['runs out of time', 20, 'TIMEOUT'],
+  ])('closes as its parent goes back, when the handler %s', async (_, handlerTimeoutMs, code) => {
+    const { parentId, menuId, answer, told, chosen } = await chooseSlowly({
+      ...(handlerTimeoutMs && { handlerTimeoutMs }),
+    })
+    if (!handlerTimeoutMs) answer.fail(new Error('basket is full'))
+    const { failures, changes } = await chosen
+    expect(failures).toEqual([{ code, instanceId: parentId }])
+    expect(changes.find(({ status }) => status === 'dismissed')).toMatchObject({
+      instanceId: menuId,
+      dismissReason: 'completed',
+    })
+    // The menu that opens anew has a hydrator to wait for
+    expect(told).toEqual([
+      waiting,
+      { flows: [['order.place', 'adding', 'active']], pending: [] },
+      {
+        flows: [
+          ['order.place', 'adding', 'active'],
+          ['menu.browse', 'browsing', 'active'],
+        ],
+        pending: [],
+      },
+    ])
+  })
+
+  test('closes, when its parent does not handle the end', async () => {
+    const deaf = machineFlow('deaf.parent', {
+      waiting: { meta: { child: { intentId: 'step.one' } } },
+    })
+    const made = createShopEngine({ extraFlows: [deaf, machineFlow('step.one', pickingStates)] })
+    const opened = await made.followOpen('deaf.parent')
+    const outcome = await made.followSend(lastOf(opened, 'step.one').instanceId, 'PICK')
+    expect(outcome.failures).toMatchObject([{ code: 'INTERNAL_ERROR' }])
+    expect(lastOf(outcome, 'step.one')).toMatchObject({ dismissReason: 'completed' })
+    expect(made.feed()).toEqual([['deaf.parent', 'waiting']])
+  })
+
+  test('does not wait when it was dismissed', async () => {
+    const answer = openAnswer()
+    const made = createShopEngine({
+      extraFlows: [
+        machineFlow(
+          'seat.hold',
+          { asking: waitsFor('seat.pick', 'idle'), idle: {} },
+          { onChildEnd: () => answer.promise as never },
+        ),
+        machineFlow('seat.pick', pickingStates),
+      ],
+    })
+    const opened = await made.followOpen('seat.hold')
+    const told = listen(made)
+    const dismissed = made.followDismiss(lastOf(opened, 'seat.pick').instanceId)
+    await settled()
+    expect(told).toEqual([
+      { flows: [['seat.hold', 'idle', 'active']], pending: ['done.dismissed'] },
+    ])
+    answer.answer(undefined)
+    await dismissed
+    expect(made.feed()).toEqual([['seat.hold', 'idle']])
+  })
+
+  test('takes no event, and a request to dismiss it tells its parent nothing', async () => {
+    const { made, parentId, menuId, answer, chosen } = await chooseSlowly()
+    expect(await refusalOf(made.send(menuId, select('espresso')))).toMatchObject({
+      code: 'INVALID_TRANSITION',
+    })
+    const dismissing = made.followDismiss(menuId)
+    await settled()
+    expect(made.feed()).toEqual([
+      ['order.place', 'review'],
+      ['menu.browse', 'selected'],
+    ])
+    answer.answer(undefined)
+    await chosen
+    expect(await dismissing).toEqual({ changes: [], failures: [] })
+    expect(made.calls.filter((call) => call.startsWith('order.place done'))).toHaveLength(1)
+    expect(made.engine.get(parentId)).toMatchObject({ state: 'review', status: 'active' })
+    expect(made.errors).toEqual([])
+  })
+
+  test('is none that an agent or a matcher can use, unlike a Flow whose own handler is at work', async () => {
+    const { made, parentId, menuId, answer, chosen } = await chooseSlowly()
+    expect(made.engine.get(menuId)).toBeUndefined()
+    expect(made.engine.getPresent()).toMatchObject([{ instanceId: parentId }])
+    answer.answer(undefined)
+    await chosen
+
+    const order = await made.open('order.place', {}, { displayMode: 'inline' })
+    const payment = openAnswer()
+    made.shop.confirm = () => payment.promise
+    const confirmed = made.send(order.instanceId, 'CONFIRM')
+    await settled()
+    expect(made.engine.getPresent()).toHaveLength(2)
+    payment.answer({ event: { type: 'SUCCESS', orderId: '1' } })
+    await confirmed
+  })
+
+  test.each([
+    ['dismissed', undefined],
+    ['replaced', 'order.track'],
+  ])('closes with a parent that is %s meanwhile, after the answer', async (_, replacedBy) => {
+    const { made, parentId, answer, told, chosen } = await chooseSlowly()
+    const closing = replacedBy
+      ? made.open(replacedBy, { orderId: 'a' }, { replaces: parentId })
+      : made.followDismiss(parentId)
+    await settled()
+    expect(told.at(-1)).toEqual(waiting)
+    answer.answer(undefined)
+    const { changes } = await chosen
+    expect(changes.at(-1)).toMatchObject({ dismissReason: 'completed' })
+    await closing
+    expect(made.feed()).toEqual(replacedBy ? [[replacedBy, 'viewing']] : [])
+    expect(made.errors).toEqual([])
+  })
+
+  test('is gone with the others when the engine ends, and the answer changes nothing', async () => {
+    const { made, answer, chosen } = await chooseSlowly()
+    made.engine.end()
+    expect(made.engine.getSnapshots()).toEqual([])
+    answer.answer(undefined)
+    await chosen
+    expect(made.engine.getSnapshots()).toEqual([])
+    expect(made.errors).toEqual([])
+  })
+
+  test('waits for its parent alone: the child of a child stays no longer than that', async () => {
+    const [inner, outer] = [openAnswer(), openAnswer()]
+    const made = createShopEngine({
+      extraFlows: [
+        machineFlow(
+          'outer.run',
+          { waiting: waitsFor('inner.run', 'over'), over: {} },
+          { onChildEnd: () => outer.promise as never },
+        ),
+        machineFlow(
+          'inner.run',
+          { waiting: waitsFor('step.one', 'over'), over: { type: 'final' } },
+          { onChildEnd: () => inner.promise as never },
+        ),
+        machineFlow('step.one', pickingStates),
+      ],
+    })
+    const opened = await made.followOpen('outer.run')
+    const told = listen(made)
+    const picked = made.followSend(lastOf(opened, 'step.one').instanceId, 'PICK')
+    await settled()
+    inner.answer(undefined)
+    await settled()
+    outer.answer(undefined)
+    const { changes } = await picked
+    expect(told).toEqual([
+      {
+        flows: [
+          ['outer.run', 'waiting', 'active'],
+          ['inner.run', 'over', 'done'],
+          ['step.one', 'picked', 'done'],
+        ],
+        pending: ['done.picked'],
+      },
+      {
+        flows: [
+          ['outer.run', 'over', 'active'],
+          ['inner.run', 'over', 'done'],
+        ],
+        pending: ['done.over'],
+      },
+      { flows: [['outer.run', 'over', 'active']], pending: [] },
+    ])
+    expect(
+      changes
+        .filter(({ status }) => status === 'dismissed')
+        .map(({ dismissReason }) => dismissReason),
+    ).toEqual(['completed', 'completed'])
+  })
+
+  test('keeps its place from nobody: an overlay opens at once, also for the handler of its parent', async () => {
+    let opensOther: (() => Promise<unknown>) | undefined
+    const answer = openAnswer()
+    const made = createShopEngine({
+      handlerTimeoutMs: 200,
+      extraFlows: [
+        machineFlow(
+          'seat.hold',
+          { asking: waitsFor('seat.pick', 'idle'), idle: {} },
+          { onChildEnd: () => (opensOther ? opensOther() : answer.promise) as never },
+        ),
+        machineFlow('seat.pick', pickingStates, { displayMode: 'modal' }),
+        machineFlow('ticket.show', { shown: {} }, { displayMode: 'modal' }),
+      ],
+    })
+    const pick = async () => {
+      const opened = await made.followOpen('seat.hold')
+      const { instanceId } = lastOf(opened, 'seat.pick')
+      return { picking: made.followSend(instanceId, 'PICK') }
+    }
+    const first = await pick()
+    const ticket = await made.open('ticket.show')
+    expect(made.feed()).toEqual([
+      ['seat.hold', 'idle'],
+      ['seat.pick', 'picked'],
+      ['ticket.show', 'shown'],
+    ])
+    answer.answer(undefined)
+    await first.picking
+    expect(made.feed()).toEqual([
+      ['seat.hold', 'idle'],
+      ['ticket.show', 'shown'],
+    ])
+
+    await made.engine.dismiss(ticket.instanceId, 'cancelled')
+    opensOther = () => made.open('ticket.show').then(() => undefined)
+    const second = await pick()
+    expect(await second.picking).toMatchObject({ failures: [] })
+    expect(made.feed()).toEqual([
+      ['seat.hold', 'idle'],
+      ['seat.hold', 'idle'],
+      ['ticket.show', 'shown'],
+    ])
+  })
+
+  test('cannot be named as the Flow whose place words ask for', async () => {
+    const { made, menuId, answer, chosen } = await chooseSlowly()
+    const reading = { unmatched: [], confidence: 1 }
+    const replacing = made.open('order.track', { orderId: 'a' }, { replaces: menuId, reading })
+    expect(await refusalOf(replacing)).toMatchObject({ code: 'INSTANCE_NOT_FOUND' })
+    answer.answer(undefined)
+    await chosen
+  })
+
+  test('is taken again from records that were read meanwhile, with the same key', async () => {
+    const { made, parentId, menuId, answer, chosen } = await chooseSlowly()
+    const records = made.engine.getRecords()
+    expect(records).toMatchObject([
+      { instanceId: parentId, childInstanceId: menuId, machine: { value: 'adding' } },
+      { instanceId: menuId, status: 'done' },
+    ])
+    expect(records[0]).toMatchObject({ unfinished: 'done.selected' })
+    answer.answer(undefined)
+    await chosen
+
+    const later = createShopEngine({ records })
+    // From the start, so that nobody sees the parent wait for something else than the answer
+    expect(later.engine.getPending()).toEqual({ [parentId]: ['done.selected'] })
+    await later.engine.loaded
+    expect(later.shop.added).toEqual(made.shop.added)
+    expect(later.engine.getSnapshots()).toMatchObject([
+      { instanceId: parentId, state: 'review', props: { drinks: [{}, {}] } },
+    ])
+    expect(later.errors).toEqual([])
+  })
+
+  const unanswered = new Error('the connection was lost')
+  const stillToTake = [
+    ['order.place', 'active', 'done.selected'],
+    ['menu.browse', 'done', undefined],
+  ]
+
+  test('is kept for a later start after a failure, until the child is open anew', async () => {
+    const { made, parentId, child, menuAnswer, chosen, keep } = await failToAdd(unanswered)
+    expect(made.feed()).toEqual([['order.place', 'adding']])
+    expect(keep()).toEqual(stillToTake)
+    const later = createShopEngine({ records: made.engine.getKept() })
+    await later.engine.loaded
+    expect(later.shop.added).toEqual([`${parentId}:done.selected:0`])
+    expect(later.engine.getSnapshots()).toMatchObject([
+      { instanceId: parentId, state: 'review', props: { drinks: [{}, {}] } },
+    ])
+
+    menuAnswer.answer({ drinks: made.shop.drinks })
+    await chosen
+    expect(keep()).toEqual([
+      ['order.place', 'active', undefined],
+      ['menu.browse', 'active', undefined],
+    ])
+    expect(idsOf(made.engine)).not.toContain(child.instanceId)
+  })
+
+  test('is kept when the child cannot open anew, until something else becomes of the parent', async () => {
+    const { made, parentId, menuAnswer, chosen, keep } = await failToAdd(unanswered)
+    menuAnswer.fail(unanswered)
+    await chosen
+    expect(made.feed()).toEqual([['order.place', 'review']])
+    expect(keep()).toEqual(stillToTake)
+    // Those of an engine alone say how the Flows are
+    expect(made.engine.getRecords()).toMatchObject([{ machine: { value: 'review' } }])
+    expect(made.engine.getRecords()[0]).not.toHaveProperty('unfinished')
+    await made.send(parentId, { type: 'SET_SIZE', size: 'large' })
+    expect(keep()).toEqual([['order.place', 'active', undefined]])
+  })
+
+  test('is not kept once its parent was told clearly that nothing was done', async () => {
+    const { made, menuAnswer, chosen, keep } = await failToAdd(
+      new FlowError('STATE_CONFLICT', 'The latte is sold out.'),
+    )
+    expect(keep()).toEqual([['order.place', 'active', undefined]])
+    menuAnswer.answer({ drinks: made.shop.drinks })
+    await chosen
+  })
+
+  test('opens anew when the end cannot be taken from records either', async () => {
+    const { made, answer, chosen } = await chooseSlowly()
+    const records = made.engine.getRecords()
+    answer.answer(undefined)
+    await chosen
+    const failing = {
+      handle: () => Promise.reject(new Error('offline')),
+      hydrate: () => Promise.resolve({ props: { drinks: made.shop.drinks } }),
+      handles: () => true,
+      isReadOnly: () => false,
+    }
+    const later = createShopEngine({ records, runner: failing })
+    await later.engine.loaded
+    expect(later.feed()).toEqual([
+      ['order.place', 'adding'],
+      ['menu.browse', 'browsing'],
+    ])
+    expect(later.errors).toMatchObject([
+      { error: { code: 'MUTATION_FAILED' }, info: { operation: 'load' } },
+    ])
   })
 })
 
@@ -421,9 +840,10 @@ describe('chains of child Flows', () => {
     })
     const opened = await made.followOpen('check.run')
     const outcome = await made.followSend(lastOf(opened, 'step.one').instanceId, 'NEXT')
-    expect(steps(outcome).slice(2)).toEqual([
+    expect(steps(outcome).slice(1)).toEqual([
       ['check.run', 'checking', 'active'],
       ['check.run', 'over', 'done'],
+      ['step.one', 'finished', 'dismissed'],
     ])
   })
 
@@ -471,9 +891,10 @@ test('children that replace each other do not wait for each other for ever', asy
 describe('a record that waits for a child that is not there', () => {
   test('opens the child again', async () => {
     const { made, parentId, child: menu } = await openMenu()
-    const records = made.engine.getRecords().filter(({ instanceId }) => instanceId === parentId)
+    const [parent] = made.engine.getRecords()
     const later = createShopEngine({
-      records,
+      // As it was written down once while it took the end of a child that had closed before that
+      records: [{ ...parent!, unfinished: 'done.selected' }],
       generateId: () => 'reopened',
     })
     await later.engine.loaded

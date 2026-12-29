@@ -208,8 +208,9 @@ keywords, on a scripted model, and in a small MCP host page of our own. These ha
 
 - a live model, in a matcher or in the agent (the tests use mocks and prepared answers)
 - Claude Code with a subscription as what answers in the browser (the tests use a stand-in for it)
-- a real MCP host, such as Claude or ChatGPT, past one order that the Claude desktop app showed as a card, and a few that Claude Code
-  opened and changed; Codex accepts the command that connects it, and nobody has placed an order through either of the two yet
+- a real MCP host, such as Claude or ChatGPT, past an order that was placed, tracked and cancelled in the cards of the Claude desktop
+  app, and a few that Claude Code opened and changed; Codex accepts the command that connects it, and nobody has placed an order
+  through either of these two yet
 - Safari itself, on a Mac or a phone; the tests use its engine on Linux
 - React Native on a device, and on Android; the [app](examples/coffee-shop-native/README.md) ran in the iPhone simulator with keywords,
   is tested in Node and is bundled for iOS and Android

@@ -35,12 +35,12 @@ export const listPermitted = ({
   session,
 }: {
   registry: FlowRegistry
-  engine: Pick<Engine, 'getSnapshots'>
+  engine: Pick<Engine, 'getPresent'>
   session: Session
 }): ListedFlows =>
   sortFlows(
     engine
-      .getSnapshots()
+      .getPresent()
       .filter(({ intentId }) => registry.checkPermissions(intentId, session).allowed),
   )
 

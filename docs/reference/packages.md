@@ -183,6 +183,7 @@ What holds Flows and runs them. It uses no DOM API and nothing from Node.
 | `ChatMessage` | An entry of the conversation |
 | `ToolCall` | A tool that the matcher or the agent used: its input, status and result |
 | `FlowClientEvent`, `InvokeOptions` | What `send` and `invoke` take |
+| `awaitsParent` | Whether a child Flow has ended, and stays only until its parent [has taken the end](../concepts/state-and-events.md#child-flows) |
 | `FlowStorage` | Where the conversation can [outlast a reload](../concepts/state-and-events.md#after-a-reload): `sessionStorage`, `AsyncStorage`, or your own |
 
 #### Engine

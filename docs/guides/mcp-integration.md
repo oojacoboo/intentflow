@@ -16,8 +16,8 @@ tools, and it is the host that pays for it.
 | Hydrators, handlers, and the token for your API | The MCP server |
 | Orders, prices, permissions | Your API |
 
-**One real host has shown a card so far.** On December 27, 2026, the Claude desktop app showed an order of the coffee shop
-as a card, and its buttons worked. What was tested is the server with the official MCP SDK as the client, over HTTP and stdio, and
+**One real host has shown cards so far.** On December 29, 2026, an order of the coffee shop was placed, tracked and cancelled in
+the cards of the Claude desktop app. What was tested is the server with the official MCP SDK as the client, over HTTP and stdio, and
 the view in the engines of Chrome, Firefox and Safari, inside a small host page built on the official `AppBridge`. Where this page
 says what a host does, that comes from the specification or from the vendor's documentation.
 
@@ -328,7 +328,8 @@ gift card said that it could not set one. Since the order takes the customer's o
 open at once.
 
 **In the Claude desktop app**, one of the authors tried the words of the second row on December 28, 2026. It kept to one line, and
-called the order a card. The words of today have not been tried there yet, nor in any other host that draws the cards.
+called the order a card. Later that day, with the words of today, it wrote one line to the customer: "Check the size and payment,
+then place your order above." No other host that draws the cards has been tried.
 
 ### What You Can Tune
 
@@ -489,7 +490,8 @@ npx vite build --config mcp/view/vite.config.ts
 - **No overlays.** The page is as high as its content, so a modal has no room. Every Flow in a view is
   `inline`. A child Flow appears below its parent, unless your `container` hides the parent: the example's
   [container](../../examples/coffee-shop/mcp/view/shop-flow.tsx) shows the child in the parent's place, with a Close
-  button.
+  button. A child that has ended [stays until its parent has taken the end](../concepts/state-and-events.md#child-flows), so
+  the parent comes back with what came of it.
 - **Images and APIs** need their origins listed:
   `view: { html, csp: { resourceDomains: ['https://images.example.com'] } }`.
 - **Colors and fonts** of the host arrive as CSS variables such as `--color-text-primary`, with `data-theme` on
@@ -729,10 +731,11 @@ question before it is placed.
 
 **How far this was tried:** Claude Code 2.1.358 and Codex 0.180.0 accept the command above that is theirs. On December 28, 2026,
 Claude Code opened and changed orders of the shop with a real model, [for the measurement](#what-the-model-says). The command in the
-entry for Claude Desktop was run by hand, and answered with its tools. On December 27, 2026, the Claude desktop app, connected by
-that command, showed an order as a card, and its buttons worked. Not reported: whether Claude can ask for a yes there, the tracker
-and a cancellation there, and whether cards hear of each other there. If you try an agent, tell us what happened in
-[an issue](https://github.com/oojacoboo/intentflow/issues).
+entry for Claude Desktop was run by hand, and answered with its tools. On December 29, 2026, in the Claude desktop app, connected by
+that command, an order was placed in its card, the tracker opened from it, **Cancel Order** showed the question in the tracker's
+place, and the tracker came back as cancelled. A card also heard of what another card did. Not seen there yet: whether the app can
+ask its user a question, a payment that is declined, and that the question stays until the tracker has heard of the answer, which
+is newer. If you try an agent, tell us what happened in [an issue](https://github.com/oojacoboo/intentflow/issues).
 
 All options, and the details of the view, are in the
 [README of the package](../../packages/mcp/README.md).

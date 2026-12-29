@@ -5,6 +5,7 @@ import {
   type RecordReference,
 } from '@intentflow/core'
 import {
+  awaitsParent,
   createFlowClient,
   createFlowEngine,
   type FlowAgent,
@@ -150,10 +151,17 @@ function watch({
       ended: lastEnded,
     })
   })
+
+  /** The Flows that the model hears of. A child that only waits for its parent has nothing to say any more */
+  function listPresent(): FlowSnapshot[] {
+    const state = client.getState()
+    return state.flows.filter((flow) => !awaitsParent(flow, state))
+  }
+
   const modelContext = createModelContext(
     app,
     (intentId) => flows.find((flow) => flow.intentId === intentId),
-    client.getState().flows,
+    listPresent(),
     {
       describeForModel,
       isUsersOwn: (intentId, eventType) =>
@@ -303,7 +311,7 @@ function watch({
     if (hasEnded) judge()
     const state = client.getState()
     const isShown = isNotReplaced(state.flows, surroundings.replaced)
-    modelContext.note({ ...state, flows: state.flows.filter(isShown) })
+    modelContext.note({ ...state, flows: listPresent().filter(isShown) })
     announce()
     tellOfChanges()
   })

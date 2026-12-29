@@ -103,7 +103,7 @@ For writing an endpoint of your own, or for reading what goes over the wire:
 
 This documentation describes v0.1.0, which is built and tested but not on npm yet, and whose API can still
 change. Not tried so far: a matcher or an agent with a live model, Claude Code with a real sign-in in the shop's web
-page, a real MCP host such as Claude or ChatGPT (past one card in the Claude desktop app, and a few orders that Claude
-Code opened and changed), Safari itself, a screen reader, React Native on a device, and runtimes other than Node for the
+page, a real MCP host such as Claude or ChatGPT (past an order that was placed, tracked and cancelled in
+the Claude desktop app, and a few that Claude Code opened and changed), Safari itself, a screen reader, React Native on a device, and runtimes other than Node for the
 endpoint and the MCP server. [Deferred and Untested](reference/deferred.md#built-and-never-tried) says what was done
 instead.

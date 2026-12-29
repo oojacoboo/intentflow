@@ -222,8 +222,8 @@ function TakeItem({ choice }: Pick<ChosenItemProps, 'choice'>) {
         >
           {isForOrder ? 'Add Item' : 'Order This'}: {amountText(choice)}
         </Button>
-        {!isTaken && (
-          <Button variant="link" onClick={() => void dispatch('BACK_TO_MENU')}>
+        {(isForOrder || !isTaken) && (
+          <Button variant="link" disabled={isTaken} onClick={() => void dispatch('BACK_TO_MENU')}>
             Back to Menu
           </Button>
         )}

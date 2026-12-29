@@ -35,8 +35,11 @@ export function followCancellations(client: FlowClient): () => void {
   })
 }
 
-/** Without those that the tracker opened: they close as soon as the order is cancelled, and the tracker shows it */
+/** Without those that the tracker opened: they close by themselves, and the tracker shows it */
 const findCancellations = (client: FlowClient): FlowSnapshot[] =>
   client
     .getState()
-    .flows.filter(({ intentId, state }) => intentId === 'order.cancel' && state === 'cancelled')
+    .flows.filter(
+      ({ intentId, state, parentInstanceId }) =>
+        intentId === 'order.cancel' && state === 'cancelled' && parentInstanceId === undefined,
+    )

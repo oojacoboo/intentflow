@@ -254,6 +254,12 @@ export function createEngine(options: EngineOptions) {
   /** By instanceId */
   const working = new Map<string, Work>()
   const waiting = new Set<{ instanceId: string; type: string }>()
+  /**
+   * A parent and its child as they were at an end that the parent may have taken: its handler failed without a clear answer
+   *
+   * By the parent's record from then, so that this holds only until something else becomes of the parent.
+   */
+  const untaken = new WeakMap<FlowRecord, readonly [parent: FlowRecord, child: FlowRecord]>()
   let runningHydrators = 0
   /** Aborted when the engine ends */
   const ending = new AbortController()
@@ -389,9 +395,7 @@ export function createEngine(options: EngineOptions) {
   })
 
   function listAbout(about: RecordReference): FlowRecord[] {
-    return instances
-      .list()
-      .filter((record) => isSameRecord(instances.snapshotOf(record).about, about))
+    return listPresent().filter((record) => isSameRecord(instances.snapshotOf(record).about, about))
   }
 
   async function askFor(about: RecordReference): Promise<void> {
@@ -521,7 +525,7 @@ export function createEngine(options: EngineOptions) {
   function get(instanceId: string): FlowRecord {
     const record = instances.find(instanceId)
     if (record) return record
-    throw new FlowError('INSTANCE_NOT_FOUND', 'This is no longer available.', { instanceId })
+    throw notFound(instanceId)
   }
 
   function admitOpening({ intentId, entities, replaces, reading }: OpenRequest, isCheck?: boolean) {
@@ -535,6 +539,7 @@ export function createEngine(options: EngineOptions) {
   }
 
   function assertReplaceable(record: FlowRecord): void {
+    if (awaitsParent(record)) throw notFound(record.instanceId)
     if (record.status === 'done') return
     const { title } = instances.flowOf(record).meta
     const { instanceId } = record
@@ -656,6 +661,8 @@ export function createEngine(options: EngineOptions) {
     const above = parent ? instances.lineage(parent).map(({ instanceId }) => instanceId) : []
     return instances.list().filter((other) => {
       if (above.includes(other.instanceId)) return false
+      // It closes by itself, and the handler that it stays for may be what opens the new one
+      if (awaitsParent(other)) return false
       // A receipt stays
       if (other.instanceId === replaces && other.status === 'active') return true
       if (displayMode !== 'inline') return other.displayMode === displayMode
@@ -707,6 +714,14 @@ export function createEngine(options: EngineOptions) {
     return isSame ? before.childInstanceId : generateId()
   }
 
+  /** Whether a child has ended, and stays only until the handler of its parent has taken that in */
+  const awaitsParent = ({ instanceId, parentInstanceId }: FlowRecord): boolean =>
+    parentInstanceId !== undefined &&
+    working.get(parentInstanceId)?.step.childInstanceId === instanceId
+
+  /** The Flows without such children, which hear nothing any more and can do nothing */
+  const listPresent = () => instances.list().filter((record) => !awaitsParent(record))
+
   /** Follows up on a change: closes the child it left, starts the child it entered, tells the parent it ended */
   async function settle(
     operation: Operation,
@@ -715,12 +730,11 @@ export function createEngine(options: EngineOptions) {
   ): Promise<void> {
     if (before?.childInstanceId !== after.childInstanceId) {
       const left = instances.find(before?.childInstanceId)
-      if (left) close(operation, left, 'cancelled')
+      if (left) close(operation, left, left.status === 'done' ? 'completed' : 'cancelled')
       if (after.childInstanceId !== undefined) await startChild(operation, after)
     }
     if (after.status !== 'done') return
     if (instances.find(after.parentInstanceId)?.status !== 'active') return
-    close(operation, after, 'completed')
     await tellParent(operation, after, endOf(instances.stateOf(after)))
   }
 
@@ -760,6 +774,7 @@ export function createEngine(options: EngineOptions) {
         if ('thrown' in prepared) throw prepared.thrown
         const { displayMode } = wanted
         child = create(operation, { ...prepared.value, instanceId, displayMode, parent })
+        untaken.delete(parent)
       } catch (thrown) {
         noteFailure(operation, thrown, parent)
         const lost = { instanceId, parentInstanceId: parent.instanceId }
@@ -770,15 +785,20 @@ export function createEngine(options: EngineOptions) {
     })
   }
 
-  /** Sends a parent the end of the child it waits for, through the same path as a client event */
+  /**
+   * Sends a parent the end of the child it waits for, through the same path as a client event
+   *
+   * A child that has ended closes with the step that this makes of its parent, after the handler for it. Before
+   * that, the parent would be in sight as if nothing had come of the child.
+   */
   async function tellParent(
     operation: Operation,
     { instanceId, parentInstanceId }: Pick<FlowRecord, 'instanceId' | 'parentInstanceId'>,
     event: UntypedEvent,
   ): Promise<void> {
     const parent = instances.find(parentInstanceId)
-    if (parent?.status !== 'active' || parent.childInstanceId !== instanceId) return
     try {
+      if (parent?.status !== 'active' || parent.childInstanceId !== instanceId) return
       const flow = instances.flowOf(parent)
       if (!canAccept(flow, instances.stateOf(parent), event)) {
         const reason = `the state that waits for a child does not handle "${event.type}"`
@@ -786,7 +806,11 @@ export function createEngine(options: EngineOptions) {
       }
       await advance(operation, parent, { event, childInstanceId: instanceId })
     } catch (thrown) {
-      noteFailure(operation, thrown, parent)
+      if (parent) noteFailure(operation, thrown, parent)
+    } finally {
+      // The parent made no step of it
+      const left = instances.find(instanceId)
+      if (left) close(operation, left, 'completed')
     }
   }
 
@@ -836,6 +860,8 @@ export function createEngine(options: EngineOptions) {
       }),
     })
     if (isFromWords) moveToEnd(operation, taken)
+    // The child that was to open anew could not, which nobody asked for
+    if (event.type === childDismissed.type) keepUntaken(record, taken)
     if (!hasHandler) return settle(operation, record, taken)
     const work: Work = { before: record, step, plainEvents: [] }
     working.set(record.instanceId, work)
@@ -949,6 +975,12 @@ export function createEngine(options: EngineOptions) {
         ? nextChildId(instances.flowOf(current), before, standing, true)
         : before.childInstanceId,
     })
+    keepUntaken(current, after)
+    const ended = instances.find(step.childInstanceId)
+    if (ended && !isClear && after.childInstanceId !== undefined) {
+      const { instanceId: childInstanceId } = ended
+      untaken.set(after, [{ ...after, childInstanceId, unfinished: step.event.type }, ended])
+    }
     if (!isClear) {
       for (const watcher of operation.watchers) {
         watcher.onUnanswered?.(current.instanceId, step.event.type)
@@ -962,6 +994,12 @@ export function createEngine(options: EngineOptions) {
     noteFailure(operation, error, after)
     // The child is gone, but the state that waits for it is back, or the parent has moved on
     await settle(operation, before, after)
+  }
+
+  /** Carries over an end that a parent could not take to what became of the parent by itself */
+  function keepUntaken(before: FlowRecord, after: FlowRecord): void {
+    const kept = untaken.get(before)
+    if (kept) untaken.set(after, kept)
   }
 
   /**
@@ -1001,30 +1039,55 @@ export function createEngine(options: EngineOptions) {
         report(new FlowError(code, message, { cause }), { operation: 'load', intentId, instanceId })
       }
     }
-    const reopened = instances.list().map(async (record) => {
-      const { status, props, instanceId, intentId } = record
-      if (status !== 'active' || instances.find(record.childInstanceId)) return
-      if (!childOf(instances.flowOf(record), instances.stateOf(record), props)) return
-      const opening = perform({ operation: 'load', intentId, instanceId }, undefined, (operation) =>
-        families.run(familyOf(record), () =>
-          batch(() =>
-            startChild(operation, change(operation, record, { childInstanceId: generateId() })),
-          ),
+    const active = instances.list().filter(({ status }) => status === 'active')
+    const childless = active.filter(
+      (record) =>
+        !instances.find(record.childInstanceId) &&
+        childOf(instances.flowOf(record), instances.stateOf(record), record.props),
+    )
+    return Promise.all([
+      // Written down while the parent took the end. Its handler hears of it again, with the same idempotency key
+      ...instances.list().flatMap((child) => {
+        const parent = active.find(({ instanceId }) => instanceId === child.parentInstanceId)
+        if (child.status !== 'done' || !parent) return []
+        const end = endOf(instances.stateOf(child))
+        return [resume(parent, (operation) => tellParent(operation, child, end))]
+      }),
+      ...childless.map((parent) =>
+        resume(parent, (operation) =>
+          startChild(operation, change(operation, parent, { childInstanceId: generateId() })),
         ),
-      )
-      // What fails has been reported, and there is no caller to tell
-      await opening.catch(() => {})
-    })
-    return Promise.all(reopened)
+      ),
+    ])
+  }
+
+  /** Brings a Flow that was loaded to where it can go on */
+  async function resume(
+    parent: FlowRecord,
+    work: (operation: Operation) => Promise<void>,
+  ): Promise<void> {
+    const { intentId, instanceId } = parent
+    const resuming = perform({ operation: 'load', intentId, instanceId }, undefined, (operation) =>
+      families.run(familyOf(parent), () => batch(() => work(operation))),
+    )
+    // What fails has been reported, and there is no caller to tell
+    await resuming.catch(() => {})
   }
 
   const loaded = load(options.records ?? [])
 
+  /** The live Flow. One whose handler is at work is as it would be if that failed */
+  function toRecord(record: FlowRecord): FlowRecord {
+    const work = working.get(record.instanceId)
+    if (!work) return record
+    return { ...record, ...standingOf(stateBefore(work)), unfinished: work.step.event.type }
+  }
+
   return {
-    /** Resolves when the children that `records` waited for are open again */
+    /** Resolves when the children that `records` waited for are open again, or their end is taken */
     loaded,
 
-    /** Adds Flows to the end of the feed. Resolves when the children that they waited for are open again */
+    /** Adds Flows to the end of the feed. Resolves when each has the child that it waited for, or its end */
     load,
 
     /** Tells `onError` of a failure, unless it is a refusal */
@@ -1160,18 +1223,18 @@ export function createEngine(options: EngineOptions) {
 
     getSnapshots: (): FlowSnapshot[] => instances.list().map(instances.snapshotOf),
 
-    getRecords: (): FlowRecord[] =>
-      instances.list().map((record) => {
-        const work = working.get(record.instanceId)
-        // Without the fields that are undefined, as JSON has them
-        return JSON.parse(
-          JSON.stringify(
-            work
-              ? { ...record, ...standingOf(stateBefore(work)), unfinished: work.step.event.type }
-              : record,
-          ),
-        ) as FlowRecord
-      }),
+    /** Without the children that have ended and stay for their parent: an agent and a matcher can do nothing in one */
+    getPresent: (): FlowSnapshot[] => listPresent().map(instances.snapshotOf),
+
+    getRecords: (): FlowRecord[] => toPlain(instances.list().map(toRecord)),
+
+    /**
+     * The Flows for a later start, in which each parent takes the end of its child that it could not take here
+     *
+     * A page that is left ends its requests first, so the handler for that end fails while the page can still save.
+     */
+    getKept: (): FlowRecord[] =>
+      toPlain(instances.list().flatMap((record) => untaken.get(record) ?? [toRecord(record)])),
 
     /** By instanceId, the types of the events whose handler is at work or that wait for their turn */
     getPending: (): Record<string, string[]> => {
@@ -1186,7 +1249,7 @@ export function createEngine(options: EngineOptions) {
 
     /** Asks once for each record that a Flow is about */
     refreshAll(): void {
-      const abouts = instances.list().map((record) => instances.snapshotOf(record).about)
+      const abouts = listPresent().map((record) => instances.snapshotOf(record).about)
       const byKey = new Map(abouts.flatMap((about) => (about ? [[recordKey(about), about]] : [])))
       for (const about of byKey.values()) void askFor(about)
     },
@@ -1204,10 +1267,10 @@ export function createEngine(options: EngineOptions) {
       refresher.end()
     },
 
-    /** Changes nothing, and is undefined for a Flow that is closed */
+    /** Changes nothing, and is undefined for a Flow that is closed, or that `getPresent` leaves out */
     get: (instanceId: string): FlowSnapshot | undefined => {
       const record = instances.find(instanceId)
-      return record && instances.snapshotOf(record)
+      return record && !awaitsParent(record) ? instances.snapshotOf(record) : undefined
     },
 
     subscribe: (listener: () => void): (() => void) => {
@@ -1262,6 +1325,10 @@ function logError(error: FlowError, info: ErrorInfo): void {
   console.error(`IntentFlow ${info.operation} failed`, info, error)
 }
 
+/** Without the fields that are undefined, as JSON has them */
+const toPlain = (records: readonly FlowRecord[]) =>
+  JSON.parse(JSON.stringify(records)) as FlowRecord[]
+
 async function outcomeOf<Value>(
   work: () => Promise<Value>,
 ): Promise<{ value: Value } | { thrown: unknown }> {
@@ -1313,6 +1380,9 @@ export const belongsToAnother = ({
     `Nothing was opened, because "${title}" belongs to another Flow and cannot be replaced by itself. Change it with send_event.`,
     { instanceId },
   )
+
+const notFound = (instanceId: string): FlowError =>
+  new FlowError('INSTANCE_NOT_FOUND', 'This is no longer available.', { instanceId })
 
 const cancelled = (): FlowError =>
   new FlowError('SERVICE_UNAVAILABLE', 'The turn is over, so nothing was done.')

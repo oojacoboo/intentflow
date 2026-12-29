@@ -75,6 +75,94 @@ test('an order that is kept can still be cancelled', async ({ shop }) => {
   await expect(tracking.getByRole('button', { name: 'Cancel Order' })).toBeVisible()
 })
 
+for (const [answer, atWork, status] of [
+  ['Keep Order', 'Keep Order', 'Received'],
+  ['Cancel Order', 'Cancelling', 'Cancelled'],
+] as const) {
+  const name = `after ${answer} the question stays as it is until the tracker has heard`
+  test(name, { tag: '@mobile' }, async ({ shop, page }) => {
+    const tracking = await shop.track(await shop.order())
+    const cancel = tracking.getByRole('button', { name: 'Cancel Order' })
+    await cancel.click()
+    const question = shop.overlay('Cancel Order')
+    const heading = question.getByRole('heading', { name: /^Cancel Order \d+\?$/ })
+    const sizes = async () => Promise.all([boxOf(question), boxOf(heading)])
+    const before = await sizes()
+    const release = await shop.holdRequests('**/api/orders/*')
+    const asked = page.waitForRequest('**/api/orders/*')
+    await question.getByRole('button', { name: answer }).click()
+    await asked
+    await expect(question.getByRole('button', { name: atWork })).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+    await expect(question.getByRole('button', { name: 'Close' })).toHaveCount(0)
+    expect(await sizes()).toEqual(before)
+    await page.keyboard.press('Escape')
+    await expect(heading).toBeVisible()
+
+    release()
+    await expect(question).toBeHidden()
+    await expect(tracking.getByText(status, { exact: true }).last()).toBeVisible()
+    if (status === 'Received') await expect(cancel).toBeFocused()
+    // The page keeps no second tracker of it
+    await expect(shop.conversation.getByRole('article', { name: 'Track Order' })).toHaveCount(1)
+  })
+}
+
+test('a reload before the tracker has heard of the yes loses nothing of it', async ({
+  shop,
+  page,
+}) => {
+  const tracking = await shop.track(await shop.order())
+  await tracking.getByRole('button', { name: 'Cancel Order' }).click()
+  const question = shop.overlay('Cancel Order')
+  await expect(question).toBeVisible()
+  const release = await shop.holdRequests('**/api/orders/*')
+  const asked = page.waitForRequest('**/api/orders/*')
+  await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await asked
+  // The browser ends the request that the tracker waits for
+  await page.reload()
+  // Safari and Firefox let the page say so too before it is gone. In Firefox, what it logged can be gone with the page
+  // before the test has read it
+  await shop.expectProblem(
+    /orders\/\d+: (net::ERR_ABORTED|NS_BINDING_ABORTED|Load request cancelled)$|^"?IntentFlow \w+ failed.*( The shop cannot be reached| JSHandle@object Error$)/,
+  )
+  await expect(question.getByRole('button', { name: 'Cancelling' })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  release()
+  await expect(question).toBeHidden()
+  await expect(tracking.getByText('Cancelled', { exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('Enter that is held on an answer does nothing to the tracker after it', async ({
+  shop,
+  page,
+}) => {
+  const tracking = await shop.track(await shop.order())
+  const cancel = tracking.getByRole('button', { name: 'Cancel Order' })
+  await cancel.click()
+  const question = shop.overlay('Cancel Order')
+  const release = await shop.holdRequests('**/api/orders/*')
+  await question.getByRole('button', { name: 'Keep Order' }).focus()
+  // Each `down` after the first is a repeat, as of a key that is held. It is held for longer than a double press takes
+  const releasesAt = performance.now() + 700
+  const isBack = () => cancel.evaluate((button) => button === document.activeElement)
+  // oxlint-disable no-await-in-loop -- one after the other
+  while (!(await isBack())) {
+    await page.keyboard.down('Enter')
+    if (performance.now() > releasesAt) release()
+  }
+  for (let repeat = 0; repeat < 5; repeat += 1) await page.keyboard.down('Enter')
+  // oxlint-enable no-await-in-loop
+  await page.keyboard.up('Enter')
+  await expect(cancel).toBeFocused()
+  await expect(question).toBeHidden()
+})
+
 test(
   'an item gets its size and quantity in the menu, and more of the same counts up its line',
   { tag: '@mobile' },

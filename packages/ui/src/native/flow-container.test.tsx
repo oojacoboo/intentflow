@@ -103,6 +103,16 @@ describe.each(['modal', 'sheet', 'fullscreen'] as const)('%s', (displayMode) => 
   })
 })
 
+test('stays open, without its Close button, once it can no longer be dismissed', async () => {
+  const onDismiss = vi.fn<() => void>()
+  const { rerender } = await render(container({ onDismiss }))
+  await rerender(container({ onDismiss, dismissable: false }))
+  expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+  await pressBack()
+  expect(onDismiss).not.toHaveBeenCalled()
+  expect(modals()).toHaveLength(1)
+})
+
 const Leave = ({ accessibilityLabel, onPress }: CloseButtonProps) => (
   <Button accessibilityLabel={accessibilityLabel} onPress={onPress}>
     Back to the Order

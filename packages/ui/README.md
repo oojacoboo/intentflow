@@ -172,8 +172,8 @@ function ShopOverlay(props: FlowHostContainerProps) {
 export const overlays = <FlowHost container={ShopOverlay} />
 ```
 
-It is left out when the Flow is not dismissable. Define the components outside of any other, as here: one that is made
-again on each render loses its state, and the keyboard focus on the button.
+It is left out when the Flow is not dismissable, or is a child that has ended and waits for its parent. Define the components
+outside of any other, as here: one that is made again on each render loses its state, and the keyboard focus on the button.
 
 **Everything else** is plain CSS, on the web only. These class names are part of the package's API:
 

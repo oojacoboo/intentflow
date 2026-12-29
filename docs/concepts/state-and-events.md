@@ -271,9 +271,16 @@ the parent's snapshot, so the menu knows that it is choosing for an order.
 The child runs on its own until it ends. In the menu the user picks an item, sets its size and quantity, or goes
 back to the list, and the order hears of none of it.
 
-When the child reaches a final state, it closes, and the parent gets `done.` with the name of that state:
+When the child reaches a final state, the parent gets `done.` with the name of that state:
 `menu.browse` ends in `selected`, so the event is `done.selected`, with the child's output in `output`: the item,
 its size and how many. If the user closes the child, the parent gets `done.dismissed`. Handle both, or the parent can't go on.
+
+A child that has reached its end closes in the same change in which the parent goes on. When the parent has a handler for
+that end, this is once the handler has answered or failed. Until then the child is still among the Flows, as `done`, so
+that nobody sees a parent that does not know yet what came of it. It takes no events, `FlowHost` lets nobody close it, and
+its component decides what it shows for that moment: `awaitsParent(flow, client.getState())` of `@intentflow/core/runtime`
+says whether a Flow waits like this. The coffee shop's question goes on saying "Cancelling". A child that the user closes
+is gone at once.
 
 What comes with `done.` is parsed by its schema in `internalEvents`. One that does not fit the output of the child makes a
 handler for that event fail with `INVALID_PAYLOAD`, and `onError` gets the reason.
@@ -459,6 +466,9 @@ const client = createFlowClient({
   the error "This was interrupted, and we could not see whether it went through. Press again to find out." The next
   press has the same key, so your API knows it. The same goes for one that had failed without a clear answer before the
   reload, such as a lost connection: Firefox and Safari end the requests of a page before they leave it.
+- **The end of a [child](#child-flows) is different, as there is nothing to press again.** The parent takes it once more by
+  itself after the reload, and its handler gets the same key. After a failure without a clear answer this holds until the
+  child is open again, or something else happens to the parent.
 - A Flow whose state is no longer in its definition, because you deployed another one, is left out, and `onError`
   hears of it. The props are not checked again. **When you change their shape, give the Flow another `version`**: a Flow
   that was kept with another one, or with none, is left out in the same way. The rest of the conversation stays. A

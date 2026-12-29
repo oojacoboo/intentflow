@@ -34,9 +34,11 @@ export function Button({
       onClick={(event) => {
         // Enter in a field presses the submit button too, and whoever writes there goes on writing
         if (type !== 'submit' || event.detail > 0) takeFocus(event.currentTarget)
+        // Counted while it is busy too: a key that is held goes on to what has focus after that
+        const isSecond = (busy || onClick !== undefined) && isSecondPress(event)
         // A submit button would send its form
         if (busy) event.preventDefault()
-        else if (onClick && !isSecondPress(event)) onClick(event)
+        else if (onClick && !isSecond) onClick(event)
       }}
     >
       <Icon icon={busy ? 'box' : icon} variant={variant} isDrawing={busy} />

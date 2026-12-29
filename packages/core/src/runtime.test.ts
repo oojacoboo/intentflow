@@ -15,6 +15,7 @@ test('loads outside a browser and exports the public API', () => {
     'askToDo',
     'askToOpen',
     'assertDelay',
+    'awaitsParent',
     'clarificationSchema',
     'createFlowClient',
     'createFlowEngine',

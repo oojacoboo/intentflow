@@ -115,6 +115,32 @@ describe('a record is asked for', () => {
     ])
   })
 
+  test('but not to a child that has ended and stays only until its parent has heard', async () => {
+    const { client, send, flow, instead, orders, takeRequests } = await placeOrder(
+      {},
+      'order.track',
+    )
+    await send('order.track', 'CANCEL')
+    const { promise, answer } = openAnswer()
+    instead.GET = () => promise
+    const cancelling = client.send(flow('order.cancel').instanceId, 'CONFIRM')
+    await settled()
+    const ended = flow('order.cancel')
+    expect(ended).toMatchObject({ status: 'done', props: { order: inOrder('received') } })
+    takeRequests()
+
+    orders.set('1001', inOrder('ready'))
+    // The tracker hears of it after its handler
+    const refreshed = client.refresh({ record: 'order', id: '1001' })
+    await settled()
+    expect(takeRequests()).toEqual(['READ 1001'])
+    expect(flow('order.place').props['order']).toEqual(inOrder('ready'))
+    expect(flow('order.cancel')).toEqual(ended)
+    answer(inOrder('ready'))
+    await Promise.all([cancelling, refreshed])
+    expect(flow('order.track').props['order']).toEqual(inOrder('ready'))
+  })
+
   test('not after a hydrator that finds the same, and after one that finds something else', async () => {
     const { open, orders, takeRequests, statuses } = await placeOrder({}, 'order.track')
     await open('order.track')

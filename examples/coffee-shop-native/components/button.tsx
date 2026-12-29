@@ -47,6 +47,8 @@ export function Button({
   const isPrimary = variant === 'primary'
   const isBare = variant === 'ghost' || variant === 'link'
   const ink = inkOf(variant, { isOnBlue, disabled })
+  // The box comes in beside the words, which stay on one line in the narrower button of a card
+  const isTight = busy && variant === 'secondary'
   const paper = isOnBlue || isBare ? 'transparent' : colors.cupWhite
 
   function press(event: GestureResponderEvent) {
@@ -67,10 +69,10 @@ export function Button({
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: isPrimary ? 12 : 8,
+          gap: isPrimary ? 12 : isTight ? 6 : 8,
           minHeight: isPrimary ? 60 : isBare ? 44 : 48,
           paddingVertical: 6,
-          paddingHorizontal: 12,
+          paddingHorizontal: isTight ? 4 : 12,
           borderRadius: corner,
           backgroundColor: paper,
         },

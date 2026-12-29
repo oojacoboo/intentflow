@@ -137,6 +137,10 @@ export interface FlowClient {
    * nothing of it here. It resolves when the `storage` has let go of the text, or `onError` was told that it failed.
    */
   clear: () => Promise<void>
-  /** The live Flows as plain JSON, in the order of the feed, for whoever keeps them or passes them on */
+  /**
+   * The live Flows as plain JSON, in the order of the feed, for whoever keeps them or passes them on
+   *
+   * A child whose end its parent has not taken for sure is among them, so that a client that starts with them takes it.
+   */
   getRecords: () => FlowRecord[]
 }

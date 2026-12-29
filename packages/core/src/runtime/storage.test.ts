@@ -107,6 +107,56 @@ describe.each<Answers>(['at once', 'with a promise'])('a storage that answers %s
     expect(second.client.getRecords()[0]).not.toHaveProperty('unfinished')
   })
 
+  test('the end of a child that its parent was taking is taken again, with the same key', async () => {
+    const { storage } = memory(answers)
+    const first = createShopClient({ storage })
+    await settled()
+    first.shop.addDrink = () => openAnswer().promise
+    const { instanceId } = await first.open('order.place')
+    await first.client.send(instanceId, 'ADD_ITEM')
+    const choice = { type: 'SELECT', drinkId: 'latte' }
+    void first.client.send(first.flow('menu.browse').instanceId, choice)
+    await settled()
+
+    const second = createShopClient({ firstId: 100, storage })
+    await settled()
+    await settled()
+    const { flows, pending, errors } = second.client.getState()
+    expect(flows).toMatchObject([{ instanceId, state: 'review', props: { drinks: [{}, {}] } }])
+    expect([pending, errors]).toEqual([{}, {}])
+    expect(second.shop.added).toEqual(first.shop.added)
+  })
+
+  test.each<[string, () => unknown]>([
+    ['is still opening', () => openAnswer().promise],
+    // Safari ends all requests of a page, and lets it go on for a moment
+    ['could not open either', () => Promise.reject(new Error('the page is being left'))],
+  ])(
+    'so is one whose handler failed as the page was left, when the child that opens anew %s',
+    async (_, readMenu) => {
+      const { storage } = memory(answers)
+      const first = createShopClient({ storage })
+      await settled()
+      const { instanceId } = await first.open('order.place')
+      await first.client.send(instanceId, 'ADD_ITEM')
+      first.shop.addDrink = () => Promise.reject(new Error('the page is being left'))
+      first.shop.readMenu = readMenu
+      const choice = { type: 'SELECT', drinkId: 'latte' }
+      void first.client.send(first.flow('menu.browse').instanceId, choice)
+      await settled()
+      await settled()
+      expect(first.client.getState().flows).toHaveLength(1)
+
+      const second = createShopClient({ firstId: 100, storage })
+      await settled()
+      await settled()
+      const { flows, pending, errors } = second.client.getState()
+      expect(flows).toMatchObject([{ instanceId, state: 'review', props: { drinks: [{}, {}] } }])
+      expect([pending, errors]).toEqual([{}, {}])
+      expect(second.shop.added).toEqual(first.shop.added)
+    },
+  )
+
   test('a handler that gave no answer before the reload says so after it, until an answer came', async () => {
     const { storage } = memory(answers)
     const first = createShopClient({ storage })
@@ -259,6 +309,73 @@ describe.each<Answers>(['at once', 'with a promise'])('a storage that answers %s
     await second.client.prompt('yes, confirm it')
     expect(second.flow('order.place')).toMatchObject({ instanceId, state: 'confirmed' })
   })
+})
+
+test('the end of a child is taken after a reload, also when all that came after it failed too', async () => {
+  const { storage } = memory()
+  const ends: string[] = []
+  const flowsWith = (isLeaving: () => boolean, page: string) => {
+    const act = () => {
+      if (isLeaving()) throw new Error('the page is being left')
+    }
+    return [
+      machineFlow(
+        'seat.hold',
+        { asking: waitsFor('seat.pick', 'idle'), idle: {} },
+        {
+          onChildEnd() {
+            ends.push(page)
+            act()
+          },
+        },
+      ),
+      machineFlow('seat.pick', picking, { hydrate: act }),
+    ]
+  }
+  let isLeaving = false
+  const first = createShopClient({ storage, extraFlows: flowsWith(() => isLeaving, 'first') })
+  await first.open('seat.hold')
+  isLeaving = true
+  await first.client.send(first.flow('seat.pick').instanceId, 'PICK')
+  // For the end, and then for the child that could not open anew
+  expect(ends).toEqual(['first', 'first'])
+  expect(first.client.getRecords()).toMatchObject([
+    { intentId: 'seat.hold', unfinished: 'done.picked' },
+    { intentId: 'seat.pick', status: 'done' },
+  ])
+  await settled()
+
+  const second = createShopClient({
+    firstId: 100,
+    storage,
+    extraFlows: flowsWith(() => false, 'second'),
+  })
+  await settled()
+  expect(ends).toEqual(['first', 'first', 'second'])
+  expect(second.client.getState()).toMatchObject({ flows: [{ state: 'idle' }] })
+  expect(second.client.getState().errors).toEqual({})
+  expect(second.client.getRecords()[0]).not.toHaveProperty('unfinished')
+})
+
+test('a parent goes on without an error when its handler for the end of the child is gone by then', async () => {
+  const { storage } = memory()
+  const states = { asking: waitsFor('seat.pick', 'idle'), idle: {} }
+  const flowsWith = (handlers?: { onChildEnd: () => void }) => [
+    machineFlow('seat.hold', states, handlers),
+    machineFlow('seat.pick', picking),
+  ]
+  const first = createShopClient({
+    storage,
+    extraFlows: flowsWith({ onChildEnd: () => openAnswer().promise as never }),
+  })
+  await first.open('seat.hold')
+  void first.client.send(first.flow('seat.pick').instanceId, 'PICK')
+  await settled()
+
+  const { client } = createShopClient({ firstId: 100, storage, extraFlows: flowsWith() })
+  await settled()
+  expect(client.getState().flows).toMatchObject([{ intentId: 'seat.hold', state: 'idle' }])
+  expect(client.getState().errors).toEqual({})
 })
 
 test('a Flow that only reads has no error', async () => {

@@ -311,12 +311,13 @@ sessions in the app's **Code** tab [get the shop from this file](https://code.cl
   2026, **Place Order** was refused for that reason. So all MCP processes of the shop sign with one secret. The first one makes it
   and keeps it in `.env.mcp` in the root of the repo, which Git ignores and only you can read. When you delete that file, the next
   process makes another secret, and the cards that are open in a conversation are of no use any more: ask for the order again.
-  The app has not been tried again with this yet.
+  On December 29, 2026, the app had started the command twice again, and the press was taken.
 - **Whether it can ask you a question is not found in its documentation**, which speaks of remote servers only. Without a
   question, the order comes back as a card, and you press the button there.
 - **Claude is told to write one short line under a card**, to you as a customer: what to do next, or what came of it. When something
   is otherwise than you asked, such as another way to pay than the one you named, it is to say that instead. On December 28, 2026,
-  it kept to one line in this app, with earlier words that let it speak of a "card". The words of today have not been tried here yet.
+  it kept to one line in this app, with earlier words that let it speak of a "card". Later that day, with the words of today,
+  it wrote "Check the size and payment, then place your order above."
   [What the Model Says](../../docs/guides/mcp-integration.md#what-the-model-says) has the rest.
 - **The words are the shop's to change.** `flows/shared/for-model.ts` says what an order holds and what is otherwise than asked, with
   fewer words beside a card, and `instructions` in `mcp/server.ts` that this is a demo shop. After a change, run `make build`, because the page of the card has the
@@ -503,7 +504,7 @@ you anything unless it is on MCP 2026-07-28.
 | Agent | Connects by | Shows cards | Can ask for your yes | Tried |
 | ----- | ----------- | ----------- | -------------------- | ----- |
 | Claude Code | Address | No | Yes, from 2.1.323 on | 2.1.358 accepts the command. It opened and changed orders, and placed none |
-| Claude Desktop | Command | Yes | Not found for a local server | It showed an order as a card, and its buttons worked. Not reported: whether it can ask, the tracker, a cancellation, and whether cards hear of each other |
+| Claude Desktop | Command | Yes | Not found for a local server | An order was placed, tracked and cancelled in its cards, and a card heard of what another one did. Not seen: whether it can ask, and a payment that is declined |
 | Codex, command line and IDE extension | Command | Not found | Yes | 0.180.0 accepts the command. No order |
 | ChatGPT desktop app | Command | Yes, by one sentence in its documentation | Yes | No |
 | Cursor | Command | Yes | Yes | No |
@@ -521,8 +522,10 @@ you anything unless it is on MCP 2026-07-28.
 cancel one, because nobody could say yes. The MCP project keeps [a list](https://modelcontextprotocol.io/extensions/client-matrix)
 of the clients with MCP Apps.
 
-Two agents with a real model are known to have used the shop. On December 27, 2026, the Claude desktop app, connected by the
-command, showed an order as a card, and its buttons worked. On December 28, 2026, Claude Code opened and changed orders, to
+Two agents with a real model are known to have used the shop. On December 29, 2026, in the Claude desktop app, connected by the
+command, an order was placed in its card, the tracker opened from it, **Cancel Order** showed the question in the tracker's
+place, and the tracker came back as cancelled. That the question stays there until the tracker has heard of the answer is newer,
+and was not seen in the app yet. On December 28, 2026, Claude Code opened and changed orders, to
 [measure how much it writes](../../docs/guides/mcp-integration.md#what-the-model-says). What was tried besides is the official MCP SDK as a client,
 over HTTP and stdio, and the cards in a small host page in `e2e/mcp-host/`.
 
@@ -561,8 +564,9 @@ host too: on a place to keep things, or else on the next press, which finds the 
 - The view is built when `make start` starts the container. After a change to a component, run
   `make stop` and `make start`. A change to the server restarts it by itself.
 - What is an overlay on the web takes the place of the Flow that opened it here, because a page inside a conversation has no
-  room above it. Press **Cancel Order** on a tracker: the question stands where the tracker was, and your answer brings the
-  tracker back, once it knows what came of that. **Add Item** on an order shows the menu in the same way.
+  room above it. Press **Cancel Order** on a tracker: the question stands where the tracker was. After your answer it
+  stays, with the button you pressed at work, until the tracker has asked the shop how the order is; then the tracker is back
+  and says so. **Close** brings it back at once. **Add Item** on an order shows the menu in the same way.
   `mcp/view/shop-flow.tsx` does that. A second press counts only when the new card has been there for half a second.
 
 ## The Extras

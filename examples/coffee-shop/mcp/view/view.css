@@ -59,7 +59,8 @@ article:focus {
   right: 12px;
 }
 
-.child .close-button ~ * .card-title {
+/* Also while a child that is about to close has no such button, so that the title does not move */
+.child .card-title {
   padding-right: 44px;
 }
 

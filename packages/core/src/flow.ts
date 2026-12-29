@@ -182,7 +182,8 @@ export interface FollowUpMeta<Context = Record<string, unknown>, Props = Record<
  * On a non-final state: a Flow that opens as a child when the state is entered
  *
  * The parent receives `done.<childFinalState>` with the child's `output` when the child finishes,
- * and `done.dismissed` when it is dismissed first.
+ * and `done.dismissed` when it is dismissed first. A child that has finished stays, as `done`, until
+ * the parent's handler for that has answered or failed.
  */
 export interface ChildMeta<Context = Record<string, unknown>, Props = Record<string, unknown>> {
   intentId: string

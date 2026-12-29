@@ -164,7 +164,7 @@ export function createConversation(options: ConversationOptions) {
   }
 
   function getRecords(): FlowRecord[] {
-    return engine.getRecords().map((record) => {
+    return engine.getKept().map((record) => {
       const unfinished = record.unfinished ?? interrupted.get(record.instanceId)
       return unfinished === undefined ? record : { ...record, unfinished }
     })
@@ -242,7 +242,8 @@ export function createConversation(options: ConversationOptions) {
     return perform(
       () => acting.send({ instanceId, event }, watcher),
       (error) => {
-        const intentId = engine.get(instanceId)?.intentId
+        const flow = engine.getSnapshots().find((other) => other.instanceId === instanceId)
+        const intentId = flow?.intentId
         // The Flow took the event, so this is what its handler says, whatever the code
         if (hasBegun && intentId !== undefined) {
           showError(error, instanceId)
@@ -378,6 +379,12 @@ export function createConversation(options: ConversationOptions) {
     for (const { instanceId, intentId, unfinished } of records) {
       if (unfinished === undefined || !engine.get(instanceId)) continue
       if (runner?.isReadOnly(intentId)) continue
+      // The end of a child is taken again by itself
+      if (
+        records.some((other) => other.parentInstanceId === instanceId && other.status === 'done')
+      ) {
+        continue
+      }
       interrupted.set(instanceId, unfinished)
       showError(new FlowError('SERVICE_UNAVAILABLE', wasInterrupted), instanceId)
     }

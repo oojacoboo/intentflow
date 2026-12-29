@@ -140,8 +140,9 @@ A moment later there is a next revision. The client has then asked for order 100
 Optional fields are left out when they do not apply. They are never `null`.
 
 **`status`.** An `active` Flow goes on. A `done` one has reached its end and stays on screen, for example as
-a receipt, until it is closed. A `dismissed` one is gone; you see it in a result or an event that says so, and not among
-`getState().flows`.
+a receipt, until it is closed. One with a `parentInstanceId` closes by itself, once its parent
+[has taken its end](../concepts/state-and-events.md#child-flows). A `dismissed` one is gone; you see it in a result or an
+event that says so, and not among `getState().flows`.
 
 **`state`.** A string such as `"reviewing"` for a simple machine. For a machine with states inside states it is
 an object: `{ "payment": "choosing" }` is the state `choosing` in the state `payment`, and an object with several

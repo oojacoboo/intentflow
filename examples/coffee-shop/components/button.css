@@ -36,6 +36,12 @@ button.button[aria-disabled='true'] {
   height: 30px;
 }
 
+/* The box comes in beside the words, which stay on one line in the narrower button of a card */
+.button-secondary[aria-busy='true'] {
+  gap: 6px;
+  padding-inline: 4px;
+}
+
 .button-icon {
   flex: none;
   width: 16px;

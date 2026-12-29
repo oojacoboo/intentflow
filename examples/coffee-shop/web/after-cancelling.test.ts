@@ -114,6 +114,30 @@ test('a cancellation in the tracker opens no second one', async () => {
   expect(feedOf(page)[1]).toBe('[order.place cancelled]')
 })
 
+test('nor while its question stays until the tracker has heard of the yes', async () => {
+  const page = await openPlaced()
+  const { instanceId } = await page.open('order.track', { orderId: '1001' })
+  await page.client.send(instanceId, 'CANCEL_ORDER')
+  let answer!: () => void
+  const isAnswered = new Promise<void>((resolve) => {
+    answer = resolve
+  })
+  page.network.current = async ({ method }, send) => {
+    if (method === 'GET') await isAnswered
+    return send()
+  }
+  const { instanceId: questionId } = page.flow('order.cancel')
+  const cancelling = page.client.send(questionId, 'CONFIRM')
+  await settled()
+  expect(page.get(questionId)).toMatchObject({ state: 'cancelled', status: 'done' })
+  answer()
+  await cancelling
+  await settled()
+  const { flows } = page.client.getState()
+  expect(flows.map((flow) => flow.intentId)).toEqual(['order.place', 'order.track'])
+  expect(page.flow('order.track')).toMatchObject({ instanceId, state: 'finished' })
+})
+
 test('a dialog that was open before a reload still does', async () => {
   const before = await openPlaced()
   await before.client.prompt('cancel my order')

@@ -482,4 +482,5 @@ client.getState().flows[0]?.state // 'failed'
 ```
 
 A state that opens a child Flow has a stand-in for it in `flows`, after the Flow that you test.
-`raise({ type: 'done.selected', output })` ends it, and `raise('done.dismissed')` closes it.
+`raise({ type: 'done.selected', output })` ends it, and `raise('done.dismissed')` closes it. One that has ended stays in
+`flows` until your handler for that has answered.

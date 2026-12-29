@@ -445,7 +445,7 @@ export function createEmptyToolbox({
   })
   return {
     tools: [],
-    flows: describer.describeAll(sortFlows(engine.getSnapshots())),
+    flows: describer.describeAll(sortFlows(engine.getPresent())),
     close: async () => {},
   }
 }

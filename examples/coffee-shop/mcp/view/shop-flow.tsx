@@ -1,12 +1,5 @@
 import { useIntentFlow, type FlowHostContainerProps } from '@intentflow/react'
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type FocusEvent,
-  type RefObject,
-} from 'react'
+import { useEffect, useLayoutEffect, useRef, type FocusEvent, type RefObject } from 'react'
 import { CloseButton } from '../../components/close-button.tsx'
 import { gestureMilliseconds } from '../../components/second-press.ts'
 
@@ -22,17 +15,11 @@ export function ShopFlow({
   accessibilityLabel,
   children,
 }: FlowHostContainerProps) {
-  const { flows, pending } = useIntentFlow()
+  const { flows } = useIntentFlow()
   const parentId = flows.find((flow) => flow.instanceId === instanceId)?.parentInstanceId
   const isChild = parentId !== undefined
-  const hasChild = flows.some(({ parentInstanceId }) => parentInstanceId === instanceId)
-  const [wasCovered, setWasCovered] = useState(false)
-  // A child that ended before it was drawn has left no last look
-  const isHearing = wasCovered && !hasChild && (pending[instanceId] ?? []).some(changesParent)
-  const isCovered = hasChild || isHearing
-  if (wasCovered !== isCovered) setWasCovered(isCovered)
+  const isCovered = flows.some(({ parentInstanceId }) => parentInstanceId === instanceId)
   const articleRef = useRef<HTMLElement>(null)
-  useLastLook(articleRef, { hasChild, isHearing })
   const noteFocus = useFocus(articleRef, { isChild, isCovered })
   useRestAfterPress(articleRef, { isChild, isCovered })
 
@@ -59,35 +46,6 @@ interface Standing {
   isChild: boolean
   /** Whether one that it opened has its place */
   isCovered: boolean
-}
-
-/** Whether an event is the end of a child that the Flow which opened it has something to do for */
-const changesParent = (type: string) =>
-  type.startsWith('done.') && type !== 'done.dismissed' && type !== 'done.kept'
-
-/**
- * Leaves a child that has ended in sight, as it was last, until the Flow that opened it has heard what came of it
- *
- * The tracker asks the shop for the order first. Until then it would still say "Received", as if the yes had done nothing.
- */
-function useLastLook(
-  articleRef: RefObject<HTMLElement | null>,
-  { hasChild, isHearing }: { hasChild: boolean; isHearing: boolean },
-) {
-  const childRef = useRef<Element>(null)
-  useLayoutEffect(() => {
-    if (hasChild) childRef.current = articleRef.current!.nextElementSibling
-  }, [articleRef, hasChild])
-
-  useLayoutEffect(() => {
-    const child = childRef.current
-    if (!isHearing || !child) return undefined
-    // React has taken it off the page and is done with it. It can have been covered by one of its own
-    child.removeAttribute('hidden')
-    child.setAttribute('inert', '')
-    articleRef.current!.after(child)
-    return () => child.remove()
-  }, [articleRef, isHearing])
 }
 
 /**

@@ -134,7 +134,10 @@ export function createTestClient<Flow extends FlowDefinition>({
 
   /** The child that the Flow waits for. It opens a moment after the state that names it */
   async function findChild(): Promise<FlowSnapshot | undefined> {
-    const child = find(({ parentInstanceId }) => parentInstanceId === instanceId)
+    // One that has ended stays for the handler of its end
+    const child = find(
+      ({ parentInstanceId, status }) => parentInstanceId === instanceId && status === 'active',
+    )
     if (child || client.getState().status === 'idle') return child
     await nextChange(client)
     return findChild()

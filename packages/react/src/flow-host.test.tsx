@@ -113,3 +113,27 @@ test('gives the container what it needs, and a promise that waits until the Flow
   await act(async () => answer.open())
   expect(dialog.getAttribute('aria-busy')).toBe('false')
 })
+
+test('draws a child that has ended until it closes, and it cannot be dismissed meanwhile', () => {
+  const child = flow('flow-child', { title: 'Question', parentInstanceId: 'flow-parent' })
+  const { put, change } = renderHost(
+    // The parent is rendered elsewhere
+    [flow('flow-parent'), child, flow('flow-done', { title: 'Receipt', status: 'done' })],
+    { container: Dialog, filter: ({ instanceId }) => instanceId !== 'flow-parent' },
+  )
+  const question = screen.getByRole('region', { name: 'Question' })
+  expect(question.textContent).toBe('inlineCloseflow-child')
+  // Its own handler is at work in its last state, and can still fail
+  act(() => {
+    put({ ...child, revision: 2, status: 'done' })
+    change({ pending: { 'flow-child': ['SAVE'] } })
+  })
+  expect(question.textContent).toBe('inlineCloseflow-child')
+  act(() => change({ pending: { 'flow-parent': ['done.saved'] } }))
+  expect(screen.getByRole('region', { name: 'Question' })).toBe(question)
+  expect(question.textContent).toBe('inlineflow-child')
+  // One that nobody waits for is put away by the user
+  expect(screen.getByRole('region', { name: 'Receipt' }).textContent).toBe('inlineCloseflow-done')
+  act(() => put({ ...child, revision: 3, status: 'dismissed' }))
+  expect(screen.queryByRole('region', { name: 'Question' })).toBeNull()
+})

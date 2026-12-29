@@ -6,6 +6,13 @@ import { Button } from './button.tsx'
 import { CloseButton } from './close-button.tsx'
 import { gestureMilliseconds, isStrayPress } from './second-press.ts'
 
+/** Waits until the next press of a key is a new one, whatever was pressed before, also in another test */
+const untilNoGesture = () =>
+  new Promise<void>((resolve) => {
+    // A timer can fire a little early by the clock that the events have their time from
+    setTimeout(resolve, gestureMilliseconds + 50)
+  })
+
 test('a busy button keeps focus and ignores presses', async () => {
   const onClick = vi.fn<() => void>()
   const { rerender } = render(<Button onClick={onClick}>Place Order</Button>)
@@ -54,16 +61,43 @@ test('Enter in a field presses the submit button, and leaves focus in the field'
 test('a double press counts once, with a pointer or a key', async () => {
   const onClick = vi.fn<() => void>()
   render(<Button onClick={onClick}>Refresh</Button>)
+  await untilNoGesture()
   await userEvent.dblClick(screen.getByRole('button'))
   expect(onClick).toHaveBeenCalledTimes(1)
   await userEvent.keyboard('{Enter}{Enter}')
   expect(onClick).toHaveBeenCalledTimes(2)
-  await new Promise((resolve) => {
-    // A timer can fire a little early by the clock that the events have their time from
-    setTimeout(resolve, gestureMilliseconds + 50)
-  })
+  await untilNoGesture()
   await userEvent.keyboard('{Enter}')
   expect(onClick).toHaveBeenCalledTimes(3)
+})
+
+test('a key that is held does nothing after the button that it pressed was busy and has given focus away', async () => {
+  const [onKeep, onCancel] = [vi.fn<() => void>(), vi.fn<() => void>()]
+  const buttons = (busy: boolean) => (
+    <>
+      <Button busy={busy} onClick={onKeep}>
+        Keep Order
+      </Button>
+      <Button onClick={onCancel}>Cancel Order</Button>
+    </>
+  )
+  await untilNoGesture()
+  const { rerender } = render(buttons(false))
+  const [keep, cancel] = screen.getAllByRole('button')
+  keep!.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(onKeep).toHaveBeenCalledTimes(1)
+  rerender(buttons(true))
+  await untilNoGesture()
+  // The browser repeats it more often than that
+  await userEvent.keyboard('{Enter}')
+  cancel!.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(onKeep).toHaveBeenCalledTimes(1)
+  expect(onCancel).not.toHaveBeenCalled()
+  await untilNoGesture()
+  await userEvent.keyboard('{Enter}')
+  expect(onCancel).toHaveBeenCalledTimes(1)
 })
 
 test('a double press of a key closes, and does not press the button that has focus after it', async () => {
@@ -80,9 +114,7 @@ test('a double press of a key closes, and does not press the button that has foc
       />
     </>,
   )
-  await new Promise((resolve) => {
-    setTimeout(resolve, gestureMilliseconds + 50)
-  })
+  await untilNoGesture()
   screen.getByRole('button', { name: 'Close' }).focus()
   await userEvent.keyboard('{Enter}{Enter}')
   expect(onClose).toHaveBeenCalledTimes(1)

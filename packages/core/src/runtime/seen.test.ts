@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 import type { ConsequentialEvents } from '../runtime.ts'
-import { createShopEngine } from './testing/engine.ts'
+import { createShopEngine, openAnswer, settled } from './testing/engine.ts'
+import { customer } from './testing/registry.ts'
 import { machineFlow, picking, waitsFor } from './testing/machines.ts'
-import { createConsent, revisionsOf, sortFlows } from './seen.ts'
+import { createConsent, listPermitted, revisionsOf, sortFlows } from './seen.ts'
 
 const seat = [
   machineFlow(
@@ -44,6 +45,30 @@ test('sorts the Flows by what can be done with them, the last one in the feed fi
   ])
   expect(waiting).toMatchObject([{ intentId: 'seat.hold' }])
   expect(finished).toMatchObject([{ instanceId: done.instanceId }])
+})
+
+test('leaves out a child that has ended, and its parent waits for nothing any more', async () => {
+  const answer = openAnswer()
+  const { engine, registry, open } = createSeen([
+    machineFlow(
+      'seat.hold',
+      { asking: waitsFor('seat.pick', 'idle'), idle: {} },
+      { onChildEnd: () => answer.promise as never },
+    ),
+    machineFlow('seat.pick', picking),
+  ])
+  const { instanceId } = await open('seat.hold')
+  const child = engine.getSnapshots().find(({ intentId }) => intentId === 'seat.pick')!
+  const picked = engine.send({ instanceId: child.instanceId, event: { type: 'PICK' } })
+  await settled()
+  expect(engine.getSnapshots()).toHaveLength(2)
+  expect(listPermitted({ registry, engine, session: customer })).toMatchObject({
+    active: [{ instanceId }],
+    waiting: [],
+    finished: [],
+  })
+  answer.answer(undefined)
+  await picked
 })
 
 describe('an event with consequences', () => {

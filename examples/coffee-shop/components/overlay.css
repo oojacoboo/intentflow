@@ -58,7 +58,8 @@
   margin: 22px 12px -66px 0;
 }
 
-.if-dialog-close ~ .card .card-title {
+/* Also while an overlay that is about to close has no Close, so that the title does not move */
+.if-dialog .card-title {
   padding-right: 44px;
 }
 

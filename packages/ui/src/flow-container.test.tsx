@@ -145,6 +145,31 @@ test.each(['modal', 'sheet'] as const)(
   },
 )
 
+test('stays open as it is, without its Close button, once it can no longer be dismissed', async () => {
+  const onDismiss = vi.fn<() => void>()
+  const Question = ({ hasEnded = false }) => (
+    <FlowContainer
+      displayMode="modal"
+      dismissable={!hasEnded}
+      onDismiss={onDismiss}
+      instanceId="flow-1"
+    >
+      <button type="button">Confirm</button>
+    </FlowContainer>
+  )
+  const { rerender } = render(<Question />)
+  const dialog = screen.getByRole<HTMLDialogElement>('dialog')
+  const confirm = screen.getByRole('button', { name: 'Confirm' })
+  confirm.focus()
+  rerender(<Question hasEnded />)
+  expect(screen.queryByRole('button', { name: 'Close' })).toBeNull()
+  expect(document.activeElement).toBe(confirm)
+  await userEvent.keyboard('{Escape}')
+  await nextTask()
+  expect(onDismiss).not.toHaveBeenCalled()
+  expect(openDialogs).toEqual([dialog])
+})
+
 test('the second click of a double click on what opened the overlay does not dismiss it', async () => {
   const onDismissed = vi.fn<() => void>()
   render(<Opener onDismissed={onDismissed} />)

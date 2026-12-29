@@ -142,7 +142,8 @@ care of. What an overlay looks like is yours: give it a Close button of your own
 [its README](../../packages/ui/README.md#your-own-look) shows. The coffee shop does both.
 
 Without a container, Flows are rendered one after the other in any mode. A container of your own is a component with
-these props:
+these props. `dismissable` is also `false` for a child Flow that has ended and
+[waits for its parent](state-and-events.md#child-flows):
 
 ```tsx
 import type { FlowHostContainerProps } from '@intentflow/react'
@@ -401,7 +402,7 @@ They are optional. If you have a design system, use it, and take only `FlowConta
 | Place | How | State |
 | --- | --- | --- |
 | A web app | `@intentflow/react` | Tested in Chromium, Firefox and WebKit, on Linux. Not tried in Safari itself |
-| An MCP host with MCP Apps | The same component, in a frame inside the host | Tested with a small host page of our own. The Claude desktop app has shown an order as a card, and its buttons worked |
+| An MCP host with MCP Apps | The same component, in a frame inside the host | Tested with a small host page of our own. In the Claude desktop app, an order was placed, tracked and cancelled in its cards |
 | An MCP host without them | No component: the model reads the Flow as text | Tested with the official SDK |
 | Static HTML | `renderToString`, with `interactive` false | Tested |
 | React Native | The same component with the primitives of `@intentflow/ui`, or your own | Experimental. Run in the iPhone simulator, never on a device |
