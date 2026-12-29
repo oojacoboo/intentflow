@@ -22,7 +22,11 @@ interface AgUiConnection {
 
 export type AgUiAgentOptions = (
   | (AgUiConnection & { agent?: undefined })
-  /** Any AG-UI agent, which has its own connection. Each request is made with a copy from its `clone()` */
+  /**
+   * Any AG-UI agent, which has its own connection. Each request is made with a copy from its `clone()`
+   *
+   * Its `threadId` is for the conversation that the client starts with. After `clear` there is a new one.
+   */
   | ({ [Option in keyof AgUiConnection]?: undefined } & { agent: AbstractAgent })
 ) & {
   /** How often the endpoint may be asked for one message. Defaults to 8 */
@@ -46,10 +50,23 @@ export function agUiAgent(options: AgUiAgentOptions): FlowAgent {
   const connect = options.agent
     ? () => options.agent.clone() as AbstractAgent
     : createConnector(options)
+  /** Of the last conversation that was answered. An endpoint may keep things by its id */
+  let thread: { conversation: number; id: string | undefined } | undefined
+
+  function threadOf({ conversation, messages }: AgentTurn): string | undefined {
+    // One that serves another client by now is given a message with nothing before it
+    if (thread?.conversation !== conversation || messages.length === 0) {
+      // An agent that was given has its own for the conversation that the client started with
+      const isOwn = options.agent !== undefined && !thread && conversation === 1
+      thread = { conversation, id: isOwn ? undefined : createThreadId() }
+    }
+    return thread.id
+  }
 
   return {
     async run(turn) {
       const { signal, tools } = turn
+      const threadId = threadOf(turn)
       const said = [...turn.messages, { role: 'user' as const, content: turn.text }]
       let messages: Message[] = said
         .slice(-maximumHistory - 1)
@@ -66,6 +83,7 @@ export function agUiAgent(options: AgUiAgentOptions): FlowAgent {
       for (let step = 0; step < maxSteps; step += 1) {
         // oxlint-disable-next-line no-await-in-loop -- each request needs the results of the one before
         const agent = await connect()
+        if (threadId !== undefined) agent.threadId = threadId
         agent.messages = messages
         // oxlint-disable-next-line no-await-in-loop
         const openCalls = await askOnce(agent, request, turn)
@@ -101,20 +119,18 @@ export function agUiAgent(options: AgUiAgentOptions): FlowAgent {
 const isTaken = (role: string): boolean =>
   role === 'user' || role === 'assistant' || role === 'tool'
 
-function createConnector({ url, headers, fetch, fetchHonorsManualRedirect }: AgUiConnection) {
-  let threadId: string | undefined
-  return async (): Promise<AbstractAgent> => {
-    const agent = new HttpAgent({
+/** An AG-UI agent makes one up when it is given none */
+const createThreadId = (): string => new HttpAgent({ url: '' }).threadId
+
+const createConnector =
+  ({ url, headers, fetch, fetchHonorsManualRedirect }: AgUiConnection) =>
+  async (): Promise<AbstractAgent> =>
+    new HttpAgent({
       url,
-      threadId,
       headers: typeof headers === 'function' ? await headers() : headers,
       fetch: fetch && rememberErrors(fetch),
       fetchHonorsManualRedirect,
     })
-    ;({ threadId } = agent)
-    return agent
-  }
-}
 
 /** What a `fetch` of the application rejected with; only a browser's rejects with a TypeError */
 const fetchErrors = new WeakSet<Error>()

@@ -2,7 +2,7 @@ import type { FlowErrorPayload, FlowSnapshot } from '@intentflow/core'
 import type { ChatMessage } from '@intentflow/core/runtime'
 
 /** An inline Flow of the conversation, whether or not this client holds it */
-export type FeedEntry = Pick<FlowSnapshot, 'instanceId' | 'intentId'>
+export type FeedEntry = Pick<FlowSnapshot, 'instanceId' | 'intentId' | 'about'>
 
 /** What decides whether one Flow is collapsed */
 interface FlowCollapse {
@@ -60,11 +60,13 @@ export function nextCollapse(
     ({ displayMode, parentInstanceId }) =>
       displayMode === 'inline' && parentInstanceId === undefined,
   )
-  const ownIds = new Set(own.map(({ instanceId }) => instanceId))
+  const ownById = new Map(own.map((flow) => [flow.instanceId, flow]))
   const listedIds = new Set(feed.map(({ instanceId }) => instanceId))
   const entries: readonly FeedEntry[] = [
-    // An older list still names what this client has removed since
-    ...feed.filter(({ instanceId }) => ownIds.has(instanceId) || !held.has(instanceId)),
+    // An older list still names what this client has removed since, and what a Flow was about before
+    ...feed
+      .filter(({ instanceId }) => ownById.has(instanceId) || !held.has(instanceId))
+      .map((entry) => ownById.get(entry.instanceId) ?? entry),
     ...own.filter(({ instanceId }) => !listedIds.has(instanceId)),
   ]
 
@@ -149,14 +151,22 @@ const isCollapsed = ({ isCollapsedByHand, isCollapsedBySetting }: FlowCollapse) 
   isCollapsedByHand ?? isCollapsedBySetting
 
 function idsThatCollapse(
-  { intentId, collapseOn = 'same-flow' }: FlowSnapshot,
+  { intentId, about, collapseOn = 'same-flow' }: FlowSnapshot,
   newer: readonly FeedEntry[],
 ): string[] {
   if (collapseOn === 'never') return []
   return newer
-    .filter((entry) => collapseOn === 'any-flow' || entry.intentId === intentId)
+    .filter(
+      (entry) =>
+        collapseOn === 'any-flow' ||
+        entry.intentId === intentId ||
+        isSameRecord(entry.about, about),
+    )
     .map(({ instanceId }) => instanceId)
 }
+
+const isSameRecord = (first: FeedEntry['about'], second: FeedEntry['about']): boolean =>
+  first !== undefined && first.record === second?.record && first.id === second.id
 
 function nextFlowCollapse(
   previous: FlowCollapse | undefined,

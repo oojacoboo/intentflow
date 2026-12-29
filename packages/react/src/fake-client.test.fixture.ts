@@ -25,7 +25,9 @@ export function createFakeClient(snapshots: FlowSnapshot[] = []) {
     invoke: vi.fn<FlowClient['invoke']>(async () => {}),
     send: vi.fn<FlowClient['send']>(async () => true),
     dismiss: vi.fn<FlowClient['dismiss']>(async () => {}),
+    refresh: vi.fn<FlowClient['refresh']>(async () => {}),
     getRecords: () => [],
+    clear: vi.fn<FlowClient['clear']>(async () => {}),
   } satisfies FlowClient
 
   function change(changes: Partial<FlowClientState>): void {

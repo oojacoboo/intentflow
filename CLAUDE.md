@@ -155,6 +155,8 @@ to the documentation there.
    `index.ts`. `flows/order/cancel` is the smallest, and `flows/menu/browse` needs no event handlers.
    `registration.ts` has the intent, the hydrator and the handlers, as a function of the shop's API client.
    `index.ts` exports the definition and the component, never `registration.ts`, because the view in an MCP host bundles it.
+   When it shows an order, say so with `about: { record: 'order', id }` in the definition, with the order in the prop
+   `order`. The Flows about one order then stay up to date with each other.
    Handlers that only read get `readOnly: true` in `defineEventHandlers`. The component is put together from the
    shop's own parts in `examples/coffee-shop/components`, not from the primitives of `@intentflow/ui`.
 2. When it needs something new of the API, add it to `server/api.ts` with its checks, and to `shop/client.ts`.

@@ -12,6 +12,8 @@ import type { AgentTurn, FlowAgent } from './types.ts'
 
 export interface TurnOptions extends Omit<AgentSetting, 'registry'> {
   agent: FlowAgent
+  /** The number that the agent gets */
+  conversation: number
   /** Without one the agent gets no tools, because the intents describe them */
   registry?: FlowRegistry
   getFlow: (intentId: string) => FlowDefinition | undefined
@@ -37,7 +39,8 @@ export async function runTurn(
   { text, messages, seen, signal, answer }: PromptInput,
   message: Turn,
 ): Promise<void> {
-  const { agent, registry, engine, agentTimeoutMs, maximumToolCalls, generateId } = options
+  const { agent, conversation, registry, engine, agentTimeoutMs, maximumToolCalls, generateId } =
+    options
 
   const outcome = createTurnOutcome()
   /** A message that is being written */
@@ -95,6 +98,7 @@ export async function runTurn(
   const turn: Omit<AgentTurn, 'signal'> = {
     text,
     messages,
+    conversation,
     tools: toolbox.tools,
     flows: toolbox.flows,
 

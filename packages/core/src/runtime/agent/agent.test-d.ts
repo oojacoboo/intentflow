@@ -39,6 +39,7 @@ expectTypeOf(
     },
   }),
 ).toEqualTypeOf<FlowClient>()
+expectTypeOf<FlowClient['clear']>().toEqualTypeOf<() => Promise<void>>()
 
 const elsewhere: FlowAgent = { run: async () => ({ isAnsweredElsewhere: true }) }
 createFlowClient({
@@ -53,6 +54,7 @@ createFlowClient({ registry, agent: elsewhere, consequentialEvents: 'sometimes' 
 export const withSettings: FlowAgent = { run: async () => {}, consequentialEvents: 'never' }
 // @ts-expect-error there is no thread, and nobody else than the user of the client
 export const threadOf = ({ threadId }: AgentTurn) => threadId
+expectTypeOf<AgentTurn['conversation']>().toEqualTypeOf<number>()
 
 expectTypeOf(
   hasConsequences(reader, { snapshot, event: { type: 'CONFIRM' } }),

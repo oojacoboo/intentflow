@@ -158,7 +158,7 @@ function ActDetails({ act, calls, isNewest }: ActDetailsProps) {
 /** How many there were, and to whom: "No request" for a press that this page answered by itself */
 function countRequests({ modelRequests, apiRequests, isOver }: Act): string {
   const counts = [
-    [modelRequests.length, 'to the model'],
+    [modelRequests.length, "to the model's endpoint"],
     [apiRequests.length, "to the shop's API"],
   ] as const
   const made = counts

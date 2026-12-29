@@ -1,3 +1,4 @@
+import { FlowError } from '@intentflow/core'
 import {
   defineEventHandlers,
   defineHydrator,
@@ -21,6 +22,16 @@ export async function requireOrder(
     orderId === undefined ? 'You have not ordered anything yet.' : `You have no order ${orderId}.`,
     { suggest: 'order.place' },
   )
+}
+
+/** Nothing else in the feed asks again, such as after a cancellation in words */
+function withTryAgain(thrown: unknown, entities: { orderId?: string | undefined }): unknown {
+  if (!(thrown instanceof FlowError) || thrown.code !== 'SERVICE_UNAVAILABLE') return thrown
+  const { code, message, cause } = thrown
+  return new FlowError(code, message, {
+    cause,
+    recovery: [{ type: 'invoke', label: 'Try Again', intentId: 'order.track', entities }],
+  })
 }
 
 export function trackOrder(api: ShopApi): FlowRegistration {
@@ -47,9 +58,13 @@ export function trackOrder(api: ShopApi): FlowRegistration {
     }),
     hydrator: defineHydrator({
       flow: trackOrderFlow,
-      hydrate: async ({ entities, signal }) => ({
-        order: await requireOrder(api, entities.orderId, signal),
-      }),
+      async hydrate({ entities, signal }) {
+        try {
+          return { order: await requireOrder(api, entities.orderId, signal) }
+        } catch (error) {
+          throw withTryAgain(error, entities)
+        }
+      },
       // Two cards of one order would soon disagree about it
       instanceKey: ({ order }) => order.id,
     }),

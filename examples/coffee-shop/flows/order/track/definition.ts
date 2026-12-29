@@ -45,6 +45,12 @@ export const trackOrderFlow = defineFlow({
   events,
   internalEvents,
   permissions: { auth: 'authenticated' },
+  about: {
+    record: 'order',
+    id: ({ props: { order } }) => order.id,
+    // The machine has the status too, and ends with the order
+    event: ({ props: { order } }) => ({ type: 'STATUS_CHANGED', status: order.status }),
+  },
   machine: setup({
     types: {} as {
       input: Props

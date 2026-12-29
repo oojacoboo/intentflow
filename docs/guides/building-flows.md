@@ -139,7 +139,7 @@ export const cancelOrderFlow = defineFlow({
   intentId: 'order.cancel',
   meta: {
     title: 'Cancel Order',
-    description: 'Cancel an order that is not ready yet, after asking for confirmation',
+    description: 'Cancel an order that is not ready yet. The screen asks to confirm it',
     category: 'orders',
     displayMode: 'modal',
   },
@@ -347,6 +347,43 @@ const handlers = defineEventHandlers({
   },
 })
 ```
+
+### When Several Flows Show the Same Order
+
+This Flow is alone, so nothing else on the page has to hear of the cancellation. Once there is a receipt or a tracker beside
+it, name the order in `about` of each definition:
+
+<!-- sample setup
+import { defineFlow } from '@intentflow/core'
+import { createRegistry, type FlowRegistration } from '@intentflow/core/runtime'
+import { createMachine } from 'xstate'
+import * as z from 'zod'
+import { createShop, orderSchema } from './shop.ts'
+const machine = createMachine({ initial: 'confirming', states: { confirming: {} } })
+declare const flows: FlowRegistration[]
+-->
+
+```ts
+const cancelOrderFlow = defineFlow({
+  intentId: 'order.cancel',
+  meta: { title: 'Cancel Order', description: 'Cancel an order that is not ready yet' },
+  schema: z.object({ order: orderSchema }),
+  machine,
+  about: { record: 'order', id: ({ props }) => props.order.id },
+})
+
+const shop = createShop()
+const registry = createRegistry({
+  name: 'coffee-shop',
+  version: '1.0.0',
+  readers: { order: (id, { signal }) => shop.findOrder(id, signal) },
+  flows,
+})
+```
+
+After `CONFIRM`, the client then asks for the order once and gives it to every Flow about it, finished ones too. This
+`findOrder` throws for an order that does not exist, which `onError` hears of; a reader that answers `undefined` says it quietly. [Flows About the
+Same Record](../concepts/state-and-events.md#flows-about-the-same-record) has the rest.
 
 ## 3. The Component
 

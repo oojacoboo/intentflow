@@ -53,7 +53,7 @@ Accept: text/event-stream
 | `messages` | Up to 100 earlier messages, the new one, and what was called and answered for it so far |
 | `tools` | What the user can do now: a tool for each Flow, and those that send an event, close a Flow or ask something |
 | `context` | One entry named `flows`: the open Flows and the last finished ones, as JSON in a text for the model |
-| `threadId`, `runId` | Made up by the client, because AG-UI wants them. They protect nothing, and nothing is kept under them |
+| `threadId`, `runId` | Made up by the client, because AG-UI wants them: a thread for each conversation, with a new one after `clear` and after a reload, and a run for each request. They protect nothing, and nothing is kept under them |
 | `state`, `forwardedProps` | Empty. IntentFlow uses neither |
 
 - The path is up to your server.

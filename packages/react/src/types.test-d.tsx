@@ -9,6 +9,7 @@ import {
   useFlowProps,
   useFlowState,
   type FlowClient,
+  type IntentFlow,
 } from './index.ts'
 import { latte, orderFlow, type OrderFlow } from './order-flow.test.fixture.ts'
 import { createTestClient, FlowTestProvider } from './testing.ts'
@@ -75,6 +76,12 @@ export function sending(client: FlowClient, selected: Selected) {
   void client.send('order-1', selected)
   // @ts-expect-error an event has a type
   void client.send('order-1', { id: 'visa' })
+}
+
+export function startingAnew({ clear }: IntentFlow): Promise<void> {
+  // @ts-expect-error it takes the whole conversation
+  void clear('order-1')
+  return clear()
 }
 
 export function connecting(agent: Parameters<typeof agUiAgent>[0]['agent'] & object) {

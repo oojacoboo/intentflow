@@ -138,6 +138,8 @@ test('adds no more than the order has room for, and what the button says is what
 
   const small = await send(menu.instanceId, { type: 'CHANGE_SIZE', size: 'small' })
   expect(small.context).toMatchObject({ choice: { size: 'small', quantity: 1 } })
+  // Nobody is offered to take what the order has no room for
+  expect(small.events).not.toContain('CONFIRM')
   expect((await send(menu.instanceId, 'CONFIRM')).state).toBe('configuring')
   expect(errorOf(menu.instanceId)).toBeUndefined()
 
@@ -145,6 +147,7 @@ test('adds no more than the order has room for, and what the button says is what
   await send(menu.instanceId, { type: 'ADD_EXTRA', extra: 'honey' })
   const ten = await send(menu.instanceId, { type: 'CHANGE_QUANTITY', quantity: 10 })
   expect(ten.context).toMatchObject({ choice: { size: 'small', quantity: 10 } })
+  expect(ten.events).toContain('CONFIRM')
   const without = await send(menu.instanceId, { type: 'REMOVE_EXTRA', extra: 'honey' })
   expect(without.context).toMatchObject({ choice: { size: 'small', quantity: 1 } })
 

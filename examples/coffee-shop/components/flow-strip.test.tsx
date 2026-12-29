@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
-import { FlowStrip, type FlowStripProps } from './flow-strip.tsx'
+import { FlowEnd, FlowStrip, type FlowStripProps } from './flow-strip.tsx'
 
 const line = 'The payment did not go through. Not placed yet.'
 
@@ -55,4 +55,10 @@ test('only what is done has a check mark', () => {
   expect(container.querySelector('.check-mark')).toBeNull()
   change({ isDone: true })
   expect(container.querySelector('.check-mark')).not.toBeNull()
+})
+
+test('what is left of a closed card is read out, and is no button', () => {
+  render(<FlowEnd title="Order 1001 Is Cancelled" line="$5.25 goes back." isDone />)
+  expect(screen.getByRole('status').textContent).toBe('Order 1001 Is Cancelled $5.25 goes back.')
+  expect(screen.queryByRole('button')).toBeNull()
 })

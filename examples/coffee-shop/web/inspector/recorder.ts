@@ -92,11 +92,14 @@ export function createRecorder(fetch: Fetch) {
     const before = known
     known = flows
     if (before === flows) return
+    const act = acts.find(({ id }) => id === current())
     const changed = [...new Set([...before, ...flows].map(({ instanceId }) => instanceId))].flatMap(
       (instanceId): FlowChange[] => {
         const [was, is] = [findFlow(before, instanceId), findFlow(flows, instanceId)]
         if (was?.revision === is?.revision) return []
         const { intentId } = (is ?? was)!
+        // Such as the record of the order, which is read anew after what changed it. By then another act can be under way
+        if (was && is && hasOnlyNewProps(was, is) && intentId !== act?.intentId) return []
         return [
           {
             instanceId,
@@ -108,7 +111,7 @@ export function createRecorder(fetch: Fetch) {
       },
     )
     if (changed.length === 0) return
-    change(current(), ({ changes }) => ({ changes: changed.reduce(withChange, changes) }))
+    change(act?.id, ({ changes }) => ({ changes: changed.reduce(withChange, changes) }))
   }
 
   /** Makes the request, and notes what became of it in the list that it belongs to */
@@ -224,6 +227,12 @@ export function createRecorder(fetch: Fetch) {
           note({ kind: 'closing', name: intentOf(instanceId) }, () =>
             client.dismiss(instanceId, reason),
           ),
+        clear() {
+          // Also what is under way, so that nothing more is noted of it
+          acts = []
+          for (const listener of listeners) listener()
+          return client.clear()
+        },
       }
     },
   }
@@ -231,6 +240,9 @@ export function createRecorder(fetch: Fetch) {
 
 const findFlow = (flows: readonly FlowSnapshot[], instanceId: string): FlowSnapshot | undefined =>
   flows.find((flow) => flow.instanceId === instanceId)
+
+const hasOnlyNewProps = (was: FlowSnapshot, is: FlowSnapshot): boolean =>
+  JSON.stringify([was.state, was.context]) === JSON.stringify([is.state, is.context])
 
 const updated = <Item extends { id: number }>(
   items: readonly Item[],

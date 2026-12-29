@@ -3,6 +3,7 @@ import {
   createRunner,
   runHandler,
   runHydrator,
+  withTimeLimit,
   type FlowRegistry,
   type RunLimits,
 } from '@intentflow/core/runtime'
@@ -21,7 +22,7 @@ export interface RunForViewOptions {
 }
 
 /**
- * Runs one hydrator or one handler with what the view sent. Null for a handler that answers nothing
+ * Runs one hydrator, handler or reader with what the view sent. Null for a handler that answers nothing
  *
  * The view holds the Flow, so nothing of it is known here. What it sends is parsed by the Flow's schemas.
  */
@@ -39,6 +40,15 @@ export async function runForView(
     const asked = { intentId, entities, parent, unmatched: [] }
     const hydrated = await runHydrator(runner, asked, { ...limits, registry, session })
     return { ...hydrated, openedAt: new Date().toISOString() }
+  }
+
+  if (request.type === 'read') {
+    const name = `Flow "${intentId}": the reader of its record`
+    const value = await withTimeLimit({ ...limits, name }, (readSignal) =>
+      runner.read?.({ intentId, id: request.id }, readSignal),
+    )
+    // JSON has no undefined, which says that there is no such record
+    return value === undefined ? {} : { value }
   }
 
   const { instanceId, parentInstanceId, event, props, context, state, idempotencyKey } = request

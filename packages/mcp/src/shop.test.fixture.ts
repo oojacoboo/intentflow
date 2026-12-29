@@ -1,4 +1,4 @@
-import type { ElicitResult } from '@modelcontextprotocol/client'
+import type { CallToolResult, ElicitResult } from '@modelcontextprotocol/client'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import { ada, createCoffeeShop, viewHtml } from './coffee.test.fixture.ts'
 import {
@@ -69,18 +69,15 @@ export function speakByHand(mcp: FlowMcpServerFactory) {
     )
     const text = await response.text()
     const json = text.startsWith('{') ? text : (/^data: (\{.*\})$/m.exec(text)?.[1] ?? '{}')
-    const { result = {} } = JSON.parse(json) as { result?: SpokenResult }
+    const { result = { content: [] } } = JSON.parse(json) as { result?: SpokenResult }
     return result
   }
 }
 
-interface SpokenResult {
+interface SpokenResult extends CallToolResult {
   resultType?: string
   requestState?: string
   inputRequests?: { confirm: { params: { message: string } } }
-  isError?: boolean
-  structuredContent?: { [key: string]: unknown; code?: string; state?: string }
-  content?: { text: string }[]
 }
 
 /** What a host sends back with the same call when the user says yes */

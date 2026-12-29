@@ -38,6 +38,7 @@ module that only defines a Flow stays small.
 | `FlowConfig` | What `defineFlow` takes |
 | `FlowMeta` | Title, description, category, display mode, whether the Flow can be closed, and when it collapses (`collapseOn`) |
 | `CollapseOn` | `same-flow`, `any-flow`, `never`: which newer Flow makes this one [collapse](../concepts/flows.md#when-a-flow-collapses) |
+| `FlowAbout` | The `about` of a definition: which [record of your API](../../packages/core/README.md#records-of-your-api) the Flow is about, so that it shows it as it is now |
 | `EventSchemas` | A payload schema for each event type; `null` for an event without a payload |
 | `EmptySchema` | The entities of a Flow that declares none |
 | `ObjectSchema` | A Zod 4 `z.object(...)`, classic or mini |
@@ -94,6 +95,8 @@ module that only defines a Flow stays small.
 | `assertPropsSchema` | Throws unless a schema is an object that survives JSON |
 | `dropNullOptionals` | Drops a `null` where a field is optional and not nullable |
 | `toToolInputSchema` | JSON Schema for a model's tool or an MCP input |
+| `toPayloadSchema` | The same for the payload of an event, without the title that is for the user. Undefined for an event that is sent by its name alone |
+| `takesPayload` | Whether an event has fields: not with `null`, and not with an empty object |
 | `JsonObjectSchema` | A JSON Schema with an object at its root |
 | `toIssues`, `SchemaIssue` | Zod's issues in a form that is safe to send |
 
@@ -113,6 +116,7 @@ The [protocol pages](../protocol/overview.md) describe these.
 | Name | What it is |
 |---|---|
 | `FlowSnapshot`, `flowSnapshotSchema` | Everything that is needed to show one open Flow |
+| `RecordReference` | One record of your API, such as `{ record: 'order', id: '1001' }`: the `about` of a snapshot, and what `refresh` takes |
 | `SNAPSHOT_VERSION` | The `v` of every snapshot |
 | `ClarifyPayload`, `clarifyPayloadSchema` | A question to the user |
 | `ClarifyOption` | One of its choices |
@@ -160,6 +164,7 @@ What holds Flows and runs them. It uses no DOM API and nothing from Node.
 | Name | What it is |
 |---|---|
 | `createRegistry`, `RegistryConfig` | Collects the Flows; throws when they do not fit together |
+| `RecordReader` | How your API is asked for one record, in the `readers` of a registry. A Flow about a record needs one |
 | `FlowRegistry` | The result; it cannot change afterwards |
 | `FlowRegistration` | A Flow with its intent, hydrator and handlers, as you register it |
 | `RegisteredFlow` | The same as the registry keeps it |
@@ -173,7 +178,7 @@ What holds Flows and runs them. It uses no DOM API and nothing from Node.
 | Name | What it is |
 |---|---|
 | `createFlowClient`, `FlowClientOptions` | Holds the conversation and its Flows, and runs them |
-| `FlowClient` | Its methods: `prompt`, `stop`, `invoke`, `send`, `dismiss`, `getState`, `getRecords`, `subscribe` |
+| `FlowClient` | Its methods: `prompt`, `stop`, `invoke`, `send`, `dismiss`, `refresh`, `clear`, `getState`, `getRecords`, `subscribe` |
 | `FlowClientState` | Flows, messages, tool calls, `status`, `isAnswering`, clarification, errors, pending |
 | `ChatMessage` | An entry of the conversation |
 | `ToolCall` | A tool that the matcher or the agent used: its input, status and result |
@@ -190,10 +195,10 @@ own that runs Flows in another way.
 | `createFlowEngine`, `FlowEngineOptions` | Holds open Flows in memory, and checks and runs what is asked of them |
 | `FlowEngine` | Its methods: `check`, `open`, `send`, `dismiss`, `getSnapshots`, `getRecords`, `subscribe` |
 | `OpenRequest`, `SendRequest` | What `open` and `send` take, and `check` |
-| `ErrorInfo` | What was being done when `onError` was called |
+| `ErrorInfo` | What was being done when `onError` was called, such as `send`, or `read` for a record |
 | `FlowRecord` | An open Flow as plain JSON, for whoever keeps it or passes it on |
-| `createRunner`, `FlowRunner` | Runs the hydrators and handlers of a registry. Another runner can call them in another process, as the view of an MCP host does |
-| `HydrateRequest`, `HandleRequest`, `Hydrated` | What a runner gets, and the props it answers with |
+| `createRunner`, `FlowRunner` | Runs the hydrators, handlers and readers of a registry. Another runner can call them in another process, as the view of an MCP host does |
+| `HydrateRequest`, `HandleRequest`, `ReadRequest`, `Hydrated` | What a runner gets, and the props it answers with. One without `read` asks for no record again |
 | `runHydrator`, `runHandler`, `RunLimits` | Run one of them within a time, with errors that a user may read |
 | `isClearRefusal` | Whether what a handler threw says that nothing was done. A lost connection does not |
 | `withTimeLimit`, `TimeLimitOptions`, `assertDelay` | Runs any work within a time, and the check of such a number |
@@ -219,7 +224,7 @@ own that runs Flows in another way.
 | Name | What it is |
 |---|---|
 | `FlowAgent` | The interface of an agent in the client: answers a message in as many steps as it takes |
-| `AgentTurn` | What it gets for one message: the text, the earlier messages, the Flows, the tools, `write` and `runTool` |
+| `AgentTurn` | What it gets for one message: the text, the earlier messages, the number of the conversation, the Flows, the tools, `write` and `runTool` |
 | `AgentTool` | A tool that acts on the user's Flows |
 | `AgentToolResult`, `AgentToolError` | What such a tool answers, with what to tell the user about it (`notice`), and why it refused |
 | `FlowDescription`, `FlowEventDescription` | A Flow and one of its events in the form a model reads |
@@ -303,7 +308,7 @@ Publishes Flows to a host that renders [A2UI](https://a2ui.org) v1.0 and has you
 | `useFlowError` | The Flow's last error |
 | `useFlow`, `FlowInstance` | The instance, `dismiss` and the follow-up |
 | `useRenderContext`, `RenderContext` | Platform, display mode, and whether the page is live and not static HTML |
-| `useCollapsedFlows` | Which Flows of a conversation [are collapsed](../concepts/rendering.md#collapsing-older-flows), and `toggle` for a press on the line of one. `onToggle` and `onForget` let you [keep what the user chose](../concepts/rendering.md#keeping-the-users-choice) |
+| `useCollapsedFlows` | Which Flows of a conversation [are collapsed](../concepts/rendering.md#collapsing-older-flows), by a newer one of the same intent or about the same record, and `toggle` for a press on the line of one. `onToggle` and `onForget` let you [keep what the user chose](../concepts/rendering.md#keeping-the-users-choice) |
 
 ### @intentflow/react/testing
 
@@ -389,7 +394,7 @@ for the page inside the host.
 
 | Name | What it is |
 |---|---|
-| `createMcpServer`, `McpServerOptions` | Offers the Flows of a registry as MCP tools. `describeFlow` gives the question before an event with consequences words of your own |
+| `createMcpServer`, `McpServerOptions` | Offers the Flows of a registry as MCP tools. `describeFlow` gives the question before an event with consequences words of your own. `describeForModel` and `instructions` are [what the model reads](../guides/mcp-integration.md#your-own-words) of a Flow and of your application. `describeForModel` also names what it has to tell the user, and its second argument, `{ presentation }`, says whether they see a card |
 | `FlowMcpServerFactory` | What it returns: makes the server of one connection or request |
 | `McpCaller` | What `resolveSession` and a function for `registry` receive: `authInfo` and `request` |
 | `FlowViewResource` | The page, and what it asks of the host |
@@ -398,6 +403,6 @@ for the page inside the host.
 
 | Name | What it is |
 |---|---|
-| `mountFlowView`, `FlowViewOptions` | Shows the Flow that a tool opened, and runs it. With a `strip`, [older cards](../guides/mcp-integration.md#older-cards) collapse |
+| `mountFlowView`, `FlowViewOptions` | Shows the Flow that a tool opened, and runs it. With a `strip`, [older cards](../guides/mcp-integration.md#older-cards) collapse, and `ended` says what became of a finished one that was closed. `describeForModel` words what the card reports to the model, with `{ presentation: 'card' }` as its second argument |
 | `FlowViewStripProps` | What the `strip` gets: `snapshot`, `isCollapsed`, `onToggle` |
 | `FlowView` | What it returns: `unmount` |

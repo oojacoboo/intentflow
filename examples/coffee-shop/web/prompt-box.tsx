@@ -6,14 +6,24 @@ import type { Composer, ComposerState } from './composer.ts'
 export interface PromptBoxProps {
   composer: Composer
   state: ComposerState
+  /** Another one for each new chat */
+  chat: number
 }
 
 /** Where the visitor writes */
-export function PromptBox({ composer, state: { text, isWaiting } }: PromptBoxProps) {
+export function PromptBox({ composer, state: { text, isWaiting }, chat }: PromptBoxProps) {
   const { status, isAnswering, clarification, messages } = useIntentFlow()
   const inputRef = useRef<HTMLInputElement>(null)
 
   const isRunning = status === 'running'
+
+  // The visitor asked for a new chat, so it goes there from wherever it was
+  const lastChat = useRef(chat)
+  useEffect(() => {
+    if (chat === lastChat.current) return
+    lastChat.current = chat
+    returnFocus(inputRef.current)
+  }, [chat])
 
   // From here, or from a button that is gone or has moved now. A visitor who has moved on to something else
   // stays there

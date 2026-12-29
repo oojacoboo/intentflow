@@ -51,6 +51,13 @@ test('the same idempotency key gives the same order, and another key a new one',
   expect((await shop.placeOrder({ ...input, idempotencyKey: 'second' })).id).toBe('1002')
 })
 
+test('the numbers of the orders start where the shop is told to', async () => {
+  const shop = createShop({ paymentDelay: 0, firstNumber: 4711 })
+  const { input } = openShop()
+  expect((await shop.placeOrder(input)).id).toBe('4711')
+  expect((await shop.placeOrder({ ...input, idempotencyKey: 'second' })).id).toBe('4712')
+})
+
 test('an order moves on with time', async () => {
   const { shop, input, pass } = openShop()
   await shop.placeOrder(input)

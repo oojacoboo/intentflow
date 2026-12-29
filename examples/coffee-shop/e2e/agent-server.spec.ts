@@ -15,7 +15,14 @@ test('without /agent the shop works with keywords', async ({ shop, page, request
   const requests = shop.watchRequests()
   await expect(page.getByRole('main').getByText(/^Answered by keywords/)).toBeVisible()
   await shop.order()
-  expect(requests).toEqual(['GET /api/customer', 'POST /api/orders'])
+  // The last one is the order as the shop has it, for the card
+  await expect
+    .poll(() => requests)
+    .toEqual([
+      'GET /api/customer',
+      'POST /api/orders',
+      expect.stringMatching(/^GET \/api\/orders\/\d+$/),
+    ])
 })
 
 test('the API takes a total that is right, once for each key', async ({ request }) => {

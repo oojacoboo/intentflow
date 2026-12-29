@@ -12,6 +12,8 @@ for (const { name, ...viewport } of sizes) {
     test.use({ viewport })
 
     test(`pictures of the main states, ${name}`, async ({ shop, page }, { project }) => {
+      // Some twenty pictures of the whole page take WebKit most of the usual limit
+      test.slow()
       const take = async (state: string) => {
         await page.waitForTimeout(400)
         await page.screenshot({ path: picture(`${project.name}/${name}-${state}`), fullPage: true })
@@ -81,10 +83,10 @@ for (const { name, ...viewport } of sizes) {
       await take('10-cancelled')
 
       await shop.say('Order a mocha')
-      await expect(shop.strip(/Was Placed/)).toBeVisible()
-      await shop.strip(/Was Placed/).scrollIntoViewIfNeeded()
+      await expect(shop.strip(/Was Cancelled/)).toBeVisible()
+      await shop.strip(/Was Cancelled/).scrollIntoViewIfNeeded()
       await take('11-strip')
-      await shop.strip(/Was Placed/).click()
+      await shop.strip(/Was Cancelled/).click()
       await take('11-strip-opened')
 
       await shop.say('a chai with cinnamon')

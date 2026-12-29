@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import * as z from 'zod'
 import type { FlowSnapshot } from '../../index.ts'
 import { createShopRegistry } from '../testing/registry.ts'
 import { createDescriber } from './describe.ts'
@@ -51,6 +52,19 @@ describe('createDescriber', () => {
       ],
       data: { props: { quantity: 1 }, context: { paymentId: 'visa' } },
     })
+  })
+
+  test('says nothing of the title of an event, which is for the user', () => {
+    const flow = registry.getFlow('order.place')!
+    const CONFIRM = z.object({}).meta({ title: 'Place this order' })
+    const own = createDescriber({
+      registry: { getFlow: () => ({ ...flow, events: { ...flow.events, CONFIRM } }) },
+      includeData: true,
+      isOnlyForUser: () => false,
+    })
+    expect(own.describe(orderOf('two'), 'open')).toEqual(
+      describerOf(true).describe(orderOf('two'), 'open'),
+    )
   })
 
   test('leaves out what the application keeps to itself', () => {

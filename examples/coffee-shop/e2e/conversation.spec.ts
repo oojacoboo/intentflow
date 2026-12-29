@@ -67,12 +67,13 @@ test('the tab and the masthead carry the name of the shop', async ({ shop, page 
   expect(response.headers()['content-type']).toContain('image/svg+xml')
 })
 
-test('the name and the button share a line on the smallest screen', async ({ shop, page }) => {
+test('the name and the buttons share a line on the smallest screen', async ({ shop, page }) => {
   await page.setViewportSize({ width: 320, height: 640 })
   await page.evaluate(() => document.fonts.ready)
   const name = await page.getByText('Orders for pickup').boundingBox()
+  const first = await shop.newChat.boundingBox()
   const button = await shop.inspectorToggle.boundingBox()
-  expect(button!.x).toBeGreaterThanOrEqual(name!.x + name!.width)
+  expect(first!.x).toBeGreaterThanOrEqual(name!.x + name!.width)
   expect(button!.x + button!.width).toBeLessThanOrEqual(320)
 })
 

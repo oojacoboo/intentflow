@@ -1,7 +1,11 @@
 import type { FlowSnapshot } from '@intentflow/core'
 import type { FlowClient, FlowClientState } from '@intentflow/core/runtime'
 
-/** The same client with every Flow inline. The page is as high as its content, so nothing has room to open over it */
+/**
+ * The same client with every Flow inline, in a conversation that is the host's
+ *
+ * The page is as high as its content, so nothing has room to open over it.
+ */
 export function createInlineClient(client: FlowClient): FlowClient {
   let source: FlowClientState | undefined
   let state: FlowClientState
@@ -27,5 +31,7 @@ export function createInlineClient(client: FlowClient): FlowClient {
     },
     invoke: (intentId, entities, options) =>
       client.invoke(intentId, entities, { ...options, displayMode: 'inline' }),
+    // A new chat is the host's to start, and the card belongs to the old one
+    clear: async () => {},
   }
 }

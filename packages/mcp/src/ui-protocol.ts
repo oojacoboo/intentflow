@@ -12,6 +12,9 @@ export const RUN_TOOL = 'flow_ui_run'
  */
 export const VIEW_META_KEY = 'ing.intentflow/view'
 
+/** Key of a tool result's `_meta` that holds the snapshot of its Flow, for the view and for programs */
+export const FLOW_META_KEY = 'ing.intentflow/flow'
+
 /** Key of `_meta` on an error: whether it is written for the model, so that the view does not show it to the user */
 export const FOR_MODEL_META_KEY = 'ing.intentflow/forModel'
 
@@ -21,7 +24,7 @@ export const SESSION_META_KEY = 'openai/session'
 const object = z.record(z.string(), z.unknown())
 
 /** The engine reads the machine, and drops a record that its Flow does not know */
-const recordSchema = z
+export const recordSchema = z
   .looseObject({
     instanceId: z.string(),
     intentId: z.string(),
@@ -43,6 +46,8 @@ export const viewMetaSchema = z.object({
   handles: z.record(z.string(), z.array(z.string())),
   /** The intentIds of Flows whose handlers change nothing */
   readOnly: z.array(z.string()),
+  /** Set when an event that can change something is for the user alone, because this host cannot ask them about it */
+  leavesLastStep: z.boolean().optional(),
   /** Name of the MCP server. Views of different servers can share an origin */
   server: z.string(),
   /** The Flow that this one takes the place of */
@@ -71,8 +76,14 @@ export const runRequestSchema = z.discriminatedUnion('type', [
     state: z.union([z.string(), object]),
     idempotencyKey: z.string(),
   }),
+  z.object({
+    type: z.literal('read'),
+    /** A Flow about such a record, which says who may read it */
+    intentId: z.string(),
+    id: z.string().min(1),
+  }),
 ])
 export type RunRequest = z.input<typeof runRequestSchema>
 
-/** What the view gets back as `structuredContent`. The result is null when a handler answered nothing */
+/** What the view gets back as `structuredContent`. The result is null when a handler answered nothing, and a record is its `value` */
 export type RunAnswer = { result: object | null } | { error: FlowErrorPayload }

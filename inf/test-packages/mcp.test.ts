@@ -43,6 +43,10 @@ async function connect(options: Partial<McpServerOptions> = {}) {
 
 const reading = { unmatched: [], confidence: 1 }
 
+/** The Flow of a result, as a program reads it */
+const snapshotOf = ({ _meta }: CallToolResult) =>
+  _meta?.['ing.intentflow/flow'] as { props: object; context: object }
+
 test('an MCP client lists the tools, opens a Flow and orders in one', async (context) => {
   const { client, keys, questions } = await connect()
   context.after(() => client.close())
@@ -56,7 +60,7 @@ test('an MCP client lists the tools, opens a Flow and orders in one', async (con
     arguments: { drink: 'mocha', ...reading },
   })
   assert.notEqual(opened.isError, true)
-  assert.deepEqual((opened.structuredContent as { props: object }).props, {
+  assert.deepEqual(snapshotOf(opened).props, {
     drink: 'mocha',
     price: 4.5,
   })
@@ -70,7 +74,7 @@ test('an MCP client lists the tools, opens a Flow and orders in one', async (con
       ...reading,
     },
   })
-  assert.deepEqual((ordered.structuredContent as { context: object }).context, {
+  assert.deepEqual(snapshotOf(ordered).context, {
     size: 'large',
     orderId: 'A7',
   })

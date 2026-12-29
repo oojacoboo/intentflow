@@ -228,7 +228,8 @@ It is a client of your API that runs on your side, and it keeps no Flow between 
 - Send `onError` of the client and of the endpoint to your error tracking.
 - With a model, go through [Who May Ask](#who-may-ask), [Cost](#cost) and [What Goes to the
   Provider](#what-goes-to-the-provider).
-- Clear the `storage` when somebody signs out. It holds what their Flows showed.
+- [Clear the client](../concepts/state-and-events.md#starting-over) when somebody signs out. Its `storage` holds what their
+  Flows showed.
 
 ## How the Website Is Deployed
 

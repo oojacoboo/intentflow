@@ -100,6 +100,7 @@ export function createTurn(changes: Partial<AgentTurn> = {}) {
   const turn: AgentTurn = {
     text: 'A large latte, please',
     messages: [],
+    conversation: 1,
     signal: new AbortController().signal,
     tools: ['order_place', 'send_event'].map(toolNamed),
     flows: [],

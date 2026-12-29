@@ -11,7 +11,13 @@ import {
 import { EXTENSION_ID, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/server'
 import { createMcpHandler } from '@modelcontextprotocol/server'
 import type { FlowMcpServerFactory } from './mcp-server.ts'
-import { RUN_TOOL, VIEW_META_KEY, type RunAnswer, type ViewMeta } from './ui-protocol.ts'
+import {
+  FLOW_META_KEY,
+  RUN_TOOL,
+  VIEW_META_KEY,
+  type RunAnswer,
+  type ViewMeta,
+} from './ui-protocol.ts'
 
 export interface ConnectOptions {
   /** Who the access token belongs to; read by `sessionFromToken` */
@@ -104,12 +110,22 @@ export function call(
   })
 }
 
-export function textOf({ content }: CallToolResult): string {
+export function textOf({ content }: Pick<CallToolResult, 'content'>): string {
   return content.map((block) => (block.type === 'text' ? block.text : '')).join('\n')
 }
 
-export function snapshotOf({ structuredContent }: CallToolResult): FlowSnapshot {
-  return structuredContent as unknown as FlowSnapshot
+export function snapshotOf({ _meta }: CallToolResult): FlowSnapshot {
+  return _meta?.[FLOW_META_KEY] as FlowSnapshot
+}
+
+/** The error of a result as the model reads it, in any host */
+export function errorOf(result: Pick<CallToolResult, 'content'>): {
+  code?: string
+  message?: string
+} {
+  const { message, code } =
+    /^\*\*(?<message>.*)\*\* \((?<code>[A-Z_]+)\)/.exec(textOf(result))?.groups ?? {}
+  return { code, message }
 }
 
 /** What the result gives the view and hides from the model */

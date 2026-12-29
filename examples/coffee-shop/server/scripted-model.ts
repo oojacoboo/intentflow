@@ -209,6 +209,13 @@ const script: [request: RegExp, answer: (turn: Turn) => Step][] = [
         : { text: 'There is a chai in it now.' }
     },
   ],
+  [
+    /cancel my order/i,
+    ({ results: [question] }) =>
+      question
+        ? { text: 'Please say yes in the window, and I will leave it to you.' }
+        : { calls: [{ tool: 'order_cancel', input: fits({}) }] },
+  ],
   [/large latte/i, orders([{ item: 'latte', size: 'large' }], 'Here is your latte.')],
   [/^a latte$/i, orders([{ item: 'latte' }], 'Here is your latte.')],
   // Long enough to do something else while it is written

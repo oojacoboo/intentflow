@@ -13,6 +13,7 @@ import { FlowError } from './errors.ts'
 import { findUnsafeValue } from './json.ts'
 import type { AnyEvent, FlowDefinition, FlowProps, FlowStateMeta } from './flow.ts'
 import type { DisplayMode, FlowSnapshot, FollowUp } from './protocol.ts'
+import { takesPayload } from './schema.ts'
 
 export { matchesState }
 export type { StateValue }
@@ -79,7 +80,7 @@ export function acceptedEvents(flow: FlowDefinition, state: MachineState): strin
   const snapshot = restoreSnapshot(flow, state.persisted)
   return Object.entries(flow.events)
     .filter(([type, payload]) =>
-      payload ? listensTo(snapshot, type) : accepts(snapshot, { type }),
+      takesPayload(payload) ? listensTo(snapshot, type) : accepts(snapshot, { type }),
     )
     .map(([type]) => type)
 }

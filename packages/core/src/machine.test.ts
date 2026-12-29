@@ -336,6 +336,16 @@ describe('acceptedEvents', () => {
     expect(acceptedEvents(orderFlow, unpaid)).not.toContain('CONFIRM')
   })
 
+  test('decides an event that has a title and no payload as exactly as one without either', () => {
+    const title = 'Place this order'
+    for (const CONFIRM of [z.object({}).meta({ title }), z.strictObject({}).meta({ title })]) {
+      const flow = { ...orderFlow, events: { ...orderFlow.events, CONFIRM } }
+      expect(acceptedEvents(flow, start())).toContain('CONFIRM')
+      const unpaid = startMachine(orderFlow, { ...latteOrder, paymentMethods: [] })
+      expect(acceptedEvents(flow, unpaid)).not.toContain('CONFIRM')
+    }
+  })
+
   test('leaves out internal events, which the machine itself would take', () => {
     const processing = advance(orderFlow, start(), { type: 'CONFIRM' })
     expect(canAccept(orderFlow, processing, { type: 'SUCCESS', orderId: 'forged' })).toBe(true)

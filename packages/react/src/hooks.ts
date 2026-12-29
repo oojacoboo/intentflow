@@ -31,7 +31,7 @@ import {
 } from './context.ts'
 
 export type IntentFlow = FlowClientState &
-  Pick<FlowClient, 'prompt' | 'stop' | 'invoke' | 'dismiss'>
+  Pick<FlowClient, 'prompt' | 'stop' | 'invoke' | 'dismiss' | 'clear'>
 
 /** The whole client: the transcript, the live Flows, and what the user can ask for */
 export function useIntentFlow(): IntentFlow {
@@ -44,6 +44,7 @@ export function useIntentFlow(): IntentFlow {
       stop: () => client.stop(),
       invoke: (intentId, entities, options) => client.invoke(intentId, entities, options),
       dismiss: (instanceId, reason) => client.dismiss(instanceId, reason),
+      clear: () => client.clear(),
     }),
     [client, state],
   )
@@ -68,7 +69,7 @@ export function useCollapsedFlows({
    *
    * Defaults to the client's own. The view in an MCP host needs it, because each call has a view of its own.
    */
-  feed?: readonly Pick<FlowSnapshot, 'instanceId' | 'intentId'>[]
+  feed?: readonly Pick<FlowSnapshot, 'instanceId' | 'intentId' | 'about'>[]
   /** What the user chose before, by instanceId, from wherever your chat keeps it. Read once */
   initial?: Readonly<Record<string, boolean>>
   /** After the user pressed a line. Keep it where your chat keeps its things */

@@ -3,7 +3,7 @@ import { formatMoney } from '../../shop/money.ts'
 import { totalOf } from '../../shop/order.ts'
 import type { CancelOrderFlow } from '../order/cancel/definition.ts'
 import type { PlaceOrderFlow } from '../order/place/definition.ts'
-import { lineText, refundText } from './format.ts'
+import { lineText, placedTitle, refundText } from './format.ts'
 
 export interface FlowSummary {
   title: string
@@ -17,7 +17,11 @@ export interface FlowSummary {
 export function summaryOf({ intentId, title, props, context, state }: FlowSnapshot): FlowSummary {
   switch (intentId) {
     case 'order.place':
-      return summaryOfOrder(context as unknown as FlowContext<PlaceOrderFlow>, state)
+      return summaryOfOrder(
+        props as FlowProps<PlaceOrderFlow>,
+        context as unknown as FlowContext<PlaceOrderFlow>,
+        state,
+      )
     case 'order.cancel':
       return summaryOfCancellation(
         props as FlowProps<CancelOrderFlow>,
@@ -30,13 +34,15 @@ export function summaryOf({ intentId, title, props, context, state }: FlowSnapsh
 }
 
 function summaryOfOrder(
+  { order }: FlowProps<PlaceOrderFlow>,
   { lines, receipt }: FlowContext<PlaceOrderFlow>,
   state: FlowSnapshot['state'],
 ): FlowSummary {
   if (receipt) {
     return {
-      title: `Order ${receipt.orderId} Was Placed`,
-      line: orderText(receipt.lines, receipt.total),
+      title: placedTitle(receipt.orderId, order),
+      line:
+        order?.status === 'cancelled' ? refundText(order) : orderText(receipt.lines, receipt.total),
     }
   }
   const title = 'Your Order'

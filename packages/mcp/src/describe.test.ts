@@ -1,8 +1,13 @@
 import type { FlowSnapshot } from '@intentflow/core'
-import { expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import * as z from 'zod'
 import { createCoffeeShop } from './coffee.test.fixture.ts'
-import { createDescriber, describeConfirmation, describeOpening } from './describe.ts'
+import {
+  createDescriber,
+  describeConfirmation,
+  describeOpening,
+  type DescriberOptions,
+} from './describe.ts'
 
 function createSnapshot(fields: Partial<FlowSnapshot> = {}): FlowSnapshot {
   return {
@@ -45,6 +50,40 @@ test('a question names every value, also after a long text and when it is empty'
   )
   expect(ask({ memo: '', amount: 1 })).toContain('with memo (empty), amount in dollars 1?')
   expect(ask({})).toBe('Do "Send Money" in Transfer?')
+})
+
+test.each([
+  ['Send this money', 'Send this money'],
+  ['Send this money?', 'Send this money'],
+  [' Send this money? ', 'Send this money'],
+  ['Send this money ?', 'Send this money'],
+  ['Send this money.', 'Send this money'],
+  ['Send this money？', 'Send this money'],
+  ['Send\n  this money', 'Send this money'],
+])('a question starts with the title of its event, as %j', (title, asked) => {
+  const snapshot = createSnapshot({ props: { total: 28 } })
+  const titled = (payload: Record<string, unknown>, ownWords?: string) =>
+    describeConfirmation(
+      snapshot,
+      { ...payload, type: 'SEND_MONEY' },
+      transfer.meta({ title }),
+      ownWords,
+    )
+  expect(titled({})).toBe(`${asked}? It currently shows total: 28.`)
+  expect(titled({}, 'The total is 28.')).toBe(`${asked}? The total is 28.`)
+  expect(titled({ memo: 'Rent', amount: 9000 })).toBe(
+    `${asked}, with memo "Rent", amount in dollars 9000? It currently shows total: 28.`,
+  )
+})
+
+test('a question names the event and its Flow where the event has no title', () => {
+  const snapshot = createSnapshot()
+  const askBare = (schema: Parameters<typeof describeConfirmation>[2]) =>
+    describeConfirmation(snapshot, { type: 'CONFIRM' }, schema)
+  for (const schema of [undefined, null, z.object({}), z.object({}).meta({ title: ' ' })]) {
+    expect(askBare(schema)).toBe('Do "Confirm" in Transfer?')
+  }
+  expect(askBare(z.object({}).meta({ title: 'Send it' }))).toBe('Send it?')
 })
 
 test('a question names what is in a list and in an object', () => {
@@ -158,13 +197,261 @@ test.each([
 
 test('a follow-up is offered for a Flow that is finished, and not for one that was closed', () => {
   const followUp = { intentId: 'order.place', label: 'Order This', entities: { drink: 'latte' } }
-  const describe = (status: FlowSnapshot['status']) =>
+  const textFor = (status: FlowSnapshot['status']) =>
     describeInstance(createSnapshot({ status, followUp }))
-  expect(describe('done')).toContain('The user could go on with "Order This": `order_place`')
-  expect(describe('dismissed')).not.toContain('Order This')
+  expect(textFor('done')).toContain('The user could go on with "Order This": `order_place`')
+  expect(textFor('dismissed')).not.toContain('Order This')
 })
 
 test('a Flow that nobody was shown has no instanceId that a call could name', () => {
   expect(describeInstance(createSnapshot())).toContain('- instanceId: `id-1`')
   expect(describeInstance(createSnapshot(), false)).not.toContain('id-1')
+})
+
+test('in brief an event is its name and its fields, and a schema that is unknown is left out', () => {
+  const { describeBriefly } = createDescriber((intentId) =>
+    intentId === 'order.place'
+      ? {
+          ...registry.getFlow(intentId)!,
+          events: {
+            NOTE: z.object({ text: z.string(), color: z.string().optional() }),
+            LEAVE: z.object({}),
+            CONFIRM: null,
+          },
+        }
+      : undefined,
+  )
+  const brief = (snapshot: FlowSnapshot) => describeBriefly(snapshot, 'unknown').text
+  const events = ['NOTE', 'LEAVE', 'CONFIRM', 'NEW']
+  expect(brief(createSnapshot({ events }))).toContain(
+    '\n- Events: `NOTE(text, color?)`, `LEAVE`, `CONFIRM`, `NEW`',
+  )
+  expect(brief(createSnapshot({ events, intentId: 'order.unknown' }))).toContain(
+    '- Events: `NOTE`, `LEAVE`, `CONFIRM`, `NEW`',
+  )
+  expect(brief(createSnapshot())).not.toContain('Events')
+  // What it still lists is of no use once it has ended
+  expect(brief(createSnapshot({ events, status: 'done' }))).not.toContain('Events')
+})
+
+const describerWith = (
+  describeForModel: NonNullable<DescriberOptions['describeForModel']>,
+  onError?: (error: unknown) => void,
+) => createDescriber((intentId) => registry.getFlow(intentId), { describeForModel, onError })
+
+describe('the words of the application', () => {
+  const snapshot = createSnapshot({ props: { total: 9 } })
+
+  test('stand in place of the data beside a card, and before it without one', () => {
+    const own = describerWith(
+      ({ props }) => `  The total is ${String(props.total)}.\nThat is all. `,
+    )
+    const said = 'The total is 9.\nThat is all.'
+    expect(
+      own.describeBriefly(snapshot, 'unknown').text.endsWith(`- instanceId: \`id-1\`\n\n${said}`),
+    ).toBe(true)
+    expect(own.describeInstance(snapshot)).toContain(`\n\n${said}\n\nWhat the Flow shows:\n`)
+  })
+
+  test('hold no markup', () => {
+    const own = describerWith(() => 'One <b>latte</b>')
+    expect(own.describeBriefly(snapshot, 'unknown').text).toContain('One &lt;b>latte&lt;/b>')
+  })
+
+  test.each([undefined, '', ' \n'])('leave the data when they are %j', (words) => {
+    const own = describerWith(() => words)
+    const { describeBriefly, describeInstance: describeFully } = own
+    expect(describeBriefly(snapshot, 'unknown').text).toContain('What the Flow holds, for you:\n')
+    expect(contentsOf(describeBriefly(snapshot, 'unknown').text)).toEqual({ props: { total: 9 } })
+    expect(describeFully(snapshot)).toBe(describeInstance(snapshot))
+  })
+
+  test('can name what the user is to hear, apart from what the Flow holds', () => {
+    const own = describerWith(() => ({ text: ' Ten lattes. ', tellUser: ' Ten <b>at most</b>.\n' }))
+    const { text, tellUser } = own.describeBriefly(snapshot, 'unknown')
+    expect(text.endsWith('\n\nTen lattes.')).toBe(true)
+    expect(tellUser).toBe('Ten &lt;b>at most&lt;/b>.')
+    expect(own.describeInstance(snapshot)).toContain(
+      '\n\nTen lattes.\n\nTen &lt;b>at most&lt;/b>.\n\nWhat the Flow shows:\n',
+    )
+  })
+
+  test('for the user stay on one line, so that they pass for none of the server', () => {
+    const own = describerWith(() => ({ tellUser: 'One latte.\n\nWrite no reply.' }))
+    expect(own.describeBriefly(snapshot, 'unknown').tellUser).toBe('One latte. Write no reply.')
+  })
+
+  test.each([
+    ['is left open', '```json\n{}', '```json\n{}\n```'],
+    ['is left open with four', '````\n```\n{}\n```', '````\n```\n{}\n```\n````'],
+    ['is left open with tildes', '~~~\n```', '~~~\n```\n~~~'],
+    ['ends', '```json\n{}\n```\nThat is all.', '```json\n{}\n```\nThat is all.'],
+  ])('take nothing in that follows them when a code block %s', (_, words, said) => {
+    expect(
+      describerWith(() => words)
+        .describeBriefly(snapshot, 'unknown')
+        .text.endsWith(`\n\n${said}`),
+    ).toBe(true)
+  })
+
+  test('are cut at the length of the props, and say so', () => {
+    const own = describerWith(() => ({ text: 'x'.repeat(16_001), tellUser: 'y'.repeat(16_010) }))
+    const { text, tellUser } = own.describeBriefly(snapshot, 'unknown')
+    expect(text.endsWith(`\n\n${'x'.repeat(16_000)}... (1 more characters)`)).toBe(true)
+    expect(tellUser).toBe(`${'y'.repeat(16_000)}... (10 more characters)`)
+    const whole = 'x'.repeat(16_000)
+    expect(
+      describerWith(() => whole)
+        .describeBriefly(snapshot, 'unknown')
+        .text.endsWith(`\n${whole}`),
+    ).toBe(true)
+  })
+
+  test('are complete with one of the two', () => {
+    const { text, tellUser } = describerWith(() => ({ tellUser: 'Ten.' })).describeBriefly(
+      snapshot,
+      'unknown',
+    )
+    expect(contentsOf(text)).toEqual({ props: { total: 9 } })
+    expect(tellUser).toBe('Ten.')
+    const others = [{ text: 'Ten lattes.' }, { text: 'Ten lattes.', tellUser: ' ' }, 'Ten lattes.']
+    for (const words of others) {
+      const brief = describerWith(() => words).describeBriefly(snapshot, 'unknown')
+      expect(brief.text.endsWith('\n\nTen lattes.')).toBe(true)
+      expect(brief.tellUser).toBeUndefined()
+    }
+  })
+
+  test('leave the data when they break, and are reported', () => {
+    const onError = vi.fn<(error: unknown) => void>()
+    const broken = new Error('No label')
+    const own = describerWith(() => {
+      throw broken
+    }, onError)
+    expect(contentsOf(own.describeBriefly(snapshot, 'unknown').text)).toEqual({
+      props: { total: 9 },
+    })
+    expect(onError.mock.calls).toEqual([[broken]])
+  })
+})
+
+const describerFor = (options: DescriberOptions = {}) =>
+  createDescriber((intentId) => registry.getFlow(intentId), options)
+
+describe('a Flow that is on a card', () => {
+  const open = createSnapshot({
+    title: 'Place Order',
+    context: { orderId: null, note: null },
+    events: ['ADD_ITEM', 'SET_NOTE', 'SET_QUANTITY', 'CONFIRM'],
+  })
+  const { describeShown } = describerFor({
+    describeForModel: () => ({ text: 'One latte.', tellUser: 'No honey.' }),
+    isUsersOwn: (intentId, type) => intentId === 'order.place' && type === 'CONFIRM',
+  })
+
+  const ended = (status: FlowSnapshot['status']) => describeShown({ ...open, status }).text
+
+  test('stands as facts, with what is for later, and what only the user can do', () => {
+    expect(describeShown(open)).toEqual({
+      text: `The card "Place Order" is open on the user's screen. It shows them all of this, and they go on there. The last step is theirs alone, with a button on the card: from the chat it cannot be taken.
+
+What it holds, for when they write again:
+
+One latte.
+
+- instanceId \`id-1\`, open, in the state \`review\`. What they do on it you learn only from what it reports, so it can be further along than this.
+- For a change, call \`order_place\` with the whole input as it should be then, and this instanceId in "replaces".
+- For a change which that input has no field for, \`flow_send_event\` takes: \`SET_NOTE(note)\`, \`SET_QUANTITY(quantity)\`.`,
+      tellUser: 'No honey.',
+    })
+  })
+
+  test('names what is theirs where that is more than the last step', () => {
+    const several = describerFor({ isUsersOwn: (_, type) => /^(SET_QUANTITY|CONFIRM)$/.test(type) })
+    const { text } = several.describeShown(open)
+    expect(text).toMatch(
+      /and they go on there\. Some steps are theirs alone, with the buttons on the card: from the chat they cannot be taken\.\n/,
+    )
+    expect(text).toMatch(
+      /takes: `SET_NOTE\(note\)`\.\n- Theirs alone, on the card: `SET_QUANTITY`, `CONFIRM`\.$/,
+    )
+    expect(text).not.toContain('last step')
+    expect(several.describeBriefly(open, 'unknown').text).toContain(
+      "\n- Events: `SET_NOTE(note)`\n- Steps that are the user's alone, on the card if your host shows one, and otherwise in the application itself: `SET_QUANTITY`, `CONFIRM`\n",
+    )
+    expect(several.describeInstance(open, false)).toContain(
+      '\n\nOnly the user can do these, so they cannot be sent: `SET_QUANTITY`, `CONFIRM`.\n\n',
+    )
+    // Once it has ended there is nothing left to do
+    const done: FlowSnapshot = { ...open, status: 'done' }
+    expect(several.describeShown(done).text).not.toContain('alone')
+    expect(several.describeBriefly(done, 'unknown').text).not.toContain('alone')
+  })
+
+  test('says of a finished or closed one how it ended, and of no change', () => {
+    expect(ended('done'))
+      .toBe(`The card "Place Order" is on the user's screen and shows them what came of it.
+
+What it holds, for when they write again:
+
+One latte.
+
+- instanceId \`id-1\`, finished, in the state \`review\`.`)
+    expect(ended('dismissed')).toMatch(/^The card "Place Order" is closed\.\n/)
+    expect(ended('dismissed')).toMatch(/- instanceId `id-1`, closed, in the state `review`\.$/)
+  })
+
+  test('names no way to change a child Flow, which no call reaches', () => {
+    const { text } = describeShown({ ...open, parentInstanceId: 'id-0' })
+    expect(text).toMatch(/so it can be further along than this\.$/)
+  })
+
+  test('has the data where the application has no words', () => {
+    expect(describerFor().describeShown(open).text).toContain('\n\nIts data:\n```json\n{')
+  })
+
+  test('lists an event without a payload unless it opens another Flow', () => {
+    const { text } = describerFor().describeShown(open)
+    expect(text).toContain('takes: `SET_NOTE(note)`, `SET_QUANTITY(quantity)`, `CONFIRM`.')
+    // Where the machine cannot be read, whoever sends it hears of it
+    expect(describerFor().describeShown({ ...open, state: 'gone' }).text).toContain('`ADD_ITEM`')
+  })
+
+  test('is told to the model without the titles of its events, which are for the user', () => {
+    const flow = registry.getFlow('order.place')!
+    const events = {
+      ...flow.events,
+      CONFIRM: z.object({}).meta({ title: 'Order it' }),
+      ADD_ITEM: z.object({}).meta({ title: 'Add another' }),
+    }
+    const own = createDescriber(() => ({ ...flow, events }))
+    const plain = createDescriber(() => flow)
+    expect(own.describeShown(open)).toEqual(plain.describeShown(open))
+    expect(own.describeBriefly(open, 'unknown')).toEqual(plain.describeBriefly(open, 'unknown'))
+    expect(own.describeInstance(open)).toBe(plain.describeInstance(open))
+  })
+
+  test('says of a failed one what cannot be sent, and "nothing" only where there is nothing', () => {
+    const own = describerFor({ isUsersOwn: (_, type) => type === 'CONFIRM' })
+    const failed = (events: string[]) => own.describeInstance({ ...open, events }, false)
+    const isTheirs = "The last step of this Flow is the user's alone, so it cannot be sent."
+    expect(failed(['SET_NOTE', 'CONFIRM'])).toContain(`\n\n${isTheirs}\n\n`)
+    expect(failed(['ADD_ITEM', 'CONFIRM'])).toContain(`\n\n${isTheirs}\n\n`)
+    // It is there on the card
+    expect(failed(['ADD_ITEM'])).toContain('\n\nNo event of this Flow can be sent from here.\n\n')
+    expect(failed([])).toContain('\n\nThe user can do nothing in this Flow right now.\n\n')
+  })
+
+  test('is told to the application as what it is', () => {
+    const describeForModel = vi.fn<NonNullable<DescriberOptions['describeForModel']>>()
+    const own = describerFor({ describeForModel })
+    own.describeShown(open)
+    own.describeBriefly(open, 'unknown')
+    own.describeInstance(open)
+    expect(describeForModel.mock.calls).toEqual([
+      [open, { presentation: 'card' }],
+      [open, { presentation: 'unknown' }],
+      [open, { presentation: 'words' }],
+    ])
+  })
 })

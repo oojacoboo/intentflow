@@ -13,6 +13,7 @@ import { paymentMethodSchema } from '../../../shop/customer.ts'
 import {
   addLine,
   addToOrder,
+  atLimitNotice,
   draftLineSchema,
   itemChoiceSchema,
   MAXIMUM_QUANTITY,
@@ -32,6 +33,8 @@ const props = z.object({
   /** The one that is chosen when the order opens; the first without it */
   paymentMethodId: z.string().optional(),
   pickupPlace: z.string(),
+  /** The order as the shop has it, once it has been placed */
+  order: orderSchema.optional(),
 })
 
 const requestedLines = z
@@ -66,7 +69,7 @@ const events = {
   REMOVE_EXTRA: z.object(extraReference).describe('Takes an extra out of a drink of the order'),
   SELECT_PAYMENT: z.object({ id: z.string() }),
   ADD_ITEM: null,
-  CONFIRM: null,
+  CONFIRM: z.object({}).meta({ title: 'Place this order' }),
   RETRY: null,
 }
 
@@ -108,6 +111,8 @@ interface Context {
   receipt: z.infer<typeof receiptSchema> | null
 }
 
+export const unknownPaymentNotice = 'We could not find that way to pay, so we chose your first one.'
+
 /** Puts an order together, pays for it and hands it to the shop */
 export const placeOrderFlow = defineFlow({
   intentId: 'order.place',
@@ -118,16 +123,17 @@ export const placeOrderFlow = defineFlow({
   },
   entities: z.object({
     lines: requestedLines.optional(),
-    paymentMethodId: z.string().optional().meta({
+    paymentMethod: z.string().optional().meta({
       title: 'How to Pay',
       description:
-        "How to pay: the id of one of the customer's payment methods, as an open order shows it. Leave it out unless they chose one",
+        'How to pay: one of the customer\'s saved payment methods, in their own words for it, such as "gift card" or "Visa", or by its id as an open order shows it. When they have none like it, the order says so. Leave it out unless they named one',
     }),
   }),
   schema: props,
   events,
   internalEvents,
   permissions: { auth: 'authenticated' },
+  about: { record: 'order', id: ({ context }) => context.receipt?.orderId },
   machine: setup({
     types: {} as {
       input: z.infer<typeof props>
@@ -158,61 +164,61 @@ export const placeOrderFlow = defineFlow({
           CHANGE_SIZE: {
             guard: ({ context, event }) =>
               lineOf(context.lines, event)?.sizes.some(({ size }) => size === event.size) ?? false,
-            actions: assign({
-              notice: null,
-              lines: ({ context: { lines }, event }) =>
-                changeLine(lines, event, { size: event.size }),
-            }),
+            actions: assign(({ context, event }) =>
+              withLines(context, changeLine(context.lines, event, { size: event.size })),
+            ),
           },
           CHANGE_QUANTITY: {
             guard: ({ context, event }) => lineOf(context.lines, event) !== undefined,
-            actions: assign({
-              notice: null,
-              lines: ({ context: { lines }, event }) =>
-                changeLine(lines, event, { quantity: event.quantity }),
-            }),
+            actions: assign(({ context, event }) =>
+              withLines(context, changeLine(context.lines, event, { quantity: event.quantity })),
+            ),
           },
           REMOVE_ITEM: {
             guard: ({ context, event }) => lineOf(context.lines, event) !== undefined,
-            actions: assign({
-              notice: null,
-              lines: ({ context: { lines }, event }) => {
-                const removed = lineOf(lines, event)
-                return lines.filter((other) => other !== removed)
-              },
+            actions: assign(({ context, event }) => {
+              const removed = lineOf(context.lines, event)
+              return withLines(
+                context,
+                context.lines.filter((other) => other !== removed),
+              )
             }),
           },
           ADD_TO_ORDER: {
-            actions: assign(({ context, event }) => addToOrder(context.lines, event.lines)),
+            actions: assign(({ context, event }) => {
+              const { lines, notice } = addToOrder(context.lines, event.lines)
+              return withLines(context, lines, notice)
+            }),
           },
           ADD_EXTRA: {
             guard: ({ context, event }) => drinkOf(context.lines, event) !== undefined,
-            actions: assign({
-              notice: null,
-              lines: ({ context: { lines }, event }) => {
-                const drink = drinkOf(lines, event)
-                return withExtras(lines, drink, [...extrasOf(drink), event.extra])
-              },
+            actions: assign(({ context, event }) => {
+              const drink = drinkOf(context.lines, event)
+              const extras = [...extrasOf(drink), event.extra]
+              return withLines(context, withExtras(context.lines, drink, extras))
             }),
           },
           REMOVE_EXTRA: {
             guard: ({ context, event }) => drinkOf(context.lines, event) !== undefined,
-            actions: assign({
-              notice: null,
-              lines: ({ context: { lines }, event }) => {
-                const drink = drinkOf(lines, event)
-                const extras = extrasOf(drink).filter((extra) => extra !== event.extra)
-                return withExtras(lines, drink, extras)
-              },
+            actions: assign(({ context, event }) => {
+              const drink = drinkOf(context.lines, event)
+              const extras = extrasOf(drink).filter((extra) => extra !== event.extra)
+              return withLines(context, withExtras(context.lines, drink, extras))
             }),
           },
           SELECT_PAYMENT: {
             guard: 'isOffered',
-            actions: assign({ notice: null, paymentMethodId: ({ event }) => event.id }),
+            actions: assign({
+              notice: ({ context }) => stillToKnow(context.notice, atLimitNotice),
+              paymentMethodId: ({ event }) => event.id,
+            }),
           },
           ADD_ITEM: 'choosingItem',
           ITEM_ADDED: {
-            actions: assign(({ context, event }) => addLine(context.lines, event.line)),
+            actions: assign(({ context, event }) => {
+              const { lines, notice } = addLine(context.lines, event.line)
+              return withLines(context, lines, notice)
+            }),
           },
           CONFIRM: {
             target: 'processing',
@@ -231,7 +237,9 @@ export const placeOrderFlow = defineFlow({
           SUCCESS: {
             target: 'confirmed',
             actions: assign({
-              notice: null,
+              // The receipt does not show it, but whoever placed the order in words has not read it yet
+              notice: ({ context }) =>
+                stillToKnow(context.notice, atLimitNotice, unknownPaymentNotice),
               receipt: ({ event: { type: _type, ...receipt } }) => receipt,
             }),
           },
@@ -277,6 +285,27 @@ export const placeOrderFlow = defineFlow({
 })
 
 export type PlaceOrderFlow = typeof placeOrderFlow
+
+/** Those of the notices that something which has just changed did not settle */
+const stillToKnow = (notice: string | null, ...unsettled: string[]): string | null =>
+  unsettled.filter((each) => notice?.includes(each)).join(' ') || null
+
+/** The order with other lines, and with what the customer should still know about it */
+function withLines(
+  { notice }: Pick<Context, 'notice'>,
+  lines: DraftLine[],
+  added: string | null = null,
+): Pick<Context, 'lines' | 'notice'> {
+  const isAtLimit = lines.some(({ quantity }) => quantity === MAXIMUM_QUANTITY)
+  return {
+    lines,
+    notice: stillToKnow(
+      [notice, added].filter(Boolean).join(' '),
+      ...(isAtLimit ? [atLimitNotice] : []),
+      unknownPaymentNotice,
+    ),
+  }
+}
 
 interface LineReference {
   item?: ItemId

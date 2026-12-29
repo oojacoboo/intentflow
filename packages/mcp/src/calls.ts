@@ -8,7 +8,6 @@ import {
   type Session,
 } from '@intentflow/core'
 import {
-  eventLabel,
   leftOver,
   openingHasConsequences,
   takeReading,
@@ -23,10 +22,11 @@ import type {
   ServerContext,
 } from '@modelcontextprotocol/server'
 import * as z from 'zod'
+import { checkFirst, newsOf, notSeen, unsure, type News } from './advice.ts'
 import type { Confirmation, ConfirmationAnswer } from './confirmation.ts'
-import { describeConfirmation, describeOpening, paragraphs } from './describe.ts'
-import { canShowViews, type HostCapabilities } from './host.ts'
-import { doesNotFit, isFault, Refusal } from './refusal.ts'
+import { describeConfirmation, describeOpening } from './describe.ts'
+import type { Audience, HostCapabilities } from './host.ts'
+import { checkCall, doesNotFit, isFault, RefusalForUser } from './refusal.ts'
 import {
   createReplay,
   instanceIdOf,
@@ -44,10 +44,10 @@ export const SEND_EVENT_TOOL = 'flow_send_event'
 
 export type ToolResult = CallToolResult | InputRequiredResult
 
-export interface CallsOptions extends Pick<
-  FlowEngineOptions,
-  'minimumConfidence' | 'whenUnmatched' | 'onDecision' | 'handlerTimeoutMs'
-> {
+export interface CallsOptions
+  extends Audience, Pick<FlowEngineOptions, 'whenUnmatched' | 'onDecision' | 'handlerTimeoutMs'> {
+  /** Of the server. An intent can have its own */
+  minimumConfidence: number
   /** Name of the MCP server */
   name: string
   /** The Flows, with the application's API as this caller */
@@ -58,7 +58,6 @@ export interface CallsOptions extends Pick<
   signer: Signer
   confirmation: Confirmation
   results: Results
-  hasView: boolean
   confirm: 'user' | 'trust-host'
   describeFlow?: (snapshot: FlowSnapshot) => string | undefined
   isReadOnly: (intentId: string) => boolean
@@ -77,7 +76,7 @@ function eventCallSchema(tools: readonly string[]) {
     events: z
       .array(
         z.object({
-          event: z.string().min(1).describe('One of the events the Flow lists, such as "CONFIRM"'),
+          event: z.string().min(1).describe('One of the events the Flow lists'),
           payload: z
             .record(z.string(), z.unknown())
             .optional()
@@ -97,8 +96,10 @@ export const eventCallInputSchema = (tools: readonly string[]): JsonObjectSchema
 export function createCalls(options: CallsOptions) {
   const { registry, session, capabilities, context, signer, confirmation, results, isReadOnly } =
     options
+  const { presentation, leavesLastStep } = options
   const asker = { session, capabilities, context }
-  const showsViews = options.hasView && canShowViews(capabilities)
+  /** Whether the user may see one */
+  const hasCard = presentation !== 'words'
   const reported = new WeakSet<FlowError>()
 
   /** The engine reports a fault and throws it too, and the application is to hear of it once */
@@ -160,6 +161,7 @@ export function createCalls(options: CallsOptions) {
         ]),
       ),
       readOnly: intentIds.filter(isReadOnly),
+      ...(leavesLastStep && { leavesLastStep }),
       server: options.name,
       ...(replaces !== undefined && { replaces }),
       ...(typeof conversation === 'string' && { session: conversation }),
@@ -171,12 +173,12 @@ export function createCalls(options: CallsOptions) {
     snapshot: FlowSnapshot,
     replay: Replay,
     replaces: string | undefined,
-    advice: (string | undefined)[],
+    news: (News | undefined)[],
     unanswered?: Unanswered,
   ): Promise<CallToolResult> {
     return results.ofFlow(snapshot, replay.getSnapshots(), {
-      advice: paragraphs(advice),
-      ...(showsViews && { view: await viewOf(replay, replaces, unanswered) }),
+      news: news.filter((each) => each !== undefined),
+      ...(hasCard && { view: await viewOf(replay, replaces, unanswered) }),
     })
   }
 
@@ -191,21 +193,29 @@ export function createCalls(options: CallsOptions) {
     replaces: string | undefined,
     reading: Reading,
     step: () => Promise<FlowSnapshot>,
+    isConfirmed: boolean,
   ): Promise<CallToolResult> {
     const outcome = await step().catch(toError)
     const unanswered = replay.findUnanswered()
     if (!unanswered) {
       if (outcome instanceof FlowError) throw outcome
-      return ofOpened(outcome, replay, replaces, [afterOpening, leftOver(reading)])
+      return ofOpened(outcome, replay, replaces, ofReading(reading, isConfirmed))
     }
     const snapshot = replay.getSnapshot()
-    if (showsViews && snapshot) {
-      const advice = [notSeen, inCard, leftOver(reading)]
-      return ofOpened(snapshot, replay, replaces, advice, unanswered)
+    if (hasCard && snapshot) {
+      const news = [newsOf.unanswered, ...ofReading(reading, isConfirmed)]
+      return ofOpened(snapshot, replay, replaces, news, unanswered)
     }
     const code = outcome instanceof FlowError ? outcome.code : 'MUTATION_FAILED'
-    const refusal = new Refusal(code, `${notSeen} ${checkFirst}`)
+    const refusal = new RefusalForUser(code, `${notSeen} ${checkFirst}`)
     return results.ofFailure(refusal, { snapshots: replay.getSnapshots() })
+  }
+
+  /** What the user is to hear of how well the call fits. A yes to a question settles what it was about */
+  function ofReading(reading: Reading, isConfirmed = false): (string | undefined)[] {
+    const { confidence = 1 } = reading
+    const isUnsure = !isConfirmed && confidence < options.minimumConfidence
+    return [leftOver(reading), hasCard && isUnsure ? unsure : undefined]
   }
 
   /** The Flow before its last event, for the user to do that in the card. Refused where nobody would see one */
@@ -215,15 +225,13 @@ export function createCalls(options: CallsOptions) {
     reading: Reading,
   ): Promise<CallToolResult> {
     const snapshot = replay.getSnapshot()
-    if (!showsViews || !snapshot) throw new Refusal('PERMISSION_DENIED', cannotAsk)
-    return ofOpened(snapshot, replay, replaces, [lastStepIsTheirs, leftOver(reading)])
+    if (!hasCard || !snapshot) throw new RefusalForUser('PERMISSION_DENIED', cannotAsk)
+    return ofOpened(snapshot, replay, replaces, [newsOf.lastStep, ...ofReading(reading)])
   }
 
   async function readAnswer(call: unknown): Promise<ConfirmationAnswer | undefined> {
     return options.confirm === 'user' ? confirmation.readAnswer(call, asker) : undefined
   }
-
-  const afterOpening = showsViews ? shownToUser : notShownToUser
 
   return {
     /** Opens a Flow */
@@ -231,8 +239,8 @@ export function createCalls(options: CallsOptions) {
       const flow = registry.getFlow(intentId)!
       const tool = toolName(intentId)
       try {
-        const { input: rest, replaces } = takeReplaces(given)
-        const { input, reading } = takeReading(rest)
+        const { input: rest, replaces } = checkCall(() => takeReplaces(given))
+        const { input, reading } = checkCall(() => takeReading(rest))
         const call = { tool, given }
         const asked = await readAnswer(call)
         const replay = start(flow, await idOf(flow, asked, { replaces, input, events: [] }))
@@ -251,10 +259,16 @@ export function createCalls(options: CallsOptions) {
           if (result) return result
           throw notOpened('unavailable')
         }
-        return await ofLastStep(replay, replaces, reading, () => replay.open(input, reading))
+        return await ofLastStep(
+          replay,
+          replaces,
+          reading,
+          () => replay.open(input, reading),
+          !!asked,
+        )
       } catch (thrown) {
         const error = toError(thrown)
-        return results.ofFailure(error, { advice: howToAsk(error, tool) })
+        return results.ofFailure(error, { tool })
       }
     },
 
@@ -262,8 +276,8 @@ export function createCalls(options: CallsOptions) {
     async sendEvent(given: Record<string, unknown>): Promise<ToolResult> {
       let replay: Replay | undefined
       try {
-        const { input: rest, replaces } = takeReplaces(given)
-        const { input: said, reading } = takeReading(rest)
+        const { input: rest, replaces } = checkCall(() => takeReplaces(given))
+        const { input: said, reading } = checkCall(() => takeReading(rest))
         const tools = registry.toToolDefinitions({ session }).map(({ name }) => name)
         const { data, error: misfit } = eventCallSchema(tools).safeParse(said)
         if (!data) throw doesNotFit('INVALID_PAYLOAD', misfit)
@@ -272,8 +286,8 @@ export function createCalls(options: CallsOptions) {
 
         const call = { tool: SEND_EVENT_TOOL, given }
         const asked = await readAnswer(call)
-        if (asked?.reply === 'no') throw notConfirmed(events.at(-1)!.event)
-        if (asked?.reply === 'none') throw new Refusal('PERMISSION_DENIED', unanswered)
+        if (asked?.reply === 'no') throw new RefusalForUser('PERMISSION_DENIED', notConfirmed)
+        if (asked?.reply === 'none') throw new RefusalForUser('PERMISSION_DENIED', unanswered)
 
         replay = start(flow, await idOf(flow, asked, { replaces, input, events }))
         const { event, needsYes } = await replay.build(input, events, reading)
@@ -293,15 +307,15 @@ export function createCalls(options: CallsOptions) {
           }
         }
         const last = replay
-        return await ofLastStep(last, replaces, reading, () => last.finish(event, reading))
+        return await ofLastStep(last, replaces, reading, () => last.finish(event, reading), !!asked)
       } catch (thrown) {
         const error = toError(thrown)
-        const advice = howToAsk(error, SEND_EVENT_TOOL)
-        return results.ofFailure(error, { snapshots: replay?.getSnapshots(), advice })
+        const snapshots = replay?.getSnapshots()
+        return results.ofFailure(error, { snapshots, tool: SEND_EVENT_TOOL })
       }
     },
 
-    /** Runs a hydrator or a handler for a view, and always answers in the same form */
+    /** Runs a hydrator, a handler or a reader for a view, and always answers in the same form */
     async run({ viewToken, ...given }: Record<string, unknown>): Promise<CallToolResult> {
       try {
         await assertIsView(viewToken)
@@ -328,46 +342,30 @@ export function createCalls(options: CallsOptions) {
   /** A host that shows no views has nobody who could hold a token, and may show this tool to its model */
   async function assertIsView(token: unknown): Promise<void> {
     const claims =
-      typeof token === 'string' && canShowViews(capabilities)
+      typeof token === 'string' && hasCard
         ? ((await signer.open('view', token)) as { userId?: string | null } | undefined)
         : undefined
     if (claims && claims.userId === (session.userId ?? null)) return
+    // The user reads it on what they opened before a restart, and does not know that as a card
     throw new FlowError(
       'PERMISSION_DENIED',
-      'This can only be done from an open card. If you see one, ask for it again in the chat.',
+      'This can no longer be used. Ask for it again in the chat.',
     )
   }
 }
 
-const shownToUser =
-  'If your host shows Flows, the user sees this one and acts on it there. You learn of that only from what the screen reports. Otherwise tell the user what it shows and what they can do.'
-const notShownToUser = `The user does not see this. Tell them what it shows and what they can do, and send what they choose with \`${SEND_EVENT_TOOL}\`.`
-
-const lastStepIsTheirs =
-  'Only the user can do this last step. If your host shows Flows, it is shown to them with everything before it done, and they press the button there. Otherwise tell them to do it in the application itself. Do not send it again.'
 const cannotAsk =
   'Only the user can do this, and this host cannot ask them to confirm it. Tell them to do it in the application itself.'
+
 const unanswered =
   'Only the user can do this, and the question to them was closed without an answer, so nothing changed. Tell them that it still needs their yes, and do not send it again unless they ask for it.'
 
-const notSeen = 'It could not be seen whether this went through. Do not send it again.'
-const checkFirst = 'Tell the user to check it in the application first.'
-const inCard = `If your host shows Flows, the user sees this one, which says so to them. Otherwise: ${checkFirst}`
-
-const notConfirmed = (event: string) =>
-  new Refusal(
-    'PERMISSION_DENIED',
-    `The user did not confirm "${eventLabel(event)}", so nothing changed. Do not send it again unless they ask for it.`,
-  )
-
-/** How the model asks the user, once a call was refused because they have to be asked */
-function howToAsk({ code }: FlowError, tool: string): string | undefined {
-  if (code !== 'NEEDS_CLARIFICATION') return undefined
-  return `Ask in your own words and end your turn. When they have answered, call ${tool} again with what they chose.`
-}
+/** Without the name of the event, which is a developer's word that the model would pass on */
+const notConfirmed =
+  'The user did not confirm this, so nothing changed. Do not send it again unless they ask for it.'
 
 /** Why a Flow that can act as soon as it opens did not */
-function notOpened(reason: 'unavailable' | 'unanswered' | 'declined'): Refusal {
+function notOpened(reason: 'unavailable' | 'unanswered' | 'declined'): RefusalForUser {
   const messages = {
     unavailable:
       'Only the user can open this, because it can change something as soon as it opens, and this host cannot ask them to confirm it. Tell them to do it in the application itself.',
@@ -376,5 +374,5 @@ function notOpened(reason: 'unavailable' | 'unanswered' | 'declined'): Refusal {
     declined:
       'The user did not confirm this, so nothing was opened. Do not call it again unless they ask for it.',
   }
-  return new Refusal('PERMISSION_DENIED', messages[reason])
+  return new RefusalForUser('PERMISSION_DENIED', messages[reason])
 }

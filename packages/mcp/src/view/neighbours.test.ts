@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { isReplaced, joinNeighbours, type Neighbour } from './neighbours.ts'
+import { isReplaced, joinNeighbours, type Neighbour, type News } from './neighbours.ts'
 
 const flow = (instanceId: string, fields: Partial<Neighbour> = {}): Neighbour => ({
   instanceId,
@@ -50,7 +50,7 @@ test('the list goes by time, and holds the 50 latest', () => {
 
 test('hears of a Flow that opens and closes in another view', async () => {
   vi.stubGlobal('localStorage', undefined)
-  const onNews = vi.fn<() => void>()
+  const onNews = vi.fn<(news: News) => void>()
   const listening = joinNeighbours('shop', onNews)
   const speaking = joinNeighbours('shop', () => {})
   speaking.open(flow('a'))
@@ -70,16 +70,44 @@ test('hears of a Flow that opens and closes in another view', async () => {
 
 test('a list or a message that it cannot read counts as none', async () => {
   localStorage.setItem('intentflow.neighbours:shop', '[{"instanceId": 7}]')
-  const onNews = vi.fn<() => void>()
+  const onNews = vi.fn<(news: News) => void>()
   const neighbours = joinNeighbours('shop', onNews)
   expect(neighbours.list()).toEqual([])
   const stranger = new BroadcastChannel('intentflow.neighbours:shop')
   // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a channel has one origin
   stranger.postMessage('hello')
+  // From a newer version
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin
+  stranger.postMessage({ painted: { record: 'order', id: '1001' } })
   await new Promise((resolve) => {
     setTimeout(resolve, 50)
   })
   expect(onNews).not.toHaveBeenCalled()
   stranger.close()
   neighbours.leave()
+})
+
+test('carries what a Flow is about, and the news that a record has changed', async () => {
+  const about = { record: 'order', id: '1001' }
+  const onNews = vi.fn<(news: News) => void>()
+  const listening = joinNeighbours('shop', onNews)
+  const speaking = joinNeighbours('shop', () => {})
+  speaking.open(flow('a'))
+  speaking.open(flow('a', { about }))
+  speaking.change(about)
+  speaking.close('a')
+  await vi.waitFor(() => expect(onNews).toHaveBeenCalledTimes(4))
+  expect(onNews.mock.calls.map(([news]) => news)).toEqual([
+    { opened: flow('a') },
+    { opened: flow('a', { about }) },
+    { changed: about },
+    { closed: 'a' },
+  ])
+  speaking.open(flow('b', { about }))
+  listening.leave()
+  speaking.leave()
+  // A view that is drawn later has it from the list, where no change is written down
+  const another = joinNeighbours('shop', () => {})
+  expect(another.list()).toEqual([flow('b', { about })])
+  another.leave()
 })

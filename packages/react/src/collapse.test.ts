@@ -70,6 +70,91 @@ test('a newer Flow of the same intent collapses the older one, and one of anothe
   expect(collapsed()).toEqual(['order-1', 'order-2'])
 })
 
+/** About an order that the API knows */
+const about = (id: string, record = 'order') => ({ about: { record, id } })
+
+test('a newer Flow about the same record collapses the older one, whatever its intent', () => {
+  const { open, collapsed } = converse(order('order-1', { ...confirmedOrder, ...about('1001') }))
+  open(tracker('track-1', { collapseOn: 'never', ...about('1001') }))
+  expect(collapsed()).toEqual(['order-1'])
+})
+
+test('one about another record does not', () => {
+  const { open, collapsed } = converse(order('order-1', about('1001')))
+  open(tracker('track-1', about('1002')))
+  open(order('invoice-1', { intentId: 'invoice.show', ...about('1001', 'invoice') }))
+  open(order('menu-1', { intentId: 'menu.browse' }), order('note-1', { intentId: 'note.show' }))
+  expect(collapsed()).toEqual([])
+})
+
+test('a Flow with never does not collapse for its record', () => {
+  const { open, collapsed } = converse(
+    tracker('track-1', { collapseOn: 'never', ...about('1001') }),
+  )
+  open(order('order-1', about('1001')))
+  expect(collapsed()).toEqual([])
+})
+
+test('a record that is known later counts from then on', () => {
+  const placing = order('order-1', about('1001'))
+  const { open, change, collapsed } = converse(placing, tracker('track-1'))
+  expect(collapsed()).toEqual([])
+  change({ flows: [placing, tracker('track-1', { revision: 2, ...about('1001') })] })
+  expect(collapsed()).toEqual(['order-1'])
+  open(order('cancel-1', { intentId: 'order.cancel', ...about('1001') }))
+  expect(collapsed()).toEqual(['order-1', 'track-1'])
+})
+
+test('what was opened by hand stays open when the record changes, and collapses for a newer Flow about it', () => {
+  const receipt = order('order-1', { ...confirmedOrder, ...about('1001') })
+  const track = tracker('track-1', { collapseOn: 'never', ...about('1001') })
+  const { open, toggle, change, collapsed } = converse(receipt, track)
+  toggle('order-1')
+  expect(collapsed()).toEqual([])
+  change({
+    flows: [
+      { ...receipt, revision: 7 },
+      { ...track, revision: 2 },
+    ],
+  })
+  expect(collapsed()).toEqual([])
+  open(order('cancel-1', { intentId: 'order.cancel', ...about('1001') }))
+  expect(collapsed()).toEqual(['order-1'])
+})
+
+test('an overlay or a child about the record collapses nothing', () => {
+  const { open, collapsed } = converse(order('order-1', about('1001')))
+  open(order('dialog', { intentId: 'order.cancel', displayMode: 'modal', ...about('1001') }))
+  open(order('child', { intentId: 'order.cancel', parentInstanceId: 'x', ...about('1001') }))
+  expect(collapsed()).toEqual([])
+})
+
+test('a newer view of the same thing takes the place of the older one, and the rest collapses', () => {
+  const receipt = order('order-1', about('1001'))
+  const { change, collapsed } = converse(receipt, tracker('track-1', about('1001')))
+  // What the client leaves when both trackers have one instanceKey
+  change({ flows: [receipt, tracker('track-2', about('1001'))] })
+  expect(collapsed()).toEqual(['order-1'])
+})
+
+test('an entry of the feed is about a record too, and the own snapshot counts before an older entry', () => {
+  const receipt = order('order-1', about('1001'))
+  const { change, collapsed } = converse(receipt)
+  const elsewhere = { instanceId: 'track-9', intentId: 'order.track' }
+  change({ feed: [receipt, elsewhere] })
+  expect(collapsed()).toEqual([])
+  change({ feed: [receipt, { ...elsewhere, ...about('1001') }] })
+  expect(collapsed()).toEqual(['order-1'])
+
+  // The list was made before this one was about anything
+  const own = tracker('track-1', about('1001'))
+  change({
+    flows: [receipt, own],
+    feed: [receipt, { instanceId: 'track-1', intentId: 'order.track' }],
+  })
+  expect(collapsed()).toEqual(['order-1'])
+})
+
 test('with any-flow, any newer Flow collapses it', () => {
   const { open, collapsed } = converse(
     tracker('track-1'),

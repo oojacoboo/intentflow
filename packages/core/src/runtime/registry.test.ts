@@ -182,6 +182,61 @@ describe('createRegistry refuses', () => {
   })
 })
 
+const noteWith = (more: Partial<Parameters<typeof defineFlow>[0]>) => {
+  const flow = defineFlow({
+    intentId: 'note.write',
+    meta: { title: 'Note', description: 'Write a note' },
+    schema: z.object({}),
+    machine: createMachine({
+      initial: 'open',
+      states: { open: { on: { SAVE: 'saved' } }, saved: { type: 'final' } },
+    }),
+    events: { SAVE: null },
+    ...more,
+  } as Parameters<typeof defineFlow>[0])
+  return { flow, intent: defineIntent({ flow, examples: ['Write a note'] }) }
+}
+
+describe('a Flow about a record', () => {
+  const note = noteWith({
+    schema: z.object({ note: z.string().optional() }),
+    about: { record: 'note', id: (): string => '7' },
+  } as object)
+  const registerWith = (readers?: object) => () =>
+    createRegistry({ name: 'test', version: '1', flows: [note, browseMenu], readers } as never)
+
+  test.each<[string, object | undefined]>([
+    ['without readers', undefined],
+    ['without a reader for that record', { order: () => ({}) }],
+    ['with something else than a function', { note: {} }],
+  ])('is refused %s', (_what, readers) => {
+    expect(registerWith(readers)).toThrow(FlowDefinitionError)
+    expect(registerWith(readers)).toThrow(
+      'Flow "note.write": about.record: the registry has no reader for "note"',
+    )
+  })
+
+  test('is refused also when the record has the name of what every object has', () => {
+    const flow = defineFlow({
+      intentId: 'text.show',
+      meta: { title: 'Text', description: 'Show a text' },
+      schema: z.object({ toString: z.string().optional() }),
+      machine: createMachine({ initial: 'open', states: { open: {} } }),
+      about: { record: 'toString', id: () => '7' },
+    })
+    const text = { flow, intent: defineIntent({ flow, examples: ['Show a text'] }) }
+    expect(() => register(text)).toThrow('no reader for "toString"')
+  })
+
+  test('is taken with one, and a reader that no Flow uses is allowed', () => {
+    const readers = { note: () => 'Hello', invoice: () => ({}) }
+    const registry = registerWith(readers)()
+    expect(registry.readers).toEqual(readers)
+    expect(Object.isFrozen(registry.readers)).toBe(true)
+    expect(register(browseMenu).readers).toEqual({})
+  })
+})
+
 test('takes a child and a follow-up that are registered, in any order, and other meta', () => {
   const meta = { child: { intentId: 'menu.browse' }, followUp: 'visit.plan', icon: 'cup' }
   expect(() => register(pointing({ meta }), browseMenu)).not.toThrow()
@@ -233,21 +288,6 @@ test('an intent keeps the limits it was given, and says nothing of others', () =
     expect.arrayContaining([expect.stringMatching(/^(?:minimumConfidence|whenUnmatched)$/)]),
   )
 })
-
-const noteWith = (more: Partial<Parameters<typeof defineFlow>[0]>) => {
-  const flow = defineFlow({
-    intentId: 'note.write',
-    meta: { title: 'Note', description: 'Write a note' },
-    schema: z.object({}),
-    machine: createMachine({
-      initial: 'open',
-      states: { open: { on: { SAVE: 'saved' } }, saved: { type: 'final' } },
-    }),
-    events: { SAVE: null },
-    ...more,
-  } as Parameters<typeof defineFlow>[0])
-  return { flow, intent: defineIntent({ flow, examples: ['Write a note'] }) }
-}
 
 describe('names that a model needs to say how well its request fits', () => {
   test.each<[string, Parameters<typeof noteWith>[0]]>([

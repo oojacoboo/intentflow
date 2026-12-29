@@ -324,6 +324,17 @@ describe('the active Flow', () => {
     expect(inputs[0]?.tools.map(({ intentId }) => intentId)).toContain('order.rush')
   })
 
+  test('is described without the title of an event, which is for the user', async () => {
+    const PICK = z.object({}).meta({ title: 'Take this seat' })
+    const flow = { ...machineFlow('seat.pick', picking).flow, events: { PICK } }
+    const intent = defineIntent({ flow, examples: ['Pick a seat'] })
+    const { prompt, inputs, open } = answering([reply], { extraFlows: [{ flow, intent }] })
+    await open('seat.pick')
+    await prompt()
+    expect(inputs[0]?.activeFlow?.events).toEqual([{ type: 'PICK' }])
+    expect(JSON.stringify(inputs[0])).not.toContain('Take this seat')
+  })
+
   test('is not described when the user may no longer use it', async () => {
     const texts = new Map<string, string>()
     const storage = {

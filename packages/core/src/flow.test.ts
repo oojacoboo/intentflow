@@ -2,7 +2,7 @@ import { createMachine, setup } from 'xstate'
 import { describe, expect, test } from 'vitest'
 import * as z from 'zod'
 import * as mini from 'zod/mini'
-import { optionalPayloads, plainMachines, withoutEvents } from './flow.test-d.ts'
+import { aboutRecords, optionalPayloads, plainMachines, withoutEvents } from './flow.test-d.ts'
 import {
   checkPermissions,
   defineFlow,
@@ -42,6 +42,8 @@ function definitionError(changes: Record<string, unknown>): FlowDefinitionError 
   }
   throw new Error('defineFlow accepted the definition')
 }
+
+const idOf = (): string => '1001'
 
 const machineWithInnerState = (state: object) =>
   createMachine({
@@ -146,8 +148,37 @@ describe('defineFlow', () => {
     })
   })
 
+  test('keeps what a Flow is about', () => {
+    const about = { record: 'id', id: idOf, event: () => 'SAVED' }
+    const flow = define({ about })
+    expect(flow.about).toEqual(about)
+    expect(Object.isFrozen(flow.about)).toBe(true)
+    expect(define()).not.toHaveProperty('about')
+  })
+
+  test.each([
+    [
+      'a record that is no prop',
+      { record: 'ordr', id: idOf },
+      'about.record: "ordr" is no prop of the schema',
+    ],
+    ['an id that is no function', { record: 'id', id: '1' }, 'about.id: must be a function'],
+    [
+      'an event that is no function',
+      { record: 'id', id: idOf, event: 'SAVED' },
+      'about.event: must be a function',
+    ],
+  ])('refuses %s', (_what, about, message) => {
+    expect(definitionError({ about }).message).toBe(`Flow "note.edit": ${message}`)
+  })
+
   test('accepts the definitions of the type tests', () => {
-    expect(() => [optionalPayloads(), plainMachines(), withoutEvents()]).not.toThrow()
+    expect(() => [
+      optionalPayloads(),
+      plainMachines(),
+      withoutEvents(),
+      aboutRecords(),
+    ]).not.toThrow()
   })
 
   test('accepts mini schemas', () => {

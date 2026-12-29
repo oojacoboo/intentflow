@@ -46,12 +46,21 @@ export interface RegisteredFlow {
   readonly startsChildren: boolean
 }
 
+/**
+ * Asks the application's API for one record. Undefined when there is none
+ *
+ * The id can come from a client, as in an MCP server, which also hands the view all that this answers.
+ */
+export type RecordReader = (id: string, options: { signal: AbortSignal }) => unknown
+
 export interface RegistryConfig {
   name: string
   version: string
   /** For Flows that declare no permissions; without it they are open to anyone */
   defaultPermissions?: FlowPermissions
   flows: readonly FlowRegistration[]
+  /** How your API is asked for a record, by the name that the Flows about it use in `about` */
+  readers?: Readonly<Record<string, RecordReader>>
 }
 
 /** A Flow as a model sees it */
@@ -108,6 +117,8 @@ export interface SearchResult {
 export interface FlowRegistry {
   readonly name: string
   readonly version: string
+  /** Empty when none were given */
+  readonly readers: Readonly<Record<string, RecordReader>>
   getFlow(intentId: string): FlowDefinition | undefined
   hasFlow(intentId: string): boolean
   getFlows(filter?: FlowFilter): FlowDefinition[]
@@ -135,7 +146,7 @@ export const EVENT_TOOL_PREFIX = 'event_'
 
 /** Collects the application's Flows; throws a FlowDefinitionError when they do not fit together */
 export function createRegistry(config: RegistryConfig): FlowRegistry {
-  const { name, version, flows } = config
+  const { name, version, flows, readers = {} } = config
   const defaultPermissions =
     config.defaultPermissions &&
     parsePermissions(config.defaultPermissions, '', 'defaultPermissions')
@@ -154,7 +165,10 @@ export function createRegistry(config: RegistryConfig): FlowRegistry {
   }
   const intentIdByToolName = createToolNameMap(registered.keys())
   for (const [tool, intentId] of intentIdByToolName) assertToolName(tool, intentId)
-  for (const { flow, intent } of registered.values()) assertReferences(flow, intent, registered)
+  for (const { flow, intent } of registered.values()) {
+    assertReferences(flow, intent, registered)
+    assertReader(flow, readers)
+  }
   assertChildEnds(registered)
 
   const tools = new Map(
@@ -181,6 +195,7 @@ export function createRegistry(config: RegistryConfig): FlowRegistry {
   return Object.freeze<FlowRegistry>({
     name,
     version,
+    readers: Object.freeze({ ...readers }),
     getFlow: (intentId) => registered.get(intentId)?.flow,
     hasFlow: (intentId) => registered.has(intentId),
     getFlows: (filter) => select(filter).map(({ flow }) => flow),
@@ -357,6 +372,17 @@ function assertReferences(
       throw new FlowDefinitionError(flow.intentId, path, `"${intentId}" is not registered`)
     }
   }
+}
+
+function assertReader(
+  { intentId, about }: FlowDefinition,
+  readers: NonNullable<RegistryConfig['readers']>,
+): void {
+  if (!about) return
+  const { record } = about
+  if (Object.hasOwn(readers, record) && typeof readers[record] === 'function') return
+  const reason = `the registry has no reader for "${record}"`
+  throw new FlowDefinitionError(intentId, 'about.record', reason)
 }
 
 interface StateReference {

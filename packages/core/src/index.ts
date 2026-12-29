@@ -7,6 +7,7 @@ export type {
   EmptySchema,
   EventSchemas,
   EventUnion,
+  FlowAbout,
   FlowConfig,
   FlowContext,
   FlowDefinition,
@@ -56,6 +57,7 @@ export type {
   FlowErrorPayload,
   FlowSnapshot,
   FollowUp,
+  RecordReference,
   RecoveryAction,
 } from './protocol.ts'
 
@@ -69,7 +71,9 @@ export {
   applyPatch,
   assertPropsSchema,
   dropNullOptionals,
+  takesPayload,
   toIssues,
+  toPayloadSchema,
   toToolInputSchema,
 } from './schema.ts'
 export type { JsonObjectSchema, ObjectSchema, PatchResult, SchemaIssue } from './schema.ts'

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createTestClient, FlowTestProvider } from '@intentflow/react/testing'
-import { act, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { describe, expect, test, vi } from 'vitest'
 import type { OrderStatus } from '../../../shop/order.ts'
@@ -48,6 +48,16 @@ test('an order can be cancelled until a refresh finds it ready', async () => {
   await userEvent.click(await refreshButton())
   expect(await screen.findByText('It is waiting for you at 12 Market Street.')).toBeDefined()
   expect(queryCancel()).toBeNull()
+})
+
+test('it shows how the order was paid for, once', () => {
+  openTracking('received')
+  expect(screen.getByText('Paid with Visa ending 4242.')).toBeDefined()
+  cleanup()
+  // The text of its status says where the money goes
+  openTracking('cancelled')
+  expect(screen.getByText('$10.50 goes back to Visa ending 4242.')).toBeDefined()
+  expect(screen.queryByText(/^Paid with/)).toBeNull()
 })
 
 test('cancelling waits for the question, which can give focus back to the button', async () => {
@@ -149,7 +159,7 @@ test('the button that refreshed keeps focus when the order turns out to be picke
 
 test.each([
   ['picked_up', 'You have it. Enjoy!'],
-  ['cancelled', 'The payment went back to Visa ending 4242.'],
+  ['cancelled', '$10.50 goes back to Visa ending 4242.'],
 ] as const)('an order that is %s can be ordered again', async (status, text) => {
   openTracking(status)
   expect(screen.getByText(text)).toBeDefined()

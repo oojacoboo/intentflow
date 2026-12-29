@@ -17,22 +17,31 @@ import { formatMoney } from '../../../shop/money.ts'
 import { amountOf, MAXIMUM_QUANTITY, totalOf, type DraftLine } from '../../../shop/order.ts'
 import { FlowFrame } from '../../shared/flow-frame.tsx'
 import { useFollowUp } from '../../shared/use-follow-up.ts'
-import { extrasText, itemText, sizeNames, timeText, toExtraOptions } from '../../shared/format.ts'
+import {
+  extrasText,
+  itemText,
+  placedTitle,
+  refundText,
+  sizeNames,
+  timeText,
+  toExtraOptions,
+} from '../../shared/format.ts'
 import { useOpenExtras } from '../../shared/use-open-extras.ts'
 import type { PlaceOrderFlow } from './definition.ts'
 
 export function PlaceOrder() {
-  const { paymentMethods } = useFlowProps<PlaceOrderFlow>()
+  const { paymentMethods, pickupPlace, order } = useFlowProps<PlaceOrderFlow>()
   const { context, matches, can, hasTag } = useFlowState<PlaceOrderFlow>()
   const dispatch = useFlowDispatch<PlaceOrderFlow>()
   const { dismiss } = useFlow()
   const tracking = useFollowUp()
   const { lines, receipt, failure } = context
   const isPaying = hasTag('busy')
-  // Covered by the menu on the web, and above it in an MCP host
+  // Covered by the menu on the web, and out of sight in an MCP host
   const isChoosing = matches('choosingItem')
   const isFailed = matches('failed')
   const isDone = matches('confirmed')
+  const isCancelled = isDone && order?.status === 'cancelled'
   const isEmpty = lines.length === 0
   const total = formatMoney(receipt?.total ?? totalOf(lines))
 
@@ -49,7 +58,9 @@ export function PlaceOrder() {
 
   return (
     <FlowFrame
-      title={receipt ? `Order ${receipt.orderId} Was Placed` : 'Your Order'}
+      title={receipt ? placedTitle(receipt.orderId, order) : 'Your Order'}
+      // The tracker or the dialog says it
+      isSilent={isCancelled}
       printed={
         <>
           <Items />
@@ -67,8 +78,9 @@ export function PlaceOrder() {
         />
       )}
       {isFailed && failure && <Problem>{failure}</Problem>}
+      {!isEmpty && !isDone && <p>Pickup at {pickupPlace}.</p>}
       {!isEmpty && <Total amount={total} />}
-      {!isEmpty && (
+      {!isEmpty && !isCancelled && (
         <CardActions>
           {/* One button through every state, so keyboard focus stays on it while the payment runs */}
           <Button
@@ -159,13 +171,16 @@ type ReceiptProps = NonNullable<
 
 /** What the shop took, which can be another order than the one on the card when the first answer was lost */
 function Receipt({ customerFirstName, readyAt, lines, paidWith, notice }: ReceiptProps) {
-  const { pickupPlace } = useFlowProps<PlaceOrderFlow>()
+  const { pickupPlace, order } = useFlowProps<PlaceOrderFlow>()
+  const isCancelled = order?.status === 'cancelled'
   const pickup = timeText(readyAt)
   return (
     <>
-      <NamePanel name={customerFirstName} pickup={pickup} />
+      <NamePanel name={customerFirstName} pickup={pickup} struck={isCancelled} />
       <p>
-        Paid with {paidWith}. Pickup was set for {pickup} at {pickupPlace}.
+        {isCancelled
+          ? refundText(order)
+          : `Paid with ${paidWith}. Pickup was set for ${pickup} at ${pickupPlace}.`}
       </p>
       {notice && <Notice>{notice}</Notice>}
       <OrderedLines

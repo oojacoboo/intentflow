@@ -2,6 +2,8 @@ import type { PlaceOrderFlow } from '@intentflow/coffee-shop/flows/order/place/d
 import {
   extrasText,
   itemText,
+  placedTitle,
+  refundText,
   sizeNames,
   timeText,
   toExtraOptions,
@@ -38,7 +40,7 @@ import { FlowFrame } from './shared/flow-frame.tsx'
 const emptyText = 'Nothing here yet. Add something from the menu.'
 
 export function PlaceOrder() {
-  const { paymentMethods } = useFlowProps<PlaceOrderFlow>()
+  const { paymentMethods, pickupPlace, order } = useFlowProps<PlaceOrderFlow>()
   const { context, matches, can, hasTag } = useFlowState<PlaceOrderFlow>()
   const dispatch = useFlowDispatch<PlaceOrderFlow>()
   const { dismiss } = useFlow()
@@ -47,12 +49,16 @@ export function PlaceOrder() {
   const isPaying = hasTag('busy')
   const isFailed = matches('failed')
   const isDone = matches('confirmed')
+  const isCancelled = isDone && order?.status === 'cancelled'
   const isEmpty = lines.length === 0
   const total = formatMoney(receipt?.total ?? totalOf(lines))
-  const title = receipt ? `Order ${receipt.orderId} Was Placed` : 'Your Order'
+  const title = receipt ? placedTitle(receipt.orderId, order) : 'Your Order'
 
-  // Nothing else says these two. The rest of the order is read out by its own parts
-  useAnnouncement(receipt ? `${title}. Pickup: ${timeText(receipt.readyAt)}` : undefined)
+  // Nothing else says these two. The rest of the order is read out by its own parts, and that it is cancelled by the
+  // tracker or the dialog
+  useAnnouncement(
+    receipt && !isCancelled ? `${title}. Pickup: ${timeText(receipt.readyAt)}` : undefined,
+  )
   useAnnouncement(isEmpty ? emptyText : undefined)
 
   const [label, press] = isDone
@@ -86,8 +92,9 @@ export function PlaceOrder() {
         />
       )}
       {isFailed && failure && <Problem>{failure}</Problem>}
+      {!isEmpty && !isDone && <Print>{`Pickup at ${pickupPlace}.`}</Print>}
       {!isEmpty && <Total amount={total} />}
-      {!isEmpty && (
+      {!isEmpty && !isCancelled && (
         <CardActions>
           <Button
             icon={isDone ? undefined : 'box'}
@@ -174,12 +181,17 @@ type ReceiptProps = NonNullable<
 
 /** What the shop took, which can be another order than the one on the card when the first answer was lost */
 function Receipt({ customerFirstName, readyAt, lines, paidWith, notice }: ReceiptProps) {
-  const { pickupPlace } = useFlowProps<PlaceOrderFlow>()
+  const { pickupPlace, order } = useFlowProps<PlaceOrderFlow>()
+  const isCancelled = order?.status === 'cancelled'
   const pickup = timeText(readyAt)
   return (
     <>
-      <NamePanel name={customerFirstName} pickup={pickup} />
-      <Print>{`Paid with ${paidWith}. Pickup was set for ${pickup} at ${pickupPlace}.`}</Print>
+      <NamePanel name={customerFirstName} pickup={pickup} struck={isCancelled} />
+      <Print>
+        {isCancelled
+          ? refundText(order)
+          : `Paid with ${paidWith}. Pickup was set for ${pickup} at ${pickupPlace}.`}
+      </Print>
       {notice && <Notice>{notice}</Notice>}
       <OrderedLines
         lines={lines.map((line) => ({

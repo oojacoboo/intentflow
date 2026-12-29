@@ -84,6 +84,20 @@ test('cancelling opens the question and then shows the order as cancelled', asyn
   })
 })
 
+test('a cancellation beside it ends the tracker too', async () => {
+  const { instanceId, open, sendTo, get } = await openTracking()
+  const question = await open('order.cancel')
+  expect(question.parentInstanceId).toBeUndefined()
+  await sendTo(question.instanceId, 'CONFIRM')
+  await expect
+    .poll(() => get(instanceId))
+    .toMatchObject({
+      state: 'finished',
+      output: { status: 'cancelled' },
+      props: { order: { status: 'cancelled' } },
+    })
+})
+
 test('keeping the order goes back to following it, with its status at that moment', async () => {
   const { instanceId, send, sendTo, flow, get, pass } = await openTracking()
   await send('CANCEL_ORDER')

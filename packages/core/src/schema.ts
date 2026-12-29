@@ -71,11 +71,57 @@ export function toToolInputSchema(
   schema: ObjectSchema,
   target: 'draft-2020-12' | 'draft-07' = 'draft-2020-12',
 ): JsonObjectSchema {
+  return toObjectJsonSchema(schema, { target })
+}
+
+/**
+ * JSON Schema for the payload of an event, as a model reads it. Undefined for one that is sent by its name alone
+ *
+ * Without the title of the event, which is for the user who is asked about it. A description is for the model, so an
+ * event that has one keeps its schema.
+ */
+export function toPayloadSchema(
+  schema: ObjectSchema | null | undefined,
+): JsonObjectSchema | undefined {
+  if (!schema) return undefined
+  const payload = toObjectJsonSchema(schema, { leavesOutTitle: true })
+  return takesPayload(schema) || payload.description !== undefined ? payload : undefined
+}
+
+/** Whether an event has fields. One with an empty object for a schema has none, just as one with null */
+export function takesPayload(schema: ObjectSchema | null | undefined): schema is ObjectSchema {
+  if (!schema) return false
+  const { shape, catchall } = objectDefinition(schema)
+  // What z.strictObject() has for the keys that it does not name
+  const refusesOthers = !catchall || definitionOf(catchall)?.type === 'never'
+  return Object.keys(shape).length > 0 || !refusesOthers
+}
+
+/**
+ * A schema and those that it was made from, such as by `.describe()`
+ *
+ * With an id, the one before is written out as a definition of its own, with its own title.
+ */
+function lineageOf(schema: core.$ZodType): core.$ZodType[] {
+  // oxlint-disable-next-line no-underscore-dangle -- as in definitionOf
+  const { parent } = schema._zod
+  return parent ? [schema, ...lineageOf(parent)] : [schema]
+}
+
+function toObjectJsonSchema(
+  schema: ObjectSchema,
+  {
+    target = 'draft-2020-12',
+    leavesOutTitle = false,
+  }: { target?: 'draft-2020-12' | 'draft-07'; leavesOutTitle?: boolean },
+): JsonObjectSchema {
+  const withoutTitle = new Set(leavesOutTitle ? lineageOf(schema) : [])
   const json = core.toJSONSchema(schema, {
     // With 'output', a field that has a default is listed as required
     io: 'input',
     target,
-    override: ({ jsonSchema }) => {
+    override: ({ zodSchema, jsonSchema }) => {
+      if (withoutTitle.has(zodSchema)) delete jsonSchema.title
       // z.int() always carries the safe integer range, which tells a model nothing
       if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum
       if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum

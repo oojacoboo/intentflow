@@ -5,6 +5,7 @@ import {
   type FlowRegistration,
 } from '@intentflow/core/runtime'
 import type { ShopApi } from '../../../shop/client.ts'
+import { findPaymentMethod } from '../../../shop/customer.ts'
 import { menuText } from '../../../shop/menu-text.ts'
 import {
   addToOrder,
@@ -17,7 +18,7 @@ import {
   type Order,
 } from '../../../shop/order.ts'
 import { ShopError } from '../../../shop/shop-error.ts'
-import { placeOrderFlow } from './definition.ts'
+import { placeOrderFlow, unknownPaymentNotice } from './definition.ts'
 
 export const placeOrder = (api: ShopApi): FlowRegistration => ({
   flow: placeOrderFlow,
@@ -70,11 +71,12 @@ export const placeOrder = (api: ShopApi): FlowRegistration => ({
   }),
   hydrator: defineHydrator({
     flow: placeOrderFlow,
-    async hydrate({ entities: { lines = [], paymentMethodId }, signal }) {
+    async hydrate({ entities: { lines = [], paymentMethod }, signal }) {
       const { paymentMethods } = await api.getCustomer({ signal })
-      const chosen = paymentMethods.find(({ id }) => id === paymentMethodId)
+      const chosen =
+        paymentMethod === undefined ? undefined : findPaymentMethod(paymentMethods, paymentMethod)
       const order = addToOrder([], lines)
-      const isUnknown = paymentMethodId !== undefined && !chosen
+      const isUnknown = paymentMethod !== undefined && !chosen
       const notices = [order.notice, isUnknown && unknownPaymentNotice].filter(Boolean)
       return {
         lines: order.lines,
@@ -123,7 +125,6 @@ export const placeOrder = (api: ShopApi): FlowRegistration => ({
   }),
 })
 
-const unknownPaymentNotice = 'We could not find that way to pay, so please check it below.'
 const earlierOrderNotice =
   'Your first try had already gone through, so this is the order as it was then.'
 

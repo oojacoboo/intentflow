@@ -25,9 +25,11 @@ import {
   type ReactNode,
 } from 'react'
 import { createRoot } from 'react-dom/client'
-import { FOR_MODEL_META_KEY, VIEW_META_KEY, viewMetaSchema } from '../ui-protocol.ts'
+import type { DescribedFor, OwnWords } from '../describe.ts'
+import { FLOW_META_KEY, FOR_MODEL_META_KEY, VIEW_META_KEY, viewMetaSchema } from '../ui-protocol.ts'
 import { isNotReplaced, startFlowSession, type FlowSession } from './flow-session.ts'
 import { applyHostContext } from './host-context.ts'
+import { reportNotShown } from './model-context.ts'
 
 export interface FlowViewOptions {
   /** The definitions of the Flows, because their machines run in the view */
@@ -46,6 +48,14 @@ export interface FlowViewOptions {
    * Without one, nothing collapses. Whether a view learns of a newer one depends on the host.
    */
   strip?: ComponentType<FlowViewStripProps>
+  /**
+   * Says what became of a finished Flow once it is closed and none is left, such as an order that was cancelled
+   *
+   * Without one, and for a Flow that was closed before it was finished, the view says "This has ended."
+   */
+  ended?: ComponentType<Pick<FlowViewStripProps, 'snapshot'>>
+  /** Says what a Flow holds, for the model, once the user did something in it. The function of `createMcpServer` */
+  describeForModel?: (snapshot: FlowSnapshot, about: DescribedFor) => string | OwnWords | undefined
   /** Where to render. Defaults to the element with the id `root`, or a new one in the body */
   element?: Element
   /** The way to the host. Defaults to the window that embeds this one */
@@ -68,7 +78,7 @@ export interface FlowView {
  * The machine of the Flow runs here. Only a hydrator or a handler is asked of the MCP server, through the host.
  */
 export function mountFlowView(options: FlowViewOptions): FlowView {
-  const { flows, registry, strip, fallbacks } = options
+  const { flows, registry, strip, ended, fallbacks } = options
   const container = strip ? withStrip(strip, options.container) : options.container
   const root = createRoot(options.element ?? findElement())
   // The version tells the host which snapshots this view reads
@@ -98,14 +108,23 @@ export function mountFlowView(options: FlowViewOptions): FlowView {
       render(<CallFailure result={result} />)
       return
     }
-    const { structuredContent, _meta: hidden } = result
-    const { data: snapshot, error } = flowSnapshotSchema.safeParse(structuredContent)
+    const { _meta: hidden } = result
+    const { data: snapshot, error } = flowSnapshotSchema.safeParse(hidden?.[FLOW_META_KEY])
     const { data: meta } = viewMetaSchema.safeParse(hidden?.[VIEW_META_KEY])
-    session = snapshot && startFlowSession({ app, flows, snapshot, meta })
+    session =
+      snapshot &&
+      startFlowSession({
+        app,
+        flows,
+        snapshot,
+        meta,
+        describeForModel: options.describeForModel,
+      })
     if (!session) {
       const reason = snapshot ? `The view cannot read the Flow "${snapshot.intentId}"` : error
       console.error('The tool result holds no Flow that this view can show', reason)
       render(<Failure>This could not be shown.</Failure>)
+      reportNotShown(app)
       return
     }
     const Flows = strip ? CollapsingFlows : OpenFlows
@@ -116,7 +135,7 @@ export function mountFlowView(options: FlowViewOptions): FlowView {
         platform="mcp"
         fallbacks={fallbacks}
       >
-        <Flows session={session} container={container} />
+        <Flows session={session} container={container} ended={ended} />
       </IntentFlowProvider>,
     )
   }
@@ -169,7 +188,7 @@ type CollapsedFlows = ReturnType<typeof useCollapsedFlows>
 
 const CollapsedFlowsContext = createContext<CollapsedFlows | undefined>(undefined)
 
-interface FlowsProps extends Pick<FlowHostProps, 'container'> {
+interface FlowsProps extends Pick<FlowHostProps, 'container'>, Pick<FlowViewOptions, 'ended'> {
   session: FlowSession
 }
 
@@ -214,16 +233,17 @@ function withStrip(
   }
 }
 
-function OpenFlows({ session, container }: FlowsProps) {
+function OpenFlows({ session, container, ended: Ended }: FlowsProps) {
   const { flows, errors } = useIntentFlow()
-  const { replaced } = useSurroundings(session)
+  const { replaced, ended } = useSurroundings(session)
   const isShown = isNotReplaced(flows, replaced)
   return (
     <>
       {errors[''] && <Failure>{errors[''].message}</Failure>}
       <FlowHost container={container} filter={isShown} />
       {replaced.size > 0 && <Notice>There is a newer one below.</Notice>}
-      {flows.length === 0 && <Notice>This has ended.</Notice>}
+      {flows.length === 0 &&
+        (Ended && ended ? <Ended snapshot={ended} /> : <Notice>This has ended.</Notice>)}
     </>
   )
 }

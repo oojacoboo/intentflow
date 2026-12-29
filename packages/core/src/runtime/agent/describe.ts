@@ -1,4 +1,4 @@
-import { toolName, toToolInputSchema, type FlowSnapshot } from '../../index.ts'
+import { toolName, toPayloadSchema, type FlowSnapshot } from '../../index.ts'
 import { withoutDefaults } from '../matching/tool-schema.ts'
 import type { FlowRegistry } from '../registry.ts'
 import { MAXIMUM_SCREEN, shorten } from '../shorten.ts'
@@ -64,10 +64,10 @@ export function createDescriber({ registry, includeData, isOnlyForUser }: Descri
   function eventsOf(snapshot: FlowSnapshot): FlowEventDescription[] {
     const schemas = registry.getFlow(snapshot.intentId)?.events ?? {}
     return snapshot.events.map((type) => {
-      const schema = schemas[type]
+      const payload = toPayloadSchema(schemas[type])
       return {
         type,
-        ...(schema && { payload: withoutDefaults(toToolInputSchema(schema)) }),
+        ...(payload && { payload: withoutDefaults(payload) }),
         ...(isOnlyForUser(snapshot, type) && { onlyUser: true as const }),
       }
     })

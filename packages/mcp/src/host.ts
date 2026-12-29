@@ -23,8 +23,27 @@ export function canAskUser(capabilities: HostCapabilities): boolean {
   return elicitation !== undefined && (elicitation.form !== undefined || !elicitation.url)
 }
 
-/** Whether the user can be looking at a view. True where the host does not tell, or none would ever work there */
-export function canShowViews(capabilities: HostCapabilities): boolean {
-  if (!capabilities) return true
-  return getUiCapability(capabilities)?.mimeTypes?.includes(RESOURCE_MIME_TYPE) ?? false
+/** How the user meets a Flow: as a card, in the words of the model only, or unknown where the host does not tell */
+export type Presentation = 'card' | 'words' | 'unknown'
+
+function presentationOf(capabilities: HostCapabilities, hasView: boolean): Presentation {
+  if (!hasView) return 'words'
+  if (!capabilities) return 'unknown'
+  const { mimeTypes = [] } = getUiCapability(capabilities) ?? {}
+  return mimeTypes.includes(RESOURCE_MIME_TYPE) ? 'card' : 'words'
 }
+
+/** What the texts for the model depend on */
+export interface Audience {
+  presentation: Presentation
+  /** Whether an event that can change something is for the user alone, because nobody can ask them about it */
+  leavesLastStep: boolean
+}
+
+export const audienceOf = (
+  capabilities: HostCapabilities,
+  { hasView, confirm }: { hasView: boolean; confirm: 'user' | 'trust-host' },
+): Audience => ({
+  presentation: presentationOf(capabilities, hasView),
+  leavesLastStep: confirm === 'user' && !canAskUser(capabilities),
+})

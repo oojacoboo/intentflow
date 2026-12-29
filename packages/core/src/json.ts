@@ -38,6 +38,13 @@ function isPlainObject(value: object): boolean {
   return prototype === null || Object.getPrototypeOf(prototype) === null
 }
 
+/** Without the fields that are undefined, which say the same as those that are missing */
+export const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
+
+/** Whether two values, or none, are equal as JSON keeps them, which drops the fields that are undefined */
+export const isSameWhenKept = (first: unknown, second: unknown): boolean =>
+  isSameJson(asJson({ value: first }), asJson({ value: second }))
+
 /** Whether two JSON values are equal; an object may have its keys in another order */
 export function isSameJson(first: unknown, second: unknown): boolean {
   if (first === second) return true

@@ -78,6 +78,12 @@ describe('flowSnapshotSchema', () => {
     }
   })
 
+  test('reads a snapshot with about, and one without it', () => {
+    expect(flowSnapshotSchema.parse(snapshot)).not.toHaveProperty('about')
+    const about = { record: 'order', id: '1001' }
+    expect(flowSnapshotSchema.parse({ ...snapshot, about })).toEqual({ ...snapshot, about })
+  })
+
   test('keeps fields it does not know', () => {
     const newer = {
       ...fullSnapshot,
@@ -101,6 +107,8 @@ describe('flowSnapshotSchema', () => {
     ['a context that is null', { context: null }],
     ['an unknown display mode', { displayMode: 'popup' }],
     ['an unknown collapseOn', { collapseOn: 'always' }],
+    ['an about without an id', { about: { record: 'order' } }],
+    ['an about with an empty id', { about: { record: 'order', id: '' } }],
     ['a date that is not ISO', { updatedAt: 'yesterday' }],
   ])('refuses %s', (_name, change) => {
     expect(flowSnapshotSchema.safeParse({ ...snapshot, ...change }).success).toBe(false)

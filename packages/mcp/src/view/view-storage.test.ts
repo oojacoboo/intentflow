@@ -28,7 +28,7 @@ beforeEach(() => localStorage.clear())
 test('`localStorage` holds the 20 Flows that were saved last', async () => {
   const { app } = createApp()
   const records = await createRecords('order')
-  const save = (index: number) => createViewStorage(app, `order-${index}`).save(records)
+  const save = (index: number) => createViewStorage(app, `order-${index}`).save({ records })
   for (let index = 0; index < 20; index += 1) {
     // oxlint-disable-next-line no-await-in-loop -- in their order
     await save(index)
@@ -38,20 +38,20 @@ test('`localStorage` holds the 20 Flows that were saved last', async () => {
   await save(20)
   const load = (index: number) => createViewStorage(app, `order-${index}`).load()
   expect(load(1)).toBeUndefined()
-  expect(load(0)).toEqual(records)
-  expect(load(2)).toEqual(records)
-  expect(load(20)).toEqual(records)
+  expect(load(0)).toEqual({ records })
+  expect(load(2)).toEqual({ records })
+  expect(load(20)).toEqual({ records })
 })
 
 test('what the host keeps is taken for the Flow it is about, and nothing else', async () => {
   const records = await createRecords('order-1')
   const viewState = { maxBytes: 100_000 }
   const { app, setViewState } = createApp(viewState)
-  await createViewStorage(app, 'order-1').save(records)
+  await createViewStorage(app, 'order-1').save({ records })
   const kept = setViewState.mock.calls[0]?.[0] as object
   const load = (state: unknown, instanceId = 'order-1') =>
     createViewStorage(createApp(viewState, state).app, instanceId).load()
-  expect(load(kept)).toEqual(records)
+  expect(load(kept)).toEqual({ records })
   expect(load(kept, 'order-2')).toBeUndefined()
   expect(load({ ...kept, version: 2 })).toBeUndefined()
   expect(load({ ...kept, records: [{ instanceId: 7 }] })).toBeUndefined()
@@ -68,7 +68,7 @@ test('the host gets no more bytes than it takes, and nothing when it only reads'
   ).length
   const save = async (viewState: { maxBytes: number; readOnly?: boolean }) => {
     const { app, setViewState } = createApp(viewState)
-    await createViewStorage(app, id).save(records)
+    await createViewStorage(app, id).save({ records })
     return setViewState.mock.calls.length
   }
   expect(await save({ maxBytes: size })).toBe(1)
@@ -80,7 +80,7 @@ test('a host that refuses to keep something is no fault of the Flow', async () =
   const report = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const { app, setViewState } = createApp({ maxBytes: 100_000 })
   setViewState.mockRejectedValue(new Error('No'))
-  await createViewStorage(app, 'order-1').save(await createRecords('order-1'))
+  await createViewStorage(app, 'order-1').save({ records: await createRecords('order-1') })
   expect(report).toHaveBeenCalledTimes(1)
   report.mockRestore()
 })

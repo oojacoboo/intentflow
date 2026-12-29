@@ -55,6 +55,11 @@ export function lineText({
   return [`${quantity} × ${itemText(item)}`, extrasText(extras)].filter(Boolean).join(', ')
 }
 
+/** What became of an order that was placed. How far the kitchen is with it, only the tracker says */
+export function placedTitle(orderId: string, order: Order | undefined): string {
+  return `Order ${orderId} Was ${order?.status === 'cancelled' ? 'Cancelled' : 'Placed'}`
+}
+
 /** Where the money of a cancelled order goes */
 export function refundText({ total, paidWith }: Order): string {
   return `${formatMoney(total)} goes back to ${paidWith}.`
@@ -98,18 +103,19 @@ export function stepsUntil(status: Exclude<OrderStatus, 'cancelled'>): StatusSte
 }
 
 /** What the status of an order means for the customer */
-export function explainStatus({ status, readyAt, pickupPlace, paidWith }: Order): string {
+export function explainStatus(order: Order): string {
+  const { status, readyAt, pickupPlace } = order
   switch (status) {
     case 'received':
-      return `We start on it in a moment. It should be ready at ${timeText(readyAt)}.`
+      return `We start on it in a moment. It should be ready at ${timeText(readyAt)}. Pickup at ${pickupPlace}.`
     case 'preparing':
-      return `We are making it now. It should be ready at ${timeText(readyAt)}.`
+      return `We are making it now. It should be ready at ${timeText(readyAt)}. Pickup at ${pickupPlace}.`
     case 'ready':
       return `It is waiting for you at ${pickupPlace}.`
     case 'picked_up':
       return 'You have it. Enjoy!'
     case 'cancelled':
-      return `The payment went back to ${paidWith}.`
+      return refundText(order)
     default:
       return status satisfies never
   }

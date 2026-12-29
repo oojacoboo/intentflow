@@ -7,11 +7,13 @@ export interface StatusTextProps {
   status: string
   /** What it means for the customer */
   children: string
+  /** Whether a change is said elsewhere */
+  isSilent?: boolean
 }
 
 /** How things stand, in words on a printed block. A change is read out */
-export function StatusText({ status, children }: StatusTextProps) {
-  useAnnouncement(`${status}. ${children}`)
+export function StatusText({ status, children, isSilent }: StatusTextProps) {
+  useAnnouncement(`${status}. ${children}`, { isSilent })
   return (
     <View style={{ gap: 2 }}>
       <Print accessibilityRole="header" size={28} weight={900} leading={1.2} tracking={-0.025}>

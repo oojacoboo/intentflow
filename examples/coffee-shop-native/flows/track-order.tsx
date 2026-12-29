@@ -9,13 +9,14 @@ import {
 import { useFollowUp } from '@intentflow/coffee-shop/flows/shared/use-follow-up.ts'
 import { formatMoney } from '@intentflow/coffee-shop/shop/money.ts'
 import { statusNames } from '@intentflow/coffee-shop/shop/order.ts'
-import { useFlowDispatch, useFlowProps, useFlowState } from '@intentflow/react'
+import { useFlowDispatch, useFlowProps, useFlowState, useIntentFlow } from '@intentflow/react'
 import { useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
 import { Button } from '../components/button.tsx'
 import { CardActions } from '../components/card.tsx'
 import { NamePanel } from '../components/name-panel.tsx'
 import { OrderedLines } from '../components/ordered-lines.tsx'
+import { Print } from '../components/print.tsx'
 import { StatusStrip } from '../components/status-strip.tsx'
 import { StatusText } from '../components/status-text.tsx'
 import { Total } from '../components/total.tsx'
@@ -28,6 +29,12 @@ export function TrackOrder() {
   const orderAgain = useFollowUp()
   const isFinished = matches('finished')
   const isAskingToCancel = matches('cancelling')
+  // Its own question closes with the answer. One that was asked for in words stays, and says it
+  const { flows } = useIntentFlow()
+  const isAskedInWords = flows.some(
+    ({ intentId, about, parentInstanceId }) =>
+      intentId === 'order.cancel' && about?.id === order.id && parentInstanceId === undefined,
+  )
   const isRefreshing = pending && !isFinished && !isAskingToCancel
   useRefreshOnReturn(can('REFRESH') && !pending ? () => void dispatch('REFRESH') : undefined)
 
@@ -49,7 +56,9 @@ export function TrackOrder() {
           ) : (
             <StatusStrip steps={stepsUntil(order.status)} />
           )}
-          <StatusText status={statusNames[order.status]}>{explainStatus(order)}</StatusText>
+          <StatusText status={statusNames[order.status]} isSilent={isAskedInWords}>
+            {explainStatus(order)}
+          </StatusText>
           <OrderedLines
             lines={order.lines.map((line) => ({
               quantity: line.quantity,
@@ -61,6 +70,8 @@ export function TrackOrder() {
         </>
       }
     >
+      {/* Of a cancelled one, the text of its status says where the money goes */}
+      {order.status !== 'cancelled' && <Print>{`Paid with ${order.paidWith}.`}</Print>}
       <Total amount={formatMoney(order.total)} />
       <CardActions sideBySide>
         <Button

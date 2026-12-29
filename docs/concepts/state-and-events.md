@@ -24,7 +24,7 @@ Page                                    Your API
 | What happens | A request |
 | --- | --- |
 | An event without a handler: another size, another payment method, a filter | None. It has been applied when `send` returns |
-| An event with a handler: placing the order, refreshing its status | What the handler sends to your API |
+| An event with a handler: placing the order, refreshing its status | What the handler sends to your API. After one that may change something, also the record that the Flow is [about](#flows-about-the-same-record) |
 | A Flow opens, with a hydrator that asks your API | What the hydrator asks for |
 | A Flow closes | None, unless its parent has a handler for that |
 | Someone writes a message | None with keywords. With an agent, one to the endpoint, and a new one each time the model has called a tool of the page |
@@ -53,6 +53,7 @@ hooks read it for you. This one is of `order.track`, with the order shortened to
   "displayMode": "inline",
   "dismissable": false,
   "collapseOn": "never",
+  "about": { "record": "order", "id": "1001" },
   "updatedAt": "2026-12-25T09:12:26.157Z"
 }
 ```
@@ -70,6 +71,8 @@ Props and context are different things:
 | In the example | Payment methods and the pickup place | The lines, the chosen payment method, the order number |
 
 The user can read both, so neither may hold a secret.
+
+`about` names the record of your API that the Flow [is about](#flows-about-the-same-record), once it has one.
 
 ## Client Events and Internal Events
 
@@ -348,12 +351,79 @@ const hydrator = defineHydrator({
   closes once the new one has opened. A model does that when the user wants something else and no event of the open Flow
   can make the change. A finished Flow, such as a receipt, is not taken away.
 - An older inline Flow can also **collapse** to a line, by the [`collapseOn`](flows.md#when-a-flow-collapses) of its
-  definition. By default it does so when a newer Flow of the same intent opens.
+  definition. By default it does so when a newer Flow of the same intent opens, or one about the same record.
 
-A key and `collapseOn` do different things. A key is about one thing: it removes the old card of the same order, and
-leaves the card of another order alone. Collapsing is about the whole Flow: it does not ask what the card shows, and
-removes nothing. So a Flow whose key tells things apart mostly wants `collapseOn: 'never'`. Without it, the card of
-order 1002 would collapse the card of order 1001, which the key has just kept beside it.
+A key, `collapseOn` and a record do different things:
+
+| | Says | What it does to an older Flow |
+| --- | --- | --- |
+| `instanceKey` of the hydrator | What this Flow shows, among those of its own intent | Removes the one with the same key |
+| `collapseOn` of the definition | When it is out of the way | Collapses it, and removes nothing |
+| `about` of the definition | Which record of your API it shows, whatever its intent | Keeps it up to date, and collapses it when it is `same-flow` |
+
+A Flow whose key tells things apart mostly wants `collapseOn: 'never'`. Without it, the tracker of order 1002 would
+collapse the tracker of order 1001, which the key has just kept beside it.
+
+### Flows About the Same Record
+
+In the coffee shop, three Flows show an order: its receipt, its tracker, and the question whether to cancel it. When the
+order is cancelled in one of them, the others must not go on saying that it was placed. So each of them names the order in
+`about`, and the client keeps the prop of that name as your API has it:
+
+<!-- sample setup
+import { defineFlow, type EventUnion } from '@intentflow/core'
+import { assign, setup } from 'xstate'
+import * as z from 'zod'
+import { orderSchema } from './shop/order.ts'
+const { status } = orderSchema.shape
+const internalEvents = { STATUS_CHANGED: z.object({ status }) }
+const machine = setup({
+  types: {} as {
+    input: { order: z.infer<typeof orderSchema> }
+    context: { status: z.infer<typeof status> }
+    events: EventUnion<typeof internalEvents>
+  },
+}).createMachine({
+  context: ({ input }) => ({ status: input.order.status }),
+  on: { STATUS_CHANGED: { actions: assign({ status: ({ event }) => event.status }) } },
+})
+-->
+
+```ts
+const trackOrderFlow = defineFlow({
+  intentId: 'order.track',
+  meta: { title: 'Track Order', description: 'Show where an order is', collapseOn: 'never' },
+  schema: z.object({ order: orderSchema }),
+  internalEvents,
+  machine,
+  about: {
+    record: 'order',
+    id: ({ props: { order } }) => order.id,
+    event: ({ props: { order } }) => ({ type: 'STATUS_CHANGED', status: order.status }),
+  },
+})
+```
+
+- **`record`** is the name of a prop, the same in every Flow about the record, and of the
+  [reader](registry.md#the-flows) that asks your API for it.
+- **`id`** says which one, from the props or the context. While it answers `undefined`, the Flow is about nothing: an order
+  has no number before it is placed.
+- **`event`** is only for a machine that holds a part of the record itself. An open Flow hears it when the record was read. Answer
+  `undefined` when the machine has nothing to hear.
+
+After a handler that may change something, the client asks for the record **once** and gives it to every Flow about it,
+finished ones too. A finished Flow takes no event any more, but its props still change: the receipt of a cancelled
+order can say so. What the Flow did, in its context, stays as it was.
+
+**Take from the record what is true now, and from the context what the user did.** The receipt of the coffee shop has its
+lines and its total from the context. Only whether the order was cancelled comes from the record. How far the order is
+stays with the tracker, or two cards would tell the same news.
+
+An error on an open Flow goes when the record moves its machine to another state: "The connection was lost" is over once the
+order is known to be cancelled.
+
+When the record cannot be read, the Flows stay as they are, and `onError` hears of it with the operation `read`. The
+[README of the package](../../packages/core/README.md#records-of-your-api) has all the rules.
 
 ## After a Reload
 
@@ -379,9 +449,11 @@ const client = createFlowClient({
 
 - **`sessionStorage` is the one to take in a browser.** It belongs to one tab and is gone with it. `localStorage` keeps
   everything on the device, and two tabs would write over each other. `AsyncStorage` fits in React Native.
-- **It holds what the Flows show**: orders, names, amounts. Put the user's id into the `storageKey`, and remove the text
-  when somebody signs out.
-- **Nothing expires.** A Flow from last week still shows last week's price, so your API has to refuse a total that is no
+- **It holds what the Flows show**: orders, names, amounts. Put the user's id into the `storageKey`, and
+  [clear the client](#starting-over) when somebody signs out.
+- **What a Flow is [about](#flows-about-the-same-record) is asked for again**, once for each record. A receipt from yesterday
+  shows the order as it is now.
+- **Nothing else is.** A Flow from last week still shows last week's price, so your API has to refuse a total that is no
   longer right.
 - A handler that was running when the page closed is not run again by itself. The Flow stands as before the press, with
   the error "This was interrupted, and we could not see whether it went through. Press again to find out." The next
@@ -396,8 +468,45 @@ A Flow is in one client. It does not follow the user to another tab or another d
 API is still at work never shows the answer. What must not be lost is in your API: an order that was taken is found again
 with `order.track`.
 
+## Starting Over
+
+`clear` starts a new conversation, for a button such as "New Chat" and for a user who signs out:
+
+<!-- sample setup
+import type { FlowClient } from '@intentflow/core/runtime'
+declare const client: FlowClient
+-->
+
+```ts
+await client.clear()
+```
+
+Every message and every Flow is gone at once, and the text in the `storage` by the time the promise resolves. What was under way
+does not bring any of it back: answers are stopped, and the user hears nothing of what ends later. The next message is the first
+one that a model hears of.
+
+It ends the conversation, and undoes nothing. An order that was placed is still in your API, and "Where is my order?" opens
+it again. So is one whose handler was at work: that goes on to its end, because the payment may have been taken already.
+
+The client keeps its `session` and its `storageKey`, so make another one for the next user.
+
+What the page keeps besides the client is its own to clear, such as a text in the message box or
+[what the user collapsed](../../packages/react/README.md#keeping-what-the-user-collapsed).
+
 ## News From Outside
 
-A Flow hears of nothing by itself. One that follows something has to ask: `order.track` has an event `REFRESH` with a
-handler, and a button for it, and a component can also send it on a timer. If your page has a live connection to your API
-already, it can call `client.send(instanceId, 'REFRESH')` when there is news.
+The client watches no clock and no connection. When your page hears that something has changed, from a push message or a live
+connection that it has already, tell the client which record it is, and every Flow about it is up to date:
+
+<!-- sample setup
+import type { FlowClient } from '@intentflow/core/runtime'
+declare const client: FlowClient
+-->
+
+```ts
+await client.refresh({ record: 'order', id: '1001' })
+```
+
+A Flow can also ask by itself: `order.track` has an event `REFRESH` with a handler that only reads, and a button for it, and
+a component can send it on a timer. What it finds goes to the other Flows about the order too. A Flow about no record hears
+only of what is sent to it, with `client.send(instanceId, 'REFRESH')` for example.

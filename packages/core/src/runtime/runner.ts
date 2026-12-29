@@ -22,6 +22,15 @@ export interface FlowRunner {
   handle: (request: HandleRequest, signal: AbortSignal) => Promise<HandlerResult>
   /** Whether the handlers of a Flow only read. A Flow it does not know may change something */
   isReadOnly: (intentId: string) => boolean
+  /** Asks for the record that a Flow is about. Without it, the client asks for none */
+  read?: (request: ReadRequest, signal: AbortSignal) => Promise<unknown>
+}
+
+export interface ReadRequest {
+  /** Of a Flow about the record */
+  intentId: string
+  /** Of the record in the application's API */
+  id: string
 }
 
 export interface HydrateRequest {
@@ -109,6 +118,11 @@ export function createRunner({
     },
 
     isReadOnly: (intentId) => registry.getRegistration(intentId)?.isReadOnly ?? false,
+
+    async read({ intentId, id }, signal) {
+      const { about } = find(intentId).flow
+      return about && registry.readers[about.record]?.(id, { signal })
+    },
   }
 }
 

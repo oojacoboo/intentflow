@@ -54,6 +54,7 @@ test('an order that is placed has its request, with the key and the status', asy
     changes: [{ before: 'reviewing', after: 'confirmed' }],
     apiRequests: [
       { method: 'POST', path: '/api/orders', idempotencyKey: expect.any(String), outcome: 201 },
+      { method: 'GET', path: '/api/orders/1001' },
     ],
   })
 })
@@ -119,8 +120,37 @@ test('a press beside an answer keeps its own changes and requests', async () => 
   finish?.()
   await answered
   const [press, message] = recorder.getState()
-  expect(press).toMatchObject({ name: 'CONFIRM', apiRequests: [{ path: '/api/orders' }] })
+  expect(press).toMatchObject({
+    name: 'CONFIRM',
+    apiRequests: [{ path: '/api/orders' }, { path: '/api/orders/1001' }],
+  })
   expect(message).toMatchObject({ name: 'hm', changes: [], apiRequests: [], isOver: true })
+})
+
+test('the record of an order that comes during the next message is no change of that', async () => {
+  const { server, client, recorder, flow } = openShop()
+  let answer: (() => void) | undefined
+  await client.invoke('order.place', { lines: [{ item: 'latte' }] })
+  server.network.current = async ({ method, url }, send) => {
+    if (method === 'GET' && url.endsWith('/1001')) {
+      await new Promise<void>((resolve) => (answer = resolve))
+    }
+    return send()
+  }
+  await client.send(flow('order.place'), 'CONFIRM')
+  await expect.poll(() => answer).toBeDefined()
+  // The question waits for the order that it is about, and with it the message
+  const asked = client.prompt('where is my order')
+  answer?.()
+  const orderOf = () => client.getState().flows[0]!.props.order
+  await expect.poll(orderOf).toMatchObject({ id: '1001' })
+  await asked
+  const [message, press] = recorder.getState()
+  expect(message?.changes.map(({ intentId }) => intentId)).toEqual(['order.track'])
+  expect(press).toMatchObject({
+    changes: [{ intentId: 'order.place', before: 'reviewing', after: 'confirmed' }],
+    apiRequests: [{ path: '/api/orders' }, { path: '/api/orders/1001', outcome: 200 }],
+  })
 })
 
 test('a Flow that is closed has no state after it', async () => {
@@ -141,4 +171,29 @@ test('clearing leaves what is still under way', async () => {
   expect(recorder.getState()).toMatchObject([{ name: 'order.place', isOver: false }])
   await opening
   expect(recorder.getState()).toMatchObject([{ isOver: true, changes: [{ after: 'reviewing' }] }])
+})
+
+test('a new conversation has no record of the old one, nor of what was under way in it', async () => {
+  const { client, server, recorder } = openShop()
+  let answer: (() => void) | undefined
+  await client.invoke('menu.browse')
+  server.network.current = async (_request, send) => {
+    await new Promise<void>((resolve) => (answer = resolve))
+    return send()
+  }
+  const opening = client.invoke('order.place', { lines: [{ item: 'latte' }] })
+  await vi.waitFor(() => expect(answer).toBeDefined())
+  const seen = vi.fn<() => void>()
+  recorder.subscribe(seen)
+  await client.clear()
+  expect(seen).toHaveBeenCalled()
+  expect(recorder.getState()).toEqual([])
+  answer?.()
+  await opening
+  expect(recorder.getState()).toEqual([])
+  expect(client.getState()).toMatchObject({ flows: [], errors: {} })
+
+  server.network.current = (_request, send) => send()
+  await client.invoke('menu.browse')
+  expect(recorder.getState()).toMatchObject([{ name: 'menu.browse', isOver: true }])
 })

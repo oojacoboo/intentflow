@@ -5,7 +5,8 @@ import { act, render, screen, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { describe, expect, test } from 'vitest'
 import type { ItemId } from '../../../shop/menu.ts'
-import { draftLine, type DraftLine } from '../../../shop/order.ts'
+import { draftLine, type DraftLine, type Order } from '../../../shop/order.ts'
+import { orderWith } from '../order.test.fixture.ts'
 import { PlaceOrder } from './component.tsx'
 import { placeOrderFlow, type PlaceOrderFlow } from './definition.ts'
 
@@ -30,8 +31,14 @@ const receipt = {
 function openOrder({
   lines = [draftLine('latte')],
   notice = null,
+  order,
   handlers,
-}: { lines?: DraftLine[]; notice?: string | null; handlers?: TestHandlers<PlaceOrderFlow> } = {}) {
+}: {
+  lines?: DraftLine[]
+  notice?: string | null
+  order?: Order
+  handlers?: TestHandlers<PlaceOrderFlow>
+} = {}) {
   const client = createTestClient({
     flow: placeOrderFlow,
     session: { userId: 'alex' },
@@ -43,6 +50,7 @@ function openOrder({
         { id: 'bad', label: 'Mastercard', note: 'Always declined' },
       ],
       pickupPlace: '12 Market Street',
+      order,
     },
     handlers,
   })
@@ -64,6 +72,15 @@ test('the total follows the size and the quantity', async () => {
   expect(button('Place Order: $10.50')).toBeDefined()
   await userEvent.click(button('One Fewer Latte'))
   expect(button('Place Order: $5.25')).toBeDefined()
+})
+
+test('it says where to pick the order up before it is paid for, and in the receipt', async () => {
+  openOrder({ handlers: { CONFIRM: () => ({ event: { type: 'SUCCESS', ...receipt } }) } })
+  const place = 'Pickup at 12 Market Street.'
+  expect(screen.getByText(place)).toBeDefined()
+  await userEvent.click(button('Place Order: $4.75'))
+  expect(await screen.findByText(/Pickup was set for .* at 12 Market Street\.$/)).toBeDefined()
+  expect(screen.queryByText(place)).toBeNull()
 })
 
 test('a button with nothing left to do says so, keeps focus and ignores presses', async () => {
@@ -106,6 +123,7 @@ test('an empty order can only be added to', async () => {
   expect(screen.getByText('Nothing here yet. Add something from the menu.')).toBeDefined()
   expect(screen.queryByRole('button', { name: /Place Order/ })).toBeNull()
   expect(screen.queryByRole('group', { name: 'Pay With' })).toBeNull()
+  expect(screen.queryByText(/^Pickup/)).toBeNull()
   await userEvent.click(button('Add Item'))
   expect(client.getState().flows[0]?.state).toBe('choosingItem')
   await client.raise({
@@ -239,11 +257,13 @@ test('a payment that breaks off shows the error and the order as it was', async 
   expect(button('Place Order: $4.75').disabled).toBe(false)
 })
 
-test('what there is to know about the order is told until the order changes', async () => {
-  const notice = 'We make at most 10 of one item at a time.'
-  openOrder({ notice })
+test('what there is to know about the order is told until that changes', async () => {
+  const notice = 'We make at most 10 of one item at a time, so we stopped at 10.'
+  openOrder({ notice, lines: [draftLine('latte', 'medium', 10)] })
   expect(screen.getByText(notice)).toBeDefined()
   await userEvent.click(button('Large Latte'))
+  expect(screen.getByText(notice)).toBeDefined()
+  await userEvent.click(button('One Fewer Latte'))
   expect(screen.queryByText(notice)).toBeNull()
 })
 
@@ -262,6 +282,41 @@ test('the receipt says what the shop took and charged, not what the card had', a
   )
   expect(screen.getByText('Total').parentElement?.textContent).toBe('Total$6.00')
 })
+
+/** An order that was placed, as the shop has it now */
+async function openPlaced(status: Order['status'], notice?: string) {
+  openOrder({
+    order: orderWith(status),
+    handlers: { CONFIRM: () => ({ event: { type: 'SUCCESS', ...receipt, notice } }) },
+  })
+  await userEvent.click(button('Place Order: $4.75'))
+  return screen.findByRole('heading', { name: /^Order 1001/ })
+}
+
+test('a cancelled order says where the money goes, has no button, and its name is struck', async () => {
+  const notice = 'Your first try had already gone through, so this is the order as it was then.'
+  expect((await openPlaced('cancelled', notice)).textContent).toBe('Order 1001 Was Cancelled')
+  expect(screen.getByText('$10.50 goes back to Visa ending 4242.')).toBeDefined()
+  expect(screen.queryByText(/^Paid with/)).toBeNull()
+  expect(screen.getByText('Alex').closest('.name-panel')?.querySelector('.strike')).not.toBeNull()
+  expect(screen.getByText(notice)).toBeDefined()
+  expect(screen.getByRole('listitem').textContent).toContain('Latte, large')
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(document.querySelector('.card-actions')).toBeNull()
+  // What said it when it happened is somewhere else
+  expect(document.querySelector('.card')?.getAttribute('aria-live')).toBe('off')
+})
+
+test.each(['received', 'preparing', 'ready', 'picked_up'] as const)(
+  'an order that is %s was placed, and can be tracked',
+  async (status) => {
+    expect((await openPlaced(status)).textContent).toBe('Order 1001 Was Placed')
+    expect(screen.getByText(/^Paid with Visa ending 4242\. Pickup was set for/)).toBeDefined()
+    expect(document.querySelector('.strike')).toBeNull()
+    expect(button('Track Order')).toBeDefined()
+    expect(document.querySelector('.card')?.getAttribute('aria-live')).toBeNull()
+  },
+)
 
 const openBars = () => screen.queryAllByRole('button', { expanded: true }).map(nameOf)
 const nameOf = (element: HTMLElement) => element.getAttribute('aria-label')

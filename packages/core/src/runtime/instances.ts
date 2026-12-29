@@ -48,6 +48,7 @@ export function createInstances({ getFlow, now }: InstancesOptions) {
     if (known) return known
     const flow = flowOf(record)
     const state = stateOf(record)
+    const recordId = flow.about?.id({ props: record.props, context: state.context })
     const { followUp } = state.status === 'done' ? stateMeta(flow, state, record.props) : {}
     const snapshot: FlowSnapshot = {
       v: SNAPSHOT_VERSION,
@@ -66,6 +67,7 @@ export function createInstances({ getFlow, now }: InstancesOptions) {
       displayMode: record.displayMode,
       dismissable: record.dismissable,
       ...(flow.meta.collapseOn !== 'same-flow' && { collapseOn: flow.meta.collapseOn }),
+      ...(flow.about && recordId && { about: { record: flow.about.record, id: recordId } }),
       ...(record.parentInstanceId !== undefined && { parentInstanceId: record.parentInstanceId }),
       ...(followUp && { followUp }),
       ...(record.dismissReason !== undefined && { dismissReason: record.dismissReason }),
@@ -111,6 +113,10 @@ export function createInstances({ getFlow, now }: InstancesOptions) {
         return next.status === 'dismissed' ? [] : [next]
       })
       return next
+    },
+
+    clear(): void {
+      records = []
     },
 
     /** Moves a Flow to the end of the feed, with those that it started */

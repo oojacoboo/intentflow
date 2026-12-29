@@ -1,7 +1,8 @@
 import type { FlowDefinition, FlowSnapshot } from '@intentflow/core'
 import type { FlowClientState } from '@intentflow/core/runtime'
 import type { App } from '@modelcontextprotocol/ext-apps'
-import { createDescriber, paragraphs } from '../describe.ts'
+import { userTermsInShort } from '../advice.ts'
+import { createDescriber, paragraphs, type DescriberOptions } from '../describe.ts'
 import { debounce } from './debounce.ts'
 
 export type ModelContext = ReturnType<typeof createModelContext>
@@ -16,8 +17,12 @@ export function createModelContext(
   app: App,
   getFlow: (intentId: string) => FlowDefinition | undefined,
   begin: readonly FlowSnapshot[],
+  options: Pick<DescriberOptions, 'describeForModel' | 'isUsersOwn'> = {},
 ) {
-  const { describeInstance, describeError } = createDescriber(getFlow)
+  const { describeShown, describeError } = createDescriber(getFlow, {
+    ...options,
+    onError: (error) => console.error('describeForModel broke', error),
+  })
   let flows = begin
   let errors: FlowClientState['errors'] = {}
   /** Those that the user closed since the model was told last */
@@ -27,7 +32,7 @@ export function createModelContext(
   function describe(): string {
     return paragraphs([
       ...Object.values(errors).map(describeError),
-      ...[...closed, ...flows].map((snapshot) => describeInstance(snapshot)),
+      ...[...closed, ...flows].map(describeShown).flatMap(({ text, tellUser }) => [text, tellUser]),
     ])
   }
 
@@ -36,10 +41,7 @@ export function createModelContext(
     closed = []
     if (text === '' || text === told) return
     told = text
-    if (!app.getHostCapabilities()?.updateModelContext) return
-    app.updateModelContext({ content: [{ type: 'text', text }] }).catch((error: unknown) => {
-      console.warn('The host did not take the new state of the Flow', error)
-    })
+    tellModel(app, `${text}\n\n${asTheUserSeesIt}`)
   })
 
   return {
@@ -68,3 +70,20 @@ export function createModelContext(
     end: () => news.flush(),
   }
 }
+
+/** Takes back what the result said of a card that the page then could not draw */
+export function reportNotShown(app: App): void {
+  tellModel(
+    app,
+    `This card could not be shown, so the user sees nothing of its Flow. Tell them in words what they ask about it. ${userTermsInShort}`,
+  )
+}
+
+function tellModel(app: App, text: string): void {
+  if (!app.getHostCapabilities()?.updateModelContext) return
+  app.updateModelContext({ content: [{ type: 'text', text }] }).catch((error: unknown) => {
+    console.warn('The host did not take what the model is to know of the Flow', error)
+  })
+}
+
+const asTheUserSeesIt = `This is how the card stands now, in place of what you read of it before. The user did this on the card and sees it there, so it is no news to them. It is here for what they write next: answer that, and leave the rest of this out. What is finished is done. If they want it changed, say that it is done, and do it once more only if they ask for another one. ${userTermsInShort}`

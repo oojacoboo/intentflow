@@ -33,6 +33,12 @@ export interface AgentTurn {
   readonly text: string
   /** Earlier messages, oldest first. The tool calls made for them are not included: `flows` has what became of them */
   readonly messages: ConversationMessage[]
+  /**
+   * Which conversation of the client it is: 1 for the one that it started with, one more after each `clear`
+   *
+   * For an agent that keeps something of a conversation. After a reload the client counts from 1 again.
+   */
+  readonly conversation: number
   /** Aborted when the user stops the answer, was asked something, or the time is up */
   readonly signal: AbortSignal
   /** Every way to act on the Flows, made when the turn begins. Calls run one at a time, in the order they were made */

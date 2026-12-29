@@ -3,6 +3,8 @@ import { Children, type ReactNode, type Ref } from 'react'
 export interface CardProps {
   ref?: Ref<HTMLDivElement>
   title: string
+  /** For one that changes behind something that says the same, so that it is not read out twice */
+  isSilent?: boolean
   /** What the shop printed under the title, on the blue */
   printed?: ReactNode
   /** What is on the white paper below; without it the card is all blue */
@@ -10,9 +12,9 @@ export interface CardProps {
 }
 
 /** A solid printed block with the title, and white paper under it */
-export function Card({ ref, title, printed, children }: CardProps) {
+export function Card({ ref, title, isSilent = false, printed, children }: CardProps) {
   return (
-    <div ref={ref} className="card">
+    <div ref={ref} className="card" aria-live={isSilent ? 'off' : undefined}>
       <PrintedBlock>
         <h2 className="card-title">{title}</h2>
         {printed}

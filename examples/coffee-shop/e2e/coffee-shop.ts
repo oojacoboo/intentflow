@@ -11,6 +11,13 @@ export { expect }
 /** In milliseconds; what is pressed sooner after a press can be its second half */
 export const doublePress = 600
 
+/** What the browser says of a request to the model that the page ended, in Chromium, Firefox and WebKit */
+export const abortedAnswer =
+  /\/agent: (net::ERR_ABORTED|NS_BINDING_ABORTED|Load request cancelled)$/
+
+/** Where the page reads one order by its number */
+const orderAddress = /\/api\/orders\/\d+$/
+
 /** The page as a customer uses it */
 export class CoffeeShop {
   readonly page: Page
@@ -18,6 +25,7 @@ export class CoffeeShop {
   readonly conversation: Locator
   readonly inspector: Locator
   readonly inspectorToggle: Locator
+  readonly newChat: Locator
   /** What the browser reported as wrong so far. A test takes out what it expects with `expectProblem` */
   readonly problems: string[]
 
@@ -27,6 +35,7 @@ export class CoffeeShop {
     this.conversation = page.getByRole('log', { name: 'Conversation' })
     this.inspector = page.getByRole('complementary', { name: 'Under the Hood' })
     this.inspectorToggle = page.getByRole('button', { name: 'Under the Hood' })
+    this.newChat = page.getByRole('button', { name: 'New Chat' })
     this.problems = watchForProblems(page)
   }
 
@@ -71,6 +80,17 @@ export class CoffeeShop {
       )
   }
 
+  /** Nothing is said or open, nothing is written, and the shop asks what it can get */
+  async expectStartPage() {
+    await expect(
+      this.conversation.locator('article, .message, .stopped, [role=alert]'),
+    ).toHaveCount(0)
+    await expect(this.page.getByRole('heading', { name: 'What can I get you?' })).toBeInViewport()
+    await expect(this.page.getByRole('list', { name: 'Suggestions' })).toBeVisible()
+    await expect(this.page.getByRole('dialog')).toHaveCount(0)
+    await expect(this.message).toHaveValue('')
+  }
+
   /** Takes out the problems that a test provokes: the browser reports each refusal of the API as one */
   async expectProblem(text: RegExp) {
     await expect.poll(() => this.problems.some((problem) => text.test(problem))).toBe(true)
@@ -104,26 +124,102 @@ export class CoffeeShop {
     return () => release?.()
   }
 
+  /**
+   * Does something, and waits for the last of the reads of an order that the page begins because of it
+   *
+   * The page shows nothing of such a read. The browser reports one that a reload or New Chat cuts off, and the page
+   * reports one whose answer it had not taken in yet.
+   */
+  private async untilRead(act: () => Promise<void>, reads = 1) {
+    const taken = await this.page.evaluateHandle(watchAnswers)
+    let begun = 0
+    const [last] = await Promise.all([
+      this.page.waitForRequest((request) => {
+        if (request.method() === 'GET' && orderAddress.test(request.url())) begun += 1
+        return begun === reads
+      }),
+      act(),
+    ])
+    const response = await last.response()
+    // It failed, which is among the problems already
+    if (!response) return
+    await response.finished()
+    // The network can be done with an answer before the page is
+    await expect
+      .poll(async () => (await taken.jsonValue()).filter((url) => orderAddress.test(url)).length)
+      .toBeGreaterThanOrEqual(reads)
+  }
+
   /** Orders with the first payment method and waits for the receipt */
   async order(prompt = 'Order a large latte'): Promise<Locator> {
     await this.say(prompt)
     const order = this.flow('Place Order')
-    await order.getByRole('button', { name: /^Place Order/ }).click()
-    await expect(order.getByRole('heading', { name: /^Order \d+ Was Placed$/ })).toBeVisible()
+    await this.untilRead(async () => {
+      await order.getByRole('button', { name: /^Place Order/ }).click()
+      await expect(order.getByRole('heading', { name: /^Order \d+ Was Placed$/ })).toBeVisible()
+    })
     return order
   }
 
+  /** Has "my order" mean this one, as the tests beside this order for the same customer. Returns its number */
+  async makeLatest(order: Locator): Promise<string> {
+    const [id] = /\d+/.exec((await order.getByRole('heading').textContent())!)!
+    await this.page.route('**/api/orders/latest', (route) =>
+      // Not `continue`, for a test that answers these requests itself
+      route.fallback({
+        url: route
+          .request()
+          .url()
+          .replace(/latest$/, id),
+      }),
+    )
+    return id
+  }
+
+  /** Says "cancel my order" and says yes, up to the dialog that says that it is cancelled */
+  async cancelInWords(): Promise<Locator> {
+    await this.say('cancel my order')
+    const dialog = this.overlay('Cancel Order')
+    await this.untilRead(async () => {
+      await dialog.getByRole('button', { name: 'Cancel Order' }).click()
+      await expect(dialog.getByRole('heading', { name: /^Order \d+ Is Cancelled$/ })).toBeVisible()
+    })
+    return dialog
+  }
+
   async track(order: Locator): Promise<Locator> {
-    await order.getByRole('button', { name: 'Track Order' }).click()
     const tracking = this.flow('Track Order')
-    await expect(tracking).toBeVisible()
+    // It opens with the order, and asks for it anew when its card appears. Under StrictMode, which only the dev server
+    // has, it asks a third time
+    await this.untilRead(async () => {
+      await order.getByRole('button', { name: 'Track Order' }).click()
+      await expect(tracking).toBeVisible()
+    }, 2)
     return tracking
   }
+}
+
+/** Runs in the page: the addresses of the answers that it has taken in from now on, broken ones included */
+function watchAnswers(): string[] {
+  const taken: string[] = []
+  // oxlint-disable-next-line typescript/unbound-method -- it is called on the answer below
+  const { json } = Response.prototype
+  Response.prototype.json = async function (this: Response) {
+    try {
+      return await json.call(this)
+    } finally {
+      taken.push(this.url)
+    }
+  }
+  return taken
 }
 
 /** The file for a picture of the page */
 export const picture = (name: string) =>
   `${playwright.info().project.outputDir}/screenshots/${name}.png`
+
+/** How WebKit, Chromium and Firefox name a request that the page itself ended by loading anew */
+const CUT_OFF = new Set(['Load request cancelled', 'net::ERR_ABORTED', 'NS_BINDING_ABORTED'])
 
 /** What the browser reports as wrong on the page from now on */
 export function watchForProblems(page: Page): string[] {
@@ -145,9 +241,12 @@ export function watchForProblems(page: Page): string[] {
     )
   })
   page.on('pageerror', (error) => problems.push(error.message))
-  page.on('requestfailed', (request) =>
-    problems.push(`${request.url()}: ${request.failure()?.errorText}`),
-  )
+  page.on('requestfailed', (request) => {
+    const reason = request.failure()?.errorText
+    // A reload that cuts off a font's loading, which a slow run does, is reported as a failed request
+    if (request.resourceType() === 'font' && reason !== undefined && CUT_OFF.has(reason)) return
+    problems.push(`${request.url()}: ${reason}`)
+  })
   page.on('response', (response) => {
     if (response.status() >= 400) problems.push(`${response.url()}: ${response.status()}`)
   })

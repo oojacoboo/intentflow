@@ -43,6 +43,7 @@ export const createShopFlows = (api: ShopApi) =>
   createRegistry({
     name: 'coffee-shop',
     version: '1.0.0',
+    readers: { order: (id, { signal }) => api.findOrder(id, { signal }) },
     flows: [browseMenu, placeOrder(api), trackOrder(api), cancelOrder(api)],
   })
 ```
@@ -65,7 +66,10 @@ export const client = createFlowClient({
 })
 ```
 
-Each entry is a `FlowRegistration`:
+`readers` says how to ask your API for a record that Flows are [about](state-and-events.md#flows-about-the-same-record), one
+for each name in `about`. It answers `undefined` when there is no such record.
+
+Each entry of `flows` is a `FlowRegistration`:
 
 | Part | Made with | What it is |
 | --- | --- | --- |
@@ -261,6 +265,7 @@ page loads, not when a user gets there. It refuses:
   these a model says [how well its request fits](../guides/ai-orchestration.md#when-a-request-does-not-fit), and which open
   Flow a new one takes the place of
 - an entry without a `flow` or an `intent`
+- a Flow that is about a record which has no reader
 - an intent, hydrator or handlers that belong to another Flow, or to another definition with the same `intentId`
 - a Flow without a hydrator that requires a prop which is not among its entities, because it could never open
 - `defaultPermissions` with a rule that does not exist, or an `auth` other than `'anonymous'` and `'authenticated'`.

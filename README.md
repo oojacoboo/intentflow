@@ -120,9 +120,11 @@ make start    # starts it, and prints what to do next
 
 `make init` asks where you want to try the [coffee shop example](examples/coffee-shop/README.md):
 
-- **In your own agent.** `make start` starts an MCP server and prints how to connect Claude Code, Codex, Claude Desktop or
-  another agent to it. For Claude Code it is
-  `claude mcp add --transport http coffee-shop http://localhost:4102/mcp`. Then ask it for a large latte.
+- **In your own agent.** `make start` starts an MCP server, and you add it to your agent by hand. For Claude Code that is
+  `claude mcp add --transport http coffee-shop http://localhost:4102/mcp`, and there is
+  [an entry for each of the others](examples/coffee-shop/README.md#connect-your-agent), such as Claude Desktop, Codex, the
+  ChatGPT desktop app, Cursor and Visual Studio Code. Then ask it for a large latte. Claude and ChatGPT on the web call from
+  the internet and cannot reach your computer.
 - **In the browser.** `make start` prints the address of the shop, <http://localhost:4100>, and starts the MCP server
   as well. You choose what answers there: a Claude or OpenAI model with your API key, Claude Code with your own
   subscription (experimental, for your own use), or keywords, which need no account.
@@ -163,7 +165,7 @@ and does, and the last four are where one definition of it renders.
 | Keeps a model from an action with consequences | By default | Opt-in approval | Opt-in approval | Opt-in approval | Opt-in interrupt | Opt-in, or the host asks | Rules for hosts |
 | Renders in your own web app | Yes | Yes | Yes | Yes | Events only | If you build a host | Yes |
 | Renders in React Native, with native components | Yes, not yet on a device | Yes | Its own widgets only | Yes | Events only | No | Community renderer |
-| Renders inside Claude, ChatGPT and other MCP hosts | Yes, not yet in a real host | No | Yes | No | No | Yes | You bundle the renderer |
+| Renders inside Claude, ChatGPT and other MCP hosts | Yes, one card in Claude so far | No | Yes | No | No | Yes | You bundle the renderer |
 | Becomes text where a host shows no UI | Yes | Chat channels only | Yes | In a terminal | Interrupts only | You write the text | You write the text |
 
 "By default" stands for two rules, which the client enforces. [On a page](docs/guides/agents.md#who-may-press-what), an
@@ -206,8 +208,8 @@ keywords, on a scripted model, and in a small MCP host page of our own. These ha
 
 - a live model, in a matcher or in the agent (the tests use mocks and prepared answers)
 - Claude Code with a subscription as what answers in the browser (the tests use a stand-in for it)
-- a real MCP host, such as Claude or ChatGPT; Claude Code and Codex accept the commands that connect them, and nobody has
-  ordered through them yet
+- a real MCP host, such as Claude or ChatGPT, past one order that the Claude desktop app showed as a card, and a few that Claude Code
+  opened and changed; Codex accepts the command that connects it, and nobody has placed an order through either of the two yet
 - Safari itself, on a Mac or a phone; the tests use its engine on Linux
 - React Native on a device, and on Android; the [app](examples/coffee-shop-native/README.md) ran in the iPhone simulator with keywords,
   is tested in Node and is bundled for iOS and Android

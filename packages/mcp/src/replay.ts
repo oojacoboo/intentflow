@@ -1,10 +1,8 @@
 import {
-  applyEvent,
   dropNullOptionals,
   FlowError,
   parseClientEvent,
   restoreMachine,
-  stateMeta,
   toolName,
   type FlowDefinition,
   type FlowSnapshot,
@@ -25,7 +23,8 @@ import {
 } from '@intentflow/core/runtime'
 import * as z from 'zod'
 import { hashOf } from './hash.ts'
-import { assertWanted, doesNotFit, Refusal } from './refusal.ts'
+import { assertWanted, checkCall, doesNotFit, Refusal } from './refusal.ts'
+import { startsChild } from './starts-child.ts'
 
 /** An event as a model gives it */
 export interface ModelEvent {
@@ -136,16 +135,9 @@ export function createReplay({
       const message = `The Flow does not take "${type}" in this state, so nothing was done.`
       throw new Refusal(code, message)
     }
-    if (startsChild(event)) throw opensAnother(tool)
-    return event
-  }
-
-  function startsChild(event: UntypedEvent): boolean {
     const { machine, props } = getRecord()
-    const state = restoreMachine(flow, machine)
-    const { child } = stateMeta(flow, applyEvent(flow, state, event).state, props)
-    if (!child) return false
-    return JSON.stringify(child) !== JSON.stringify(stateMeta(flow, state, props).child)
+    if (startsChild(flow, restoreMachine(flow, machine), props, event)) throw opensAnother(tool)
+    return event
   }
 
   const runsHandler = (event: UntypedEvent): boolean =>
@@ -154,7 +146,7 @@ export function createReplay({
   /** Throws unless the input parses and, with a reading, is sure enough and leaves nothing out */
   function checkOpening(entities: Record<string, unknown>, reading?: Reading, path?: string): void {
     try {
-      engine.check({ intentId, entities, reading })
+      checkCall(() => engine.check({ intentId, entities, reading }))
     } catch (thrown) {
       const { code, details } = FlowError.from(thrown)
       if (code !== 'INVALID_ENTITIES') throw thrown
@@ -195,7 +187,7 @@ export function createReplay({
         }
       }
       const event = admit(events.at(-1)!, events.length - 1)
-      engine.check({ instanceId, event, reading })
+      checkCall(() => engine.check({ instanceId, event, reading }))
       return { event, needsYes: runsHandler(event) }
     },
 

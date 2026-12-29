@@ -1,4 +1,5 @@
 import { summaryOf } from '@intentflow/coffee-shop/flows/shared/summary.ts'
+import { useEndedQuestion } from '@intentflow/coffee-shop/flows/shared/use-ended-question.ts'
 import { placeAsides, type Aside, type AsideStore } from '@intentflow/coffee-shop/web/answers.ts'
 import { links as shopLinks } from '@intentflow/coffee-shop/web/links.ts'
 import type { ClarifyOption, FlowErrorPayload, FlowSnapshot } from '@intentflow/core'
@@ -53,11 +54,18 @@ export function Conversation({ choices, asides, onChoose, children }: Conversati
     onForget: choices.forget,
   })
   const last = messages.at(-1)
-  /** What the last message of the customer opened */
-  const newestFlow = messages
-    .slice(messages.findLastIndex(({ role }) => role === 'user') + 1)
-    .findLast((message) => message.role === 'flow')
+  /** What came after the last message of the customer */
+  const answer = messages.slice(messages.findLastIndex(({ role }) => role === 'user') + 1)
+  const newestFlow = answer.findLast(({ role }) => role === 'flow')
   const newestInstanceId = newestFlow?.role === 'flow' ? newestFlow.instanceId : undefined
+  /** What to show of the feed. A Flow is the answer, and what the model says after it stays below it */
+  const latest = last?.role === 'assistant' && newestFlow ? newestFlow : last
+  const beforeLatest = latest && messages[messages.indexOf(latest) - 1]
+  /** The Flow above the latest one, which that has just made a strip */
+  const stripAboveId =
+    latest?.role === 'flow' && beforeLatest?.role === 'flow' && isCollapsed(beforeLatest.instanceId)
+      ? beforeLatest.instanceId
+      : undefined
   const placed = placeAsides(asides, messages)
   const lastAside = last && placed.get(last.id)?.at(-1)
   const lastAsideId = lastAside?.id
@@ -100,24 +108,24 @@ export function Conversation({ choices, asides, onChoose, children }: Conversati
     // Only what is added below counts, not a Flow further up that changes
     const news = [clarification, error, lastAsideId]
     const hasNews = news.some(isNew)
-    const hasMessage = isNew(last?.id)
-    for (const added of [last?.id, ...news]) seen.current.add(added)
+    const hasMessage = isNew(latest?.id)
+    for (const added of [last?.id, latest?.id, ...news]) seen.current.add(added)
     if (!hasMessage && !hasNews) {
       // The answer grows while it is written. A customer who has scrolled up stays there
-      if (last?.role === 'assistant' && isAtEnd.current) scrollToEnd()
+      if (latest?.role === 'assistant' && isAtEnd.current) scrollToEnd()
       return
     }
 
     isAtEnd.current = true
     scrollToEnd()
-    if (hasNews || last?.role !== 'flow') return
-    // A new Flow that is taller than the screen is read from its top, until something is said after it
-    measure(last.instanceId, (top, contentHeight) => {
+    if (hasNews || latest?.role !== 'flow') return
+    // A new Flow that is taller than the screen is read from its top
+    measure(stripAboveId ?? latest.instanceId, (top, contentHeight) => {
       if (contentHeight - scrolled.current.height <= top) return
       isAtEnd.current = false
       scrollerRef.current?.scrollTo({ y: top - gutter, animated: false })
     })
-  }, [last, lastAsideId, clarification, error, measure, scrollToEnd, seen])
+  }, [last, latest, stripAboveId, lastAsideId, clarification, error, measure, scrollToEnd, seen])
 
   // A press at the end of a long Flow can be refused at its top
   useEffect(() => {
@@ -128,8 +136,11 @@ export function Conversation({ choices, asides, onChoose, children }: Conversati
     }
   }, [errors, showTop, seen])
 
+  // The answer, such as that the order is cancelled, stands at its top
+  useEndedQuestion(showTop)
+
   // Read out once it is complete, not piece by piece. A Flow says by its title that it is there
-  const spoken = messages.findLast(({ role }) => role === 'assistant')
+  const spoken = answer.findLast(({ role }) => role === 'assistant')
   const newestTitle = flows.find(({ instanceId }) => instanceId === newestInstanceId)?.title
   useAnnouncement(!isAnswering && spoken?.role === 'assistant' ? spoken.text : undefined)
   useAnnouncement(newestTitle && `${newestTitle} is open`, { about: newestInstanceId })

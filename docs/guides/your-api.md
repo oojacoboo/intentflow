@@ -143,6 +143,10 @@ What a hydrator returns is in the user's browser, and perhaps in its storage. A 
 reads it as well, so it is with the provider of that model, unless `includeFlowData` is `false`. Over MCP, the host gets it
 in any case. If your API sends a whole customer record and the component shows the first name, the rest has left too.
 
+The same holds for the route behind a [reader](../concepts/registry.md#the-flows), such as `GET /api/orders/1001`, which the
+client asks each time an order may have changed. It is a route like any other: it looks only among the orders of the
+customer who asks, and answers 404 for the rest. Have your reader turn that into `undefined`.
+
 ### 6. Take the Same Requests From Every Client
 
 The page, the app and the MCP server send the same requests to the same routes. The rules are then written once, and it

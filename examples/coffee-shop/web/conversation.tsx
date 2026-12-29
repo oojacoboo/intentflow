@@ -2,6 +2,7 @@ import type { ClarifyOption, FlowErrorPayload, FlowSnapshot } from '@intentflow/
 import { FlowRenderer, useCollapsedFlows, useIntentFlow } from '@intentflow/react'
 import {
   Fragment,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -9,12 +10,14 @@ import {
   useState,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react'
 import { Button } from '../components/button.tsx'
 import { Handwriting } from '../components/handwriting.tsx'
 import { HandDrawnFrame } from '../components/marks.tsx'
 import { Problem } from '../components/problem.tsx'
 import { SummaryStrip } from '../flows/shared/flow-frame.tsx'
+import { useEndedQuestion } from '../flows/shared/use-ended-question.ts'
 import { placeAsides, type Aside, type AsideStore } from './answers.ts'
 import { forgetChoice, keepChoice, readChoices } from './collapse-choices.ts'
 import { links } from './links.ts'
@@ -46,10 +49,17 @@ export function Conversation({ asides, onChoose, children }: ConversationProps) 
   const newestFlow = messages
     .slice(messages.findLastIndex(({ role }) => role === 'user') + 1)
     .findLast(({ role }) => role === 'flow')
+  /** What to show of the feed. A Flow is the answer, and what the model says after it stays below it */
+  const latest = last?.role === 'assistant' && newestFlow ? newestFlow : last
+  const beforeLatest = latest && messages[messages.indexOf(latest) - 1]
+  /** Whether the latest Flow has just made a strip of the one above it */
+  const isBelowStrip =
+    latest?.role === 'flow' && beforeLatest?.role === 'flow' && isCollapsed(beforeLatest.instanceId)
   const placed = placeAsides(asides, messages)
   const lastAsideId = last && placed.get(last.id)?.at(-1)?.id
   const seen = useRef(new Set<unknown>())
   const isAtEnd = useRef(true)
+  const afterPress = useAfterPress(scrollerRef)
 
   useEffect(() => {
     const scroller = scrollerRef.current!
@@ -60,32 +70,54 @@ export function Conversation({ asides, onChoose, children }: ConversationProps) 
     // Only what is added below counts, not a Flow further up that changes
     const news = [clarification, error, lastAsideId]
     const hasNews = news.some(isNew)
-    const hasMessage = isNew(last?.id)
-    for (const added of [last?.id, ...news]) seen.current.add(added)
+    const hasMessage = isNew(latest?.id)
+    for (const added of [last?.id, latest?.id, ...news]) seen.current.add(added)
     if (!hasMessage && !hasNews) {
       // The answer grows while it is written. A visitor who has scrolled up stays there
-      if (last?.role === 'assistant' && isAtEnd.current) scrollToEnd()
+      if (latest?.role === 'assistant') {
+        afterPress(() => {
+          if (isAtEnd.current) scrollToEnd()
+        })
+      }
       return
     }
 
-    scrollToEnd()
-    // A new Flow that is taller than the screen is read from its top, until something is said after it
-    const flow = hasNews || last?.role !== 'flow' ? null : lastFlowRef.current
-    const isTall = flow && topOf(flow) < topOf(scroller)
-    if (isTall) flow.scrollIntoView()
-    // Known here before the scroll event, which can come after the next piece of the answer
-    isAtEnd.current = !isTall
-  }, [last, lastAsideId, clarification, error, lastFlowRef, seen])
+    afterPress(() => {
+      scrollToEnd()
+      // A new Flow that is taller than the screen is read from its top
+      const flow = hasNews || latest?.role !== 'flow' ? null : lastFlowRef.current
+      // With the strip above it, which can have the focus that was on the button of that card
+      const start = isBelowStrip ? flow?.previousElementSibling : flow
+      const isTall = Boolean(start && topOf(start) < topOf(scroller))
+      if (isTall) start?.scrollIntoView()
+      // Known here before the scroll event, which can come after the next piece of the answer
+      isAtEnd.current = !isTall
+    })
+  }, [last, latest, isBelowStrip, lastAsideId, clarification, error, lastFlowRef, seen, afterPress])
 
   // A press at the end of a long Flow can be refused at its top
   useEffect(() => {
     for (const [instanceId, refusal] of Object.entries(errors)) {
       if (instanceId === '' || seen.current.has(refusal)) continue
       seen.current.add(refusal)
-      const flow = document.getElementById(instanceId)
-      flow?.querySelector('[role=alert]')?.scrollIntoView({ block: 'nearest' })
+      afterPress(() => {
+        const flow = document.getElementById(instanceId)
+        flow?.querySelector('[role=alert]')?.scrollIntoView({ block: 'nearest' })
+      })
     }
-  }, [errors, seen])
+  }, [errors, seen, afterPress])
+
+  const showTop = useCallback(
+    (instanceId: string) => {
+      afterPress(() => {
+        const flow = document.getElementById(instanceId)?.closest('article')
+        if (flow && topOf(flow) < topOf(scrollerRef.current!)) flow.scrollIntoView()
+      })
+    },
+    [afterPress],
+  )
+  // The answer, such as that the order is cancelled, stands at its top
+  useEndedQuestion(showTop)
 
   return (
     <div
@@ -150,6 +182,44 @@ export function Conversation({ asides, onChoose, children }: ConversationProps) 
       {children}
     </div>
   )
+}
+
+/** Returns a function that scrolls at once, or once a press in the element is over, so that it lands where it began */
+function useAfterPress(scrollerRef: RefObject<HTMLElement | null>) {
+  const isPressed = useRef(false)
+  const waiting = useRef<(() => void)[]>([])
+
+  useEffect(() => {
+    const listeners = new AbortController()
+    const options = { capture: true, signal: listeners.signal }
+    const begin = () => {
+      isPressed.current = true
+    }
+    const end = () => {
+      isPressed.current = false
+      for (const scroll of waiting.current.splice(0)) scroll()
+    }
+    scrollerRef.current!.addEventListener('pointerdown', begin, options)
+    // Not pointerup: the click comes after it, and goes to what is under a finger by then. The other two come in place of
+    // a click
+    for (const type of ['click', 'auxclick', 'pointercancel']) {
+      window.addEventListener(type, end, options)
+    }
+    // None of them comes for a button that is disabled by the end of the press
+    window.addEventListener(
+      'pointerup',
+      ({ target }) => target instanceof Element && target.closest(':disabled') && end(),
+      options,
+    )
+    // Nor when what was pressed is gone, so the next move ends that press
+    window.addEventListener('pointermove', ({ buttons }) => buttons === 0 && end(), options)
+    return () => listeners.abort()
+  }, [scrollerRef])
+
+  return useCallback((scroll: () => void) => {
+    if (isPressed.current) waiting.current.push(scroll)
+    else scroll()
+  }, [])
 }
 
 function Welcome() {

@@ -2,7 +2,7 @@ import type { FlowSnapshot } from '@intentflow/core'
 import { useFlowError } from '@intentflow/react'
 import type { Ref } from 'react'
 import { Card, type CardProps } from '../../components/card.tsx'
-import { FlowStrip } from '../../components/flow-strip.tsx'
+import { FlowEnd, FlowStrip } from '../../components/flow-strip.tsx'
 import { Problem } from '../../components/problem.tsx'
 import { summaryOf } from './summary.ts'
 
@@ -39,4 +39,10 @@ export function SummaryStrip({ ref, snapshot, isCollapsed, onToggle }: SummarySt
       onPress={onToggle}
     />
   )
+}
+
+/** What became of a Flow whose card was closed */
+export function EndedSummary({ snapshot }: Pick<SummaryStripProps, 'snapshot'>) {
+  const { title, line, hasProblem = false } = summaryOf(snapshot)
+  return <FlowEnd title={title} line={line} isDone={!hasProblem} />
 }

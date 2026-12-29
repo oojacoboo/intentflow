@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test'
-import { doublePress, expect, test } from './coffee-shop.ts'
+import { doublePress, expect, picture, test } from './coffee-shop.ts'
 
 test(
   'orders in words, adds an item, pays, tracks and cancels',
@@ -35,6 +35,10 @@ test(
     await expect(question).toBeHidden()
     await expect(tracking.getByText('Cancelled', { exact: true })).toBeVisible()
     await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeVisible()
+    await expect(
+      shop.strip(/^Order \d+ Was Cancelled \$9\.00 goes back to Gift Card\.$/),
+    ).toBeVisible()
+    expect(await shop.feed()).toEqual(['Order a large latte', '[Place Order]', '[Track Order]'])
   },
 )
 
@@ -237,9 +241,13 @@ test.describe('an order cancelled in words', () => {
     await page.keyboard.press('Enter')
     await expect(question).toBeHidden()
     await expect(
-      shop.conversation.getByText(/Order \d+ is cancelled\. \$5\.25 goes back to Amex/),
+      shop.flow('Track Order').getByRole('heading', { name: 'Cancelled' }),
     ).toBeInViewport()
-    await expect(shop.flow('Place Order').getByRole('heading')).toHaveText(/^Order \d+ Was Placed$/)
+    await expect(
+      shop.strip(/^Order \d+ Was Cancelled \$5\.25 goes back to Amex ending 1005\.$/),
+    ).toBeVisible()
+    // Where "cancel my order" was written
+    await expect(shop.message).toBeFocused()
   })
 
   test('still says so after a double click', async ({ shop, page }) => {
@@ -248,6 +256,154 @@ test.describe('an order cancelled in words', () => {
     await page.waitForTimeout(doublePress)
     await expect(question.getByRole('heading', { name: /Is Cancelled$/ })).toBeVisible()
   })
+})
+
+test(
+  'Track Order collapses the order, and the tracker is what is seen',
+  { tag: '@mobile' },
+  async ({ shop, page }) => {
+    const order = await shop.order()
+    const tracking = await shop.track(order)
+    await expect(shop.strip(/^Order \d+ Was Placed 1 × Latte, large\. \$5\.25\.$/)).toBeVisible()
+    await expect(order.getByRole('button', { name: 'Track Order' })).toBeHidden()
+    await expect(tracking.getByRole('heading', { name: /^Order \d+$/ })).toBeInViewport()
+    const before = await shop.feed()
+    expect(before).toEqual(['Order a large latte', '[Place Order]', '[Track Order]'])
+    await page.reload()
+    await expect(shop.strip(/^Order \d+ Was Placed/)).toBeVisible()
+    expect(await shop.feed()).toEqual(before)
+  },
+)
+
+test(
+  "cancelled in words: the tracker is the last answer, and the order's strip says so",
+  { tag: ['@mobile', '@dev-server'] },
+  async ({ shop, page }) => {
+    const order = await shop.order()
+    const id = await shop.makeLatest(order)
+    const dialog = await shop.cancelInWords()
+    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(dialog).toBeHidden()
+
+    const tracking = shop.flow('Track Order')
+    const strip = shop.strip(`Order ${id} Was Cancelled $5.25 goes back to Visa ending 4242.`)
+    const isAsItShould = async () => {
+      await expect(tracking.getByRole('heading', { name: 'Cancelled' })).toBeInViewport()
+      await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeVisible()
+      await expect(strip).toBeVisible()
+      // No text beside them, and one tracker
+      expect(await shop.feed()).toEqual([
+        'Order a large latte',
+        '[Place Order]',
+        'cancel my order',
+        '[Track Order]',
+      ])
+    }
+    await isAsItShould()
+    await page.reload()
+    await isAsItShould()
+
+    await strip.click()
+    await expect(order.getByRole('heading')).toHaveText(`Order ${id} Was Cancelled`)
+    await expect(order.locator('.card').getByRole('button')).toHaveCount(0)
+    await expect(order.locator('.card').getByText('$5.25 goes back to')).toBeVisible()
+  },
+)
+
+test('a reload while the dialog says that an order is cancelled: it ends in the same way', async ({
+  shop,
+  page,
+}) => {
+  await shop.makeLatest(await shop.order())
+  const dialog = await shop.cancelInWords()
+  await page.reload()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(
+    shop.flow('Track Order').getByRole('heading', { name: 'Cancelled' }),
+  ).toBeInViewport()
+  await expect(shop.strip(/^Order \d+ Was Cancelled/)).toBeVisible()
+})
+
+test('an order that was cancelled somewhere else says so after a reload', async ({
+  shop,
+  page,
+}) => {
+  const order = await shop.order()
+  const id = await shop.makeLatest(order)
+  const cancelled = await page.request.post(`api/orders/${id}/cancellation`)
+  expect(cancelled.ok()).toBe(true)
+  await expect(order.getByRole('heading')).toHaveText(`Order ${id} Was Placed`)
+  await page.reload()
+  await expect(order.getByRole('heading')).toHaveText(`Order ${id} Was Cancelled`)
+  await expect(order.getByRole('button')).toHaveCount(0)
+})
+
+for (const [width, height] of [
+  [320, 640],
+  [375, 553],
+  [390, 844],
+  [1280, 640],
+] as const) {
+  test(`what the customer waits for is in view, at ${width} by ${height}`, async ({
+    shop,
+    page,
+  }) => {
+    await page.setViewportSize({ width, height })
+    // Under the Hood is open or not by the size it starts with
+    await page.reload()
+    const order = await shop.order()
+    const tracking = await shop.track(order)
+    // The strip above has the focus that was on Track Order
+    const strip = shop.strip(/^Order \d+ Was Placed/)
+    await expect(strip).toBeInViewport({ ratio: 1 })
+    const masthead = (await page.getByRole('banner').boundingBox())!
+    expect((await strip.boundingBox())!.y).toBeGreaterThanOrEqual(masthead.y + masthead.height)
+    await expect(tracking.getByRole('heading', { name: /^Order \d+$/ })).toBeInViewport()
+
+    await tracking.getByRole('button', { name: 'Cancel Order' }).click()
+    await shop.overlay('Cancel Order').getByRole('button', { name: 'Cancel Order' }).click()
+    await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeAttached()
+    await expect(tracking.getByRole('heading', { name: /^Order \d+$/ })).toBeInViewport({
+      ratio: 1,
+    })
+    await expect(tracking.getByRole('heading', { name: 'Cancelled' })).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: picture(`cancelled-in-view-${width}`) })
+  })
+}
+
+test('a question whose order was cancelled somewhere else answers itself', async ({
+  shop,
+  page,
+}) => {
+  const id = await shop.makeLatest(await shop.order())
+  await shop.say('cancel my order')
+  const dialog = shop.overlay('Cancel Order')
+  await expect(dialog.getByRole('heading', { name: `Cancel Order ${id}?` })).toBeVisible()
+  const cancelled = await page.request.post(`api/orders/${id}/cancellation`)
+  expect(cancelled.ok()).toBe(true)
+  await page.reload()
+  await expect(dialog.getByRole('heading', { name: `Order ${id} Is Cancelled` })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(
+    shop.flow('Track Order').getByRole('heading', { name: 'Cancelled' }),
+  ).toBeInViewport()
+})
+
+test('a tracker that cannot open after a cancellation can be tried again', async ({
+  shop,
+  page,
+}) => {
+  await shop.makeLatest(await shop.order())
+  const dialog = await shop.cancelInWords()
+  await page.route('**/api/orders/*', (route) => route.abort())
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  await expect(shop.conversation.getByText('The shop cannot be reached.')).toBeInViewport()
+  await page.unroute('**/api/orders/*')
+  await shop.conversation.getByRole('button', { name: 'Try Again' }).click()
+  await expect(
+    shop.flow('Track Order').getByRole('heading', { name: 'Cancelled' }),
+  ).toBeInViewport()
+  shop.problems.length = 0
 })
 
 test('a double click on Remove takes one line off', async ({ shop, page }) => {

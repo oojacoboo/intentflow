@@ -1,6 +1,9 @@
-import type { FlowError, Session } from '@intentflow/core'
+import { defineFlow, type FlowError, type Session } from '@intentflow/core'
+import { createRegistry, defineIntent } from '@intentflow/core/runtime'
 import type { CallToolResult } from '@modelcontextprotocol/client'
 import { describe, expect, test, vi } from 'vitest'
+import { createMachine } from 'xstate'
+import * as z from 'zod'
 import { ada, createGate, grace, manager, viewHtml } from './coffee.test.fixture.ts'
 import {
   call,
@@ -13,12 +16,12 @@ import {
 } from './connect.test.fixture.ts'
 import { createStatus, serveFlows } from './flows.test.fixture.ts'
 import type { McpServerOptions } from './index.ts'
+import { createOrders } from './orders.test.fixture.ts'
 import { runForView } from './run-for-view.ts'
 import { createShop } from './shop.test.fixture.ts'
 import { runRequestSchema } from './ui-protocol.ts'
 
-const onlyFromCard =
-  'This can only be done from an open card. If you see one, ask for it again in the chat.'
+const onlyFromCard = 'This can no longer be used. Ask for it again in the chat.'
 
 /** What a view sends for a press on the button of an order that it holds */
 const press = (rest: object = {}) => ({
@@ -244,5 +247,68 @@ describe('flow_ui_run', () => {
     expect(snapshotOf(opened).status).toBe('active')
     session = ada
     expectRefused(await call(client, 'flow_ui_run', press({ viewToken: viewOf(opened)?.token })))
+  })
+})
+
+async function openOrder() {
+  const { registry, orders, readings } = createOrders()
+  const mcp = createShop({ registry })
+  const client = await mcp.connect({ session: ada })
+  const { token } = viewOf(await call(client, 'order_show', { orderId: '1001' })) ?? {}
+  const run = async (request: object) =>
+    (await call(client, 'flow_ui_run', { viewToken: token, ...request })).structuredContent
+  return { run, orders, readings, client }
+}
+
+describe('flow_ui_run for a record', () => {
+  const read = { type: 'read', intentId: 'order.show', id: '1001' }
+
+  test('reads one that the API has now, and says when it has none', async () => {
+    const { run, orders, readings } = await openOrder()
+    expect(readings).toEqual([])
+    orders.set('1001', { id: '1001', status: 'ready' })
+    expect(await run(read)).toEqual({ result: { value: { id: '1001', status: 'ready' } } })
+    expect(await run({ ...read, id: '7' })).toEqual({ result: {} })
+    expect(readings).toEqual(['1001', '7'])
+  })
+
+  test('reads nothing without a token, an id or a Flow that has records', async () => {
+    const { run, readings, client } = await openOrder()
+    const refused = await call(client, 'flow_ui_run', read)
+    expect(runAnswerOf(refused).error).toMatchObject({ code: 'PERMISSION_DENIED' })
+    expect(await run({ ...read, id: '' })).toMatchObject({ error: { code: 'INVALID_MESSAGE' } })
+    expect(await run({ ...read, intentId: 'order.steal' })).toMatchObject({
+      error: { code: 'FLOW_NOT_FOUND' },
+    })
+    expect(readings).toEqual([])
+  })
+
+  test('reads as the caller, within the time of a handler', async () => {
+    const invoice = vi.fn<() => unknown>(() => 'secret')
+    const flow = defineFlow({
+      intentId: 'invoice.show',
+      meta: { title: 'Invoice', description: 'Shows an invoice' },
+      schema: z.object({ invoice: z.string().optional() }),
+      permissions: { roles: ['manager'] },
+      machine: createMachine({ initial: 'open', states: { open: {} } }),
+      about: { record: 'invoice', id: () => '7' },
+    })
+    const registry = createRegistry({
+      name: 'shop',
+      version: '1.0.0',
+      flows: [{ flow, intent: defineIntent({ flow, examples: ['Show the invoice'] }) }],
+      readers: { invoice },
+    })
+    const request = runRequestSchema.parse({ type: 'read', intentId: 'invoice.show', id: '7' })
+    const options = { registry, signal: new AbortController().signal, onError: () => {} }
+    await expect(runForView(request, { ...options, session: ada })).rejects.toMatchObject({
+      code: 'PERMISSION_DENIED',
+    })
+    expect(invoice).not.toHaveBeenCalled()
+    expect(await runForView(request, { ...options, session: manager })).toEqual({ value: 'secret' })
+
+    invoice.mockReturnValue(new Promise(() => {}))
+    const late = runForView(request, { ...options, session: manager, handlerTimeoutMs: 20 })
+    await expect(late).rejects.toMatchObject({ code: 'TIMEOUT' })
   })
 })

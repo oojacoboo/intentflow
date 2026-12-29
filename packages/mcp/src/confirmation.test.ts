@@ -52,7 +52,9 @@ test('a yes for another call, of another person, or to no question is refused', 
   const confirmation = createConfirmation(createSigner())
   const answered = await ask(confirmation, 'ada')
   const other = { ...call, given: { ...call.given, input: { drink: 'mocha' } } }
-  const refused = { code: 'PERMISSION_DENIED', message: 'The confirmation is not valid any more.' }
+  const message =
+    'The yes of the user is not valid any more, so nothing was done. Do not send it again unless they ask for it.'
+  const refused = { code: 'PERMISSION_DENIED', message }
   await expect(confirmation.readAnswer(other, answered())).rejects.toMatchObject(refused)
   await expect(confirmation.readAnswer(call, answered(yes, 'grace'))).rejects.toMatchObject(refused)
   const anonymous = { ...answered(), session: {} }

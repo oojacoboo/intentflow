@@ -62,6 +62,8 @@ export function TrackOrder() {
         </>
       }
     >
+      {/* Of a cancelled one, the text of its status says where the money goes */}
+      {order.status !== 'cancelled' && <p>Paid with {order.paidWith}.</p>}
       <Total amount={formatMoney(order.total)} />
       <CardActions sideBySide>
         {/* One button, so keyboard focus stays on it when a refresh finds the order picked up */}

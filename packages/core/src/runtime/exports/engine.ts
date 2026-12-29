@@ -10,4 +10,4 @@ export type {
 } from '../engine.ts'
 export type { FlowRecord } from '../records.ts'
 export { createRunner } from '../runner.ts'
-export type { FlowRunner, HandleRequest, Hydrated, HydrateRequest } from '../runner.ts'
+export type { FlowRunner, HandleRequest, Hydrated, HydrateRequest, ReadRequest } from '../runner.ts'

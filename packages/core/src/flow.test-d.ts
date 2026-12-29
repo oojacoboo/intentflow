@@ -98,6 +98,7 @@ const plainMachine = createMachine({
         NOTE: unchanged,
         LOOSE: unchanged,
         EMPTY: unchanged,
+        SAVE: unchanged,
         PAGE: unchanged,
         CLOSE: 'closed',
       },
@@ -115,6 +116,7 @@ export function optionalPayloads() {
       NOTE: z.object({ text: z.string().optional() }),
       LOOSE: z.looseObject({ id: z.string() }),
       EMPTY: z.object({}),
+      SAVE: z.object({}).meta({ title: 'Save this note' }),
       PAGE: z.object({ page: z.number().default(1) }),
     },
     machine: plainMachine,
@@ -123,6 +125,11 @@ export function optionalPayloads() {
     void dispatch('NOTE')
     void dispatch('EMPTY')
     void dispatch({ type: 'EMPTY' })
+    void dispatch('SAVE')
+    void dispatch({ type: 'SAVE' })
+    expectTypeOf<Extract<FlowEvent<typeof flow>, { type: 'SAVE' }>>().toEqualTypeOf<{
+      type: 'SAVE'
+    }>()
     void dispatch('PAGE')
     // @ts-expect-error a loose payload still requires its known fields
     void dispatch('LOOSE')
@@ -193,6 +200,80 @@ const trackEntities = ({ context }: { context: { id: string } }): TrackEntities 
 export const interfaceEntities: FlowStateMeta<{ id: string }> = {
   child: { intentId: 'order.track', entities: trackEntities },
   followUp: { intentId: 'order.track', entities: trackEntities },
+}
+
+/** Only checked, because it has definitions that `defineFlow` refuses */
+export function wrongRecords() {
+  const flow = {
+    intentId: 'order.show',
+    meta,
+    schema: orderProps,
+    machine: orderMachine,
+    events: orderEvents,
+    internalEvents: orderInternalEvents,
+  } as const
+  // @ts-expect-error a record has to be a prop
+  defineFlow({ ...flow, about: { record: 'line', id: () => '1' } })
+  // @ts-expect-error the id is a text
+  defineFlow({ ...flow, about: { record: 'lines', id: ({ props }) => props.lines.length } })
+  // @ts-expect-error no such prop to take the id from
+  defineFlow({ ...flow, about: { record: 'lines', id: ({ props }) => props.orderId } })
+  defineFlow({
+    ...flow,
+    // @ts-expect-error an event of the user is no internal one
+    about: { record: 'lines', id: () => '1', event: () => ({ type: 'CONFIRM' }) },
+  })
+  defineFlow({
+    ...flow,
+    // @ts-expect-error the payload is required
+    about: { record: 'lines', id: () => '1', event: () => ({ type: 'SUCCESS' }) },
+  })
+}
+
+export function aboutRecords(): FlowDefinition[] {
+  const flow = defineFlow({
+    intentId: 'order.show',
+    meta,
+    schema: orderProps,
+    machine: orderMachine,
+    events: orderEvents,
+    internalEvents: orderInternalEvents,
+    about: {
+      record: 'lines',
+      id({ props, context }) {
+        expectTypeOf(props).toEqualTypeOf<FlowProps<OrderFlow>>()
+        expectTypeOf(context).toEqualTypeOf<FlowContext<OrderFlow>>()
+        return context.orderId ?? undefined
+      },
+      event: ({ props }) => ({ type: 'SUCCESS', orderId: props.lines[0]?.id ?? '' }),
+    },
+  })
+  const quiet = defineFlow({
+    ...flow,
+    // Nothing to hear for some of what was read
+    about: {
+      record: 'lines',
+      id: () => '1',
+      event({ props }) {
+        const line = props.lines[0]
+        return line && { type: 'SUCCESS', orderId: line.id }
+      },
+    },
+  })
+  const loose = defineFlow({
+    intentId: 'note.close',
+    meta,
+    schema: z.object({ note: z.string() }),
+    machine: plainMachine,
+    // Any event will do where the Flow declares no internal ones
+    about: { record: 'note', id: ({ props }) => props.note, event: () => ({ type: 'NOTE' }) },
+  })
+  // The other types of the definition are as they are without it
+  expectTypeOf<FlowProps<typeof flow>>().toEqualTypeOf<FlowProps<OrderFlow>>()
+  const flows: FlowDefinition[] = [flow, quiet, loose, orderFlow]
+  const renamed = defineFlow({ ...flow, meta: { ...meta, title: 'Another Order' } })
+  expectTypeOf(renamed.intentId).toEqualTypeOf<'order.show'>()
+  return [...flows, renamed]
 }
 
 export function withoutEvents() {

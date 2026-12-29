@@ -4,7 +4,13 @@ import { createShopClient } from '@intentflow/coffee-shop/shop/client.ts'
 import type { FlowSnapshot } from '@intentflow/core'
 import type { FlowClient } from '@intentflow/react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native'
-import { AccessibilityInfo, AppState, type AppStateStatus, type ViewStyle } from 'react-native'
+import {
+  AccessibilityInfo,
+  AppState,
+  Keyboard,
+  type AppStateStatus,
+  type ViewStyle,
+} from 'react-native'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { components } from '../flows/index.ts'
 import type * as connection from './connection.ts'
@@ -32,6 +38,11 @@ function openShop(options?: ShopOptions) {
   device.fetch = shop.fetch
   return shop
 }
+
+/** What tells the device to scroll. It has no types, as an app is not to import it */
+const { default: scrollCommands } = await vi.importActual<{
+  default: Record<'scrollTo' | 'scrollToEnd', (view: unknown) => void>
+}>('react-native/Libraries/Components/ScrollView/ScrollViewCommands')
 
 type Element = Awaited<ReturnType<typeof screen.findByText>>
 
@@ -156,6 +167,7 @@ describe('an order', () => {
     expect(screen.getByRole('button', { name: 'Large Latte', selected: true })).toBeDefined()
     expect(screen.getByLabelText('2 of Latte')).toBeDefined()
     expect(screen.getByLabelText('Total $10.50')).toBeDefined()
+    expect(screen.getByText('Pickup at Friendly Face, 12 Market Street.')).toBeDefined()
 
     await pressButton('Small Latte')
     expect(await screen.findByRole('button', { name: 'Small Latte', selected: true })).toBeDefined()
@@ -237,6 +249,9 @@ describe('an order', () => {
     await pressButton('Track Order')
     await screen.findByLabelText('Received, done')
     const line = '1 × Cappuccino, medium, with honey and extra shot, $5.50'
+    // On the tracker, and on the card of the order when its strip is opened
+    expect(screen.getAllByLabelText(line)).toHaveLength(1)
+    await press(await strip(/^Order 1001 Was Placed/))
     expect(screen.getAllByLabelText(line)).toHaveLength(2)
     expect(screen.getAllByText('with honey and extra shot')).toHaveLength(2)
   })
@@ -310,8 +325,9 @@ describe('an order', () => {
     expect(announced).toContainEqual(expect.stringMatching(/^Order 1001 Was Placed\. Pickup: \d/))
 
     expect(await screen.findByLabelText('Received, done')).toBeDefined()
-    // In the order that was placed, and in the one that is tracked
-    expect(screen.getAllByLabelText('1 × Latte, large, $5.25')).toHaveLength(2)
+    // The order that was placed has collapsed above it
+    expect(screen.getAllByLabelText('1 × Latte, large, $5.25')).toHaveLength(1)
+    await strip('Order 1001 Was Placed. 1 × Latte, large. $5.25.')
     await pressButton('Cancel Order')
     await waitFor(() => expect(overlays()[0]?.props).toMatchObject({ animationType: 'fade' }))
     await confirmCancelling()
@@ -319,6 +335,15 @@ describe('an order', () => {
     await waitFor(() => expect(overlays()).toHaveLength(0))
     expect(await heading('Cancelled')).toBeDefined()
     expect(await button('Order Again')).toBeDefined()
+    expect(feed()).toEqual([
+      'Order a Large Latte',
+      '(Order 1001 Was Cancelled. $5.25 goes back to Visa ending 4242.)',
+      '[Order 1001]',
+    ])
+    // The tracker says it, and the order above it does not say it again
+    expect(announced.filter((text) => /cancelled/i.test(text))).toEqual([
+      'Cancelled. $5.25 goes back to Visa ending 4242.',
+    ])
   })
 
   test('is tried again with another card after one was declined', async () => {
@@ -359,7 +384,7 @@ describe('an order', () => {
     openShop()
     await render(<Root />)
     await ask('Twelve large lattes, please')
-    const limit = 'We make at most 10 of one item at a time.'
+    const limit = 'We make at most 10 of one item at a time, so we stopped at 10.'
     expect(await screen.findByText(limit)).toBeDefined()
     expect(announced).toContain(limit)
     expect(screen.getByLabelText('10 of Latte')).toBeDefined()
@@ -438,6 +463,8 @@ describe('a placed order', () => {
     // Once for the Flow to open, and once more as its card appears
     await waitFor(() => expect(lookups()).toBeGreaterThan(1))
     await button('Refresh')
+    expect(screen.getByText(/ Pickup at Friendly Face, 12 Market Street\.$/)).toBeDefined()
+    expect(screen.getByText('Paid with Visa ending 4242.')).toBeDefined()
 
     pass(45)
     const before = lookups()
@@ -449,7 +476,13 @@ describe('a placed order', () => {
     await become('background')
     await become('active')
     expect(await heading('Preparing')).toBeDefined()
-    expect(lookups()).toBe(before + 1)
+    // The order has moved on, so the card of the order asks for it too
+    await waitFor(() => expect(lookups()).toBe(before + 2))
+    await become('background')
+    await become('active')
+    await button('Refresh')
+    // It has not, so nobody else has to
+    expect(lookups()).toBe(before + 3)
   })
 
   test('shows how far it is when it is refreshed', async () => {
@@ -751,7 +784,19 @@ describe('the feed', () => {
     expect(announced).not.toContain('Go On Without It')
   })
 
-  test('says that an order is cancelled once the question has closed', async () => {
+  test('Track Order collapses the order', async () => {
+    openShop()
+    await render(<Root />)
+    await track()
+    expect(feed()).toEqual([
+      'Order a Large Latte',
+      '(Order 1001 Was Placed. 1 × Latte, large. $5.25.)',
+      '[Order 1001]',
+    ])
+    expect(isChecked(await strip(/^Order 1001 Was Placed/))).toBe(true)
+  })
+
+  test('an order cancelled in words is tracked and announced, and its strip says so', async () => {
     openShop()
     await render(<Root />)
     await ask('A large latte')
@@ -760,9 +805,55 @@ describe('the feed', () => {
     await ask('Cancel my order')
     await confirmCancelling()
     await pressButton('Done')
-    const said = 'Order 1001 is cancelled. $5.25 goes back to Visa ending 4242.'
-    expect(await screen.findByLabelText(`The shop said: ${said}`)).toBeDefined()
-    expect(announced).toContain(said)
+    expect(await heading('Cancelled')).toBeDefined()
+    await waitFor(() => expect(overlays()).toHaveLength(0))
+    expect(feed()).toEqual([
+      'A large latte',
+      '(Order 1001 Was Cancelled. $5.25 goes back to Visa ending 4242.)',
+      'Cancel my order',
+      '[Order 1001]',
+    ])
+    // Once by the question, and then what has opened
+    expect(announced.slice(announced.findIndex((text) => text.includes('Is Cancelled')))).toEqual([
+      'Order 1001 Is Cancelled. $5.25 goes back to Visa ending 4242.',
+      'Track Order is open',
+    ])
+  })
+
+  test('beside a tracker the question alone says that the order is cancelled', async () => {
+    openShop()
+    await render(<Root />)
+    await track()
+    // As a model does, which can open the question beside the tracker
+    await act(async () => app.client!.invoke('order.cancel', { orderId: '1001' }))
+    await confirmCancelling()
+    expect(await heading('Order 1001 Is Cancelled')).toBeDefined()
+    // The tracker behind it knows
+    expect(await heading('Cancelled')).toBeDefined()
+    await pressButton('Done')
+    await waitFor(() => expect(overlays()).toHaveLength(0))
+    expect(announced.slice(announced.findIndex((text) => /cancelled/i.test(text)))).toEqual([
+      'Order 1001 Is Cancelled. $5.25 goes back to Visa ending 4242.',
+      'Track Order is open',
+    ])
+  })
+
+  test('a cancelled order that is opened by hand says so, and nothing about its pickup', async () => {
+    openShop()
+    await render(<Root />)
+    await track()
+    await press(await strip(/^Order 1001 Was Placed/))
+    await pressButton('Cancel Order')
+    await confirmCancelling()
+    expect(await heading('Order 1001 Was Cancelled')).toBeDefined()
+    await waitFor(() => expect(overlays()).toHaveLength(0))
+    // On the card, on the strip above it, and in the tracker
+    expect(screen.getAllByText('$5.25 goes back to Visa ending 4242.')).toHaveLength(3)
+    expect(screen.queryByText(/^Paid with/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Track Order' })).toBeNull()
+    // It stays open, as the customer left it
+    expect(feed().slice(1)).toEqual(['[Order 1001 Was Cancelled]', '[Order 1001]'])
+    expect(announced).not.toContainEqual(expect.stringMatching(/Was Cancelled/))
   })
 })
 
@@ -939,6 +1030,78 @@ describe('with a model', () => {
     expect(feed()).toEqual(['A latte', '[Your Order]', 'Here is your latte.'])
   })
 
+  test('its words scroll to the end, unless the same answer has opened a Flow', async () => {
+    let goOn: (() => void) | undefined
+    openShop({
+      model: {
+        async run({ messages, write, call }) {
+          const latest = messages.at(-1)
+          if (latest?.role === 'user' && latest.content !== 'Hello') {
+            call('order_place', { lines: [{ item: 'latte' }], unmatched: [], confidence: 1 })
+            return
+          }
+          for (const piece of ['Here', ' you are.']) {
+            // oxlint-disable-next-line no-await-in-loop -- one after the other
+            await new Promise<void>((resolve) => {
+              goOn = resolve
+            })
+            write(piece)
+          }
+        },
+      },
+    })
+    const speak = async (text: string) => {
+      await waitFor(() => expect(goOn).toBeDefined())
+      const next = goOn!
+      goOn = undefined
+      next()
+      await screen.findByText(text)
+    }
+    const scrollToEnd = vi.spyOn(scrollCommands, 'scrollToEnd')
+    const scrollTo = vi.spyOn(scrollCommands, 'scrollTo')
+    await render(<Root />)
+    await ask('A latte')
+    await button('Place Order: $4.75')
+    expect(scrollToEnd).toHaveBeenCalled()
+
+    scrollToEnd.mockClear()
+    scrollTo.mockClear()
+    await speak('Here')
+    await speak('Here you are.')
+    await waitFor(() => expect(app.client!.getState().isAnswering).toBe(false))
+    expect(scrollToEnd).not.toHaveBeenCalled()
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    await ask('Hello')
+    await waitFor(() => expect(goOn).toBeDefined())
+    scrollToEnd.mockClear()
+    await speak('Here')
+    expect(scrollToEnd).toHaveBeenCalledTimes(1)
+    goOn!()
+    await waitFor(() => expect(scrollToEnd).toHaveBeenCalledTimes(2))
+  })
+
+  test('an answer that is only a Flow does not have the one before it read out again', async () => {
+    openShop({
+      model: {
+        async run({ messages, write, call }) {
+          const latest = messages.at(-1)
+          if (latest?.role !== 'user') return
+          if (latest.content === 'Hello') write('What can I get you?')
+          else call('order_place', { lines: [{ item: 'latte' }], unmatched: [], confidence: 1 })
+        },
+      },
+    })
+    await render(<Root />)
+    await ask('Hello')
+    await waitFor(() => expect(announced).toEqual(['What can I get you?']))
+    await ask('A latte')
+    await button('Place Order: $4.75')
+    await waitFor(() => expect(app.client!.getState().isAnswering).toBe(false))
+    expect(feed()).toEqual(['Hello', 'What can I get you?', 'A latte', '[Your Order]'])
+    expect(announced).toEqual(['What can I get you?', 'Place Order is open'])
+  })
+
   test('goes on by itself after it took an item, so the menu opens no order', async () => {
     openShop({
       model: {
@@ -981,5 +1144,282 @@ describe('with a model', () => {
     await pressButton('Stop')
     expect(await screen.findByText('You stopped the answer.')).toBeDefined()
     expect(await screen.findByLabelText('You said: And now?')).toBeDefined()
+  })
+})
+
+const newChat = () => screen.getByRole('button', { name: 'New Chat' })
+const isNewChatOff = () =>
+  (newChat().props['accessibilityState'] as { disabled?: boolean }).disabled === true
+const startNewChat = async () => press(newChat())
+const newChatNews = () => announced.filter((text) => /new chat/i.test(text))
+const scroller = () => screen.container.queryAll(({ type }) => type === 'RCTScrollView')[0]!
+/** Until everything that is on its way has arrived */
+const settle = async () =>
+  act(async () => new Promise<void>((resolve) => void setTimeout(resolve, 20)))
+
+function expectStartPage() {
+  expect(feed()).toEqual([])
+  expect(screen.getByRole('header', { name: 'What can I get you?' })).toBeDefined()
+  expect(screen.getByRole('button', { name: 'Order a Large Latte' })).toBeDefined()
+  expect(overlays()).toHaveLength(0)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText('You stopped the answer.')).toBeNull()
+  expect(screen.getByLabelText('Message').props['value']).toBe('')
+  expect(isNewChatOff()).toBe(true)
+}
+
+/** The device has nothing of a conversation, and goes on having nothing */
+async function expectNothingKept() {
+  await settle()
+  expect(await AsyncStorage.getItem('coffee-shop')).toBeNull()
+  expect((await AsyncStorage.getItem('coffee-shop.collapsed')) ?? '{}').toBe('{}')
+  expect((await AsyncStorage.getItem('coffee-shop.asides')) ?? '[]').toBe('[]')
+}
+
+describe('a new chat', () => {
+  test('is as the app at its first start, also after a restart', async () => {
+    openShop()
+    const { unmount } = await render(<Root />)
+    await button('Send')
+    await openOrder('latte')
+    await openOrder('mocha')
+    await press(await strip(/Latte/))
+    await kept('coffee-shop.collapsed', 'false')
+    await kept('coffee-shop', 'mocha')
+    await fireEvent.changeText(screen.getByLabelText('Message'), 'and')
+    const before = scroller()
+    await startNewChat()
+    expectStartPage()
+    // One of its own, so that it begins at its top
+    expect(scroller()).not.toBe(before)
+    expect(app.client!.getRecords()).toEqual([])
+    await expectNothingKept()
+    expect(await AsyncStorage.getItem('coffee-shop.collapsed')).toBe('{}')
+    await unmount()
+
+    announced = []
+    await render(<Root />)
+    await button('Send')
+    expectStartPage()
+    expect(announced).toEqual([])
+  })
+
+  test('starts only when there is something to leave, and the button keeps its place', async () => {
+    openShop()
+    await render(<Root />)
+    await button('Send')
+    const clear = vi.spyOn(app.client!, 'clear')
+    expect(isNewChatOff()).toBe(true)
+    await startNewChat()
+    expect(clear).not.toHaveBeenCalled()
+    expect(newChatNews()).toEqual([])
+
+    await fireEvent.changeText(screen.getByLabelText('Message'), 'a la')
+    expect(isNewChatOff()).toBe(false)
+    await startNewChat()
+    expectStartPage()
+  })
+
+  test('is told once, and the screen reader stays on the button', async () => {
+    const moved = vi.spyOn(AccessibilityInfo, 'sendAccessibilityEvent')
+    openShop()
+    await render(<Root />)
+    await ask('A latte')
+    await button('Place Order: $4.75')
+    const pressed = newChat()
+    await startNewChat()
+    await settle()
+    expect(newChatNews()).toEqual(['A new chat has started.'])
+    expect(announced.at(-1)).toBe('A new chat has started.')
+    expect(newChat()).toBe(pressed)
+    expect(moved).not.toHaveBeenCalled()
+
+    await ask('A latte')
+    await button('Place Order: $4.75')
+    expect(newChatNews()).toHaveLength(1)
+    await startNewChat()
+    expect(newChatNews()).toHaveLength(2)
+  })
+
+  test('puts the keyboard away, which would cover the suggestions', async () => {
+    openShop()
+    await render(<Root />)
+    await fireEvent.changeText(await screen.findByLabelText('Message'), 'a la')
+    const dismiss = vi.spyOn(Keyboard, 'dismiss')
+    await startNewChat()
+    expect(dismiss).toHaveBeenCalledOnce()
+  })
+
+  test('keeps the orders of the shop', async () => {
+    const { requests } = openShop()
+    await render(<Root />)
+    await track()
+    await startNewChat()
+    expectStartPage()
+    expect(requests.map(({ method }) => method)).not.toContain('DELETE')
+    await ask('Where is my order?')
+    expect(await heading('Order 1001')).toBeDefined()
+    expect(feed()).toEqual(['Where is my order?', '[Order 1001]'])
+  })
+
+  test('takes the sheet of the menu away', async () => {
+    openShop()
+    await render(<Root />)
+    await pressButton('Order a Large Latte')
+    await pressButton('Add Item')
+    await heading('Add an Item')
+    await startNewChat()
+    expectStartPage()
+    expect(app.client!.getState().flows).toEqual([])
+    await expectNothingKept()
+  })
+
+  test('takes a modal away that says that an order is cancelled, and tracks nothing', async () => {
+    openShop()
+    await render(<Root />)
+    await ask('A large latte')
+    await pressButton('Place Order: $5.25')
+    await heading('Order 1001 Was Placed')
+    await ask('Cancel my order')
+    await confirmCancelling()
+    await button('Done')
+    await startNewChat()
+    await expectNothingKept()
+    expectStartPage()
+    expect(app.client!.getState().flows).toEqual([])
+  })
+
+  test('hears nothing of an order that was being placed, which the shop still takes', async () => {
+    const { network } = openShop()
+    await render(<Root />)
+    await pressButton('Order a Large Latte')
+    await button('Place Order: $5.25')
+    let answer: (() => void) | undefined
+    network.current = async (_request, send) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return send()
+    }
+    await pressButton('Place Order: $5.25')
+    await waitFor(() => expect(answer).toBeDefined())
+    await kept('coffee-shop', 'CONFIRM')
+    await startNewChat()
+    answer?.()
+    await expectNothingKept()
+    expectStartPage()
+
+    network.current = (_request, send) => send()
+    await ask('Where is my order?')
+    expect(await heading('Order 1001')).toBeDefined()
+  })
+
+  test('hears nothing of an order that was being read again after a restart', async () => {
+    const { network, pass } = openShop()
+    const { unmount } = await render(<Root />)
+    await track()
+    await kept('coffee-shop', 'order.track')
+    await unmount()
+
+    pass(45)
+    const answers: (() => void)[] = []
+    network.current = async ({ url }, send) => {
+      if (url.includes('/api/orders/')) {
+        await new Promise<void>((resolve) => void answers.push(resolve))
+      }
+      return send()
+    }
+    await render(<Root />)
+    await heading('Order 1001')
+    await waitFor(() => expect(answers).not.toHaveLength(0))
+    await startNewChat()
+    for (const answer of answers) answer()
+    await expectNothingKept()
+    expectStartPage()
+  })
+
+  test('is not undone by a slow device that is still writing the old one', async () => {
+    openShop()
+    await render(<Root />)
+    await button('Send')
+    const finish: (() => void)[] = []
+    const { setItem } = AsyncStorage
+    const writeLate = async (key: string, text: string) => {
+      await new Promise<void>((resolve) => void finish.push(resolve))
+      await setItem(key, text)
+    }
+    vi.spyOn(AsyncStorage, 'setItem')
+      .mockImplementationOnce(writeLate)
+      .mockImplementationOnce(writeLate)
+    await openOrder('latte')
+    await openOrder('mocha')
+    await press(await strip(/Latte/))
+    // The conversation, and what was opened by hand
+    await waitFor(() => expect(finish).toHaveLength(2))
+    await startNewChat()
+    expectStartPage()
+    for (const write of finish) write()
+    await expectNothingKept()
+    expect(await AsyncStorage.getItem('coffee-shop.collapsed')).toBe('{}')
+  })
+
+  test('stops the answer and the message that waits for it, and the model hears of neither', async () => {
+    const asked: string[][] = []
+    const signals: AbortSignal[] = []
+    openShop({
+      model: {
+        async run({ messages, write, signal }) {
+          asked.push(messages.map((message) => JSON.stringify(message)))
+          signals.push(signal)
+          write('Let me think.')
+          if (asked.length > 1) return
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })
+          write(' Too late.')
+        },
+      },
+    })
+    await render(<Root />)
+    await ask('What is good here?')
+    await screen.findByText('Let me think.')
+    await ask('And now?')
+    await screen.findByText('Goes out when this answer is finished.')
+    await startNewChat()
+    expectStartPage()
+    await waitFor(() => expect(signals[0]!.aborted).toBe(true))
+    await expectNothingKept()
+    expectStartPage()
+
+    await ask('Good morning')
+    await screen.findByText('Let me think.')
+    expect(feed()).toEqual(['Good morning', 'Let me think.'])
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toEqual([expect.stringContaining('Good morning')])
+  })
+
+  test('has no line that the app added to the old one', async () => {
+    openShop({
+      model: {
+        async run({ write, signal }) {
+          write('Let me think.')
+          await new Promise<void>((resolve) => {
+            signal.addEventListener('abort', () => resolve(), { once: true })
+          })
+        },
+      },
+    })
+    const { unmount } = await render(<Root />)
+    await ask('What is good here?')
+    await screen.findByText('Let me think.')
+    await pressButton('Stop')
+    await screen.findByText('You stopped the answer.')
+    await kept('coffee-shop.asides', 'You stopped the answer.')
+    await startNewChat()
+    expectStartPage()
+    await expectNothingKept()
+    expect(await AsyncStorage.getItem('coffee-shop.asides')).toBe('[]')
+    await unmount()
+    await render(<Root />)
+    await button('Send')
+    expectStartPage()
   })
 })

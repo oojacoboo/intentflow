@@ -89,7 +89,7 @@ test('the limit of ten is one of a line', () => {
   expect(roomFor(ordered, { itemId: 'latte', size: 'medium', extras: [] })).toBe(10)
   expect(addLine(full, draftLine('latte', 'medium', 1, ['honey']))).toMatchObject({
     lines: [{ quantity: 10 }],
-    notice: 'We make at most 10 of one item at a time.',
+    notice: 'We make at most 10 of one item at a time, so we stopped at 10.',
   })
 })
 

@@ -14,16 +14,18 @@ import {
   type FlowDefinition,
   type FlowSnapshot,
   type MachineState,
+  type RecordReference,
   type Session,
   type UntypedEvent,
 } from '../index.ts'
-import { isSameJson } from '../json.ts'
+import { isSameJson, isSameWhenKept } from '../json.ts'
 import { faultOfFraction, faultOfWhenUnmatched, type WhenUnmatched } from './definitions.ts'
 import { createGate, defaultMinimumConfidence, type Decision } from './gate.ts'
 import { createInstances } from './instances.ts'
 import { createLock } from './lock.ts'
 import type { Reading } from './reading.ts'
 import { randomId, type FlowRecord } from './records.ts'
+import { createRefresher, isSameRecord, recordKey, type GivenRecord } from './refresh.ts'
 import type { FlowRegistry } from './registry.ts'
 import { isClearRefusal, runHandler, runHydrator, toHandlerError } from './run.ts'
 import {
@@ -37,12 +39,16 @@ import {
   type Hydrated,
   type HydrateRequest,
 } from './runner.ts'
-import { assertDelay } from './time-limit.ts'
+import { assertDelay, withTimeLimit } from './time-limit.ts'
 import { createTurns, type Turns } from './turns.ts'
 
-/** What was being done when an error was reported. The last two are about the storage */
+/**
+ * What was being done when an error was reported
+ *
+ * `load` and `save` are about the storage, and `read` about a record that the client asked for again.
+ */
 export interface ErrorInfo {
-  operation: 'invoke' | 'send' | 'dismiss' | 'prompt' | 'load' | 'save'
+  operation: 'invoke' | 'send' | 'dismiss' | 'prompt' | 'load' | 'save' | 'read'
   intentId?: string
   instanceId?: string
 }
@@ -126,6 +132,8 @@ export interface EngineWatcher {
   onUnanswered?: (instanceId: string, eventType: string) => void
   /** Words moved this Flow to the end of the feed. It may have stood there already */
   onMove?: (instanceId: string) => void
+  /** The record of the Flow was read, and has taken its machine to another state */
+  onOvertaken?: (instanceId: string) => void
 }
 
 /** What has to hold when the turn of a request comes. The user can go on while it waits */
@@ -145,6 +153,10 @@ export interface EngineOptions extends FlowEngineOptions {
   turns?: Turns
   /** Hears of every request, and of the children that are opened again for `records` */
   watcher?: EngineWatcher
+  /** Asks the API again for the records that the Flows are about. Only a client does, which has someone looking */
+  isRefreshing?: boolean
+  /** Hears of a record that a handler may have changed which came to its end after the engine did */
+  onLateChange?: (about: RecordReference) => void
 }
 
 /** One request to the engine, which may touch several Flows */
@@ -153,6 +165,8 @@ interface Operation extends ErrorInfo, Pick<Conditions, 'assertAllowed'> {
   /** The Flow of `instanceId` as this request saw it last. A closed one is found nowhere else */
   latest?: FlowRecord
   startedChildren: number
+  /** The records that its hydrators and handlers were about, by their key */
+  touched: Map<string, { about: RecordReference; mayHaveChanged: boolean }>
   /** Ends the request with an error, although its steps went through */
   fault?: FlowError
   /** What it set off in families other than its own. Waited for at the end, so that no two wait for each other */
@@ -241,6 +255,8 @@ export function createEngine(options: EngineOptions) {
   const working = new Map<string, Work>()
   const waiting = new Set<{ instanceId: string; type: string }>()
   let runningHydrators = 0
+  /** Aborted when the engine ends */
+  const ending = new AbortController()
 
   // Listeners
 
@@ -335,6 +351,7 @@ export function createEngine(options: EngineOptions) {
       ...info,
       watchers: [options.watcher, watcher].filter((each) => each !== undefined),
       startedChildren: 0,
+      touched: new Map(),
       following: [],
     }
     operations.add(operation)
@@ -353,6 +370,143 @@ export function createEngine(options: EngineOptions) {
       throw error
     } finally {
       operations.delete(operation)
+      askForTouched(operation)
+    }
+  }
+
+  // Records of the API
+
+  const canRead = options.isRefreshing === true && runner.read !== undefined
+  const refresher = createRefresher({
+    holdings: (about) =>
+      new Map(listAbout(about).map(({ instanceId, props }) => [instanceId, props[about.record]])),
+    read: readRecord,
+    fail(about, thrown) {
+      const [first] = listAbout(about)
+      report(FlowError.from(thrown), { ...first, operation: 'read' })
+    },
+    give: giveRecord,
+  })
+
+  function listAbout(about: RecordReference): FlowRecord[] {
+    return instances
+      .list()
+      .filter((record) => isSameRecord(instances.snapshotOf(record).about, about))
+  }
+
+  async function askFor(about: RecordReference): Promise<void> {
+    if (canRead) await refresher.ask(about)
+  }
+
+  /** Notes that a hydrator or a handler has ended which was about the record of this Flow */
+  function touch({ touched }: Operation, record: FlowRecord, mayHaveChanged: boolean): void {
+    const { about } = instances.snapshotOf(record)
+    if (!about) return
+    const key = recordKey(about)
+    const hasChanged = mayHaveChanged || touched.get(key)?.mayHaveChanged === true
+    touched.set(key, { about, mayHaveChanged: hasChanged })
+  }
+
+  /** What was only read is asked for when the Flows about it do not all hold the same */
+  function askForTouched({ touched }: Operation): void {
+    for (const { about, mayHaveChanged } of touched.values()) {
+      if (ending.signal.aborted) {
+        if (mayHaveChanged) options.onLateChange?.(about)
+        continue
+      }
+      const [first, ...others] = listAbout(about).map(({ props }) => props[about.record])
+      if (mayHaveChanged || others.some((other) => !isSameWhenKept(other, first))) {
+        void askFor(about)
+      }
+    }
+  }
+
+  /** The user may have lost the permission for a Flow that was kept, and not for another one about the record */
+  async function readRecord(about: RecordReference, signal: AbortSignal): Promise<unknown> {
+    const flowsAbout = listAbout(about)
+    const allowed = flowsAbout.find(
+      ({ intentId }) => flows.checkPermissions(intentId, session).allowed,
+    )
+    const { intentId } = allowed ?? flowsAbout[0] ?? {}
+    if (intentId === undefined) return undefined
+    return withTimeLimit(
+      { milliseconds: handlerTimeoutMs, name: `The reader of "${about.record}"`, signal },
+      (limited) => runner.read?.({ intentId, id: about.id }, limited),
+    )
+  }
+
+  /** Nobody asked for this, so what goes wrong is told to the application alone, and the Flow stays as it is */
+  async function giveRecord(instanceId: string, given: GivenRecord): Promise<boolean> {
+    const record = instances.find(instanceId)
+    if (!record) return true
+    const { about, value, held, isLatest } = given
+    const { intentId } = record
+    let hasLaterAnswer = false
+    const receive = async (operation: Operation) => {
+      const current = instances.find(instanceId)
+      if (!current || !isLatest()) return
+      if (!isSameRecord(instances.snapshotOf(current).about, about)) return
+      const before = current.props[about.record]
+      const props = withRecord(current, about, value)
+      hasLaterAnswer = before !== held && !isSameWhenKept(before, props[about.record])
+      if (hasLaterAnswer) return
+      const changes = changesOfReading(current, props)
+      if (!changes) return
+      const changed = change(operation, current, changes)
+      const [first, second] = [current, changed].map((each) => instances.stateOf(each).value)
+      if (!isSameJson(first, second)) options.watcher?.onOvertaken?.(instanceId)
+      await settle(operation, current, changed)
+    }
+    try {
+      await perform({ operation: 'read', intentId, instanceId }, undefined, (operation) =>
+        families.run(familyOf(record), () => batch(() => receive(operation))),
+      )
+    } catch {
+      // It has been reported
+    }
+    return !hasLaterAnswer
+  }
+
+  function withRecord(
+    current: FlowRecord,
+    { record }: RecordReference,
+    value: unknown,
+  ): Record<string, unknown> {
+    const flow = instances.flowOf(current)
+    const patched = applyPatch(flow.schema, current.props, { [record]: value })
+    if (patched.ok) return patched.props as Record<string, unknown>
+    throw new FlowError('INVALID_PROPS', 'Something went wrong. Please try again.', {
+      details: { issues: patched.issues },
+      cause: new Error(`Flow "${flow.intentId}": the "${record}" that was read is not valid`),
+    })
+  }
+
+  /** What new props make of a Flow, with the event that its `about` has for them. Undefined when nothing changes */
+  function changesOfReading(
+    current: FlowRecord,
+    props: Record<string, unknown>,
+  ): Partial<FlowRecord> | undefined {
+    const flow = instances.flowOf(current)
+    const before = instances.stateOf(current)
+    let state = before
+    if (flow.about?.event && current.status === 'active') {
+      const event: unknown = flow.about.event({ props, context: before.context })
+      const result = parseHandlerResult(flow, { event })
+      if (!result.ok) throw internalFault(flow, `about.event ${result.reason}`)
+      // A state that does not take it stays as it is
+      if (result.event) state = applyEvent(flow, before, result.event).state
+    }
+    const standing = standingOf(state)
+    if (isSameWhenKept(props, current.props) && isSameWhenKept(standing.machine, current.machine)) {
+      return undefined
+    }
+    return {
+      ...standing,
+      props,
+      // While the state stays, so does the child: a question is not asked anew behind the user's back
+      ...(!isSameJson(state.value, before.value) && {
+        childInstanceId: nextChildId(flow, current, { state, props }, false),
+      }),
     }
   }
 
@@ -429,8 +583,10 @@ export function createEngine(options: EngineOptions) {
   async function hydrate(
     flow: FlowDefinition,
     request: HydrateRequest,
-    signal?: AbortSignal,
+    given?: AbortSignal,
   ): Promise<Hydrated> {
+    const signal = given ? AbortSignal.any([given, ending.signal]) : ending.signal
+    if (signal.aborted) throw cancelled()
     let hydrated: Hydrated
     runningHydrators += 1
     try {
@@ -441,16 +597,18 @@ export function createEngine(options: EngineOptions) {
         signal,
       })
     } catch (thrown) {
-      throw signal?.aborted ? cancelled() : thrown
+      throw signal.aborted ? cancelled() : thrown
     } finally {
       runningHydrators -= 1
     }
-    if (signal?.aborted) throw cancelled()
+    if (signal.aborted) throw cancelled()
     return { ...hydrated, props: parseProps(flow, hydrated.props) }
   }
 
   /** Starts a Flow at the end of the feed, and then closes those whose place it takes */
   function create(operation: Operation, opening: Opening): FlowRecord {
+    // While it waited for the Flow whose place it takes, for example
+    if (ending.signal.aborted) throw cancelled()
     const { flow, instanceId, hydrated, parent } = opening
     const { props, instanceKey } = hydrated
     const state = startMachine(flow, props)
@@ -478,6 +636,7 @@ export function createEngine(options: EngineOptions) {
     }
     instances.add(record)
     noteChange(operation, record)
+    touch(operation, record, false)
     const family = familyOf(record)
     for (const other of replaced) giveWay(operation, other, family)
     return record
@@ -705,13 +864,20 @@ export function createEngine(options: EngineOptions) {
         onLate: (error) => report(error, { operation: operation.operation, intentId, instanceId }),
       }),
     )
+    const mayHaveChanged = !runner.isReadOnly(intentId)
+    // Also for a Flow that is gone by now
+    touch(operation, before, mayHaveChanged)
     await batch(async () => {
+      // Nobody waits for it any more, and the application still has to learn what broke
+      if (ending.signal.aborted && 'thrown' in answered) throw answered.thrown
       const current = get(instanceId)
       let after: FlowRecord
       try {
         if ('thrown' in answered) throw answered.thrown
         after = change(operation, current, changesOf(current, before, step, answered.value))
         working.delete(instanceId)
+        // An order that was placed is about a record only now
+        touch(operation, after, mayHaveChanged)
       } catch (thrown) {
         const isClear = 'thrown' in answered && isClearRefusal(answered.thrown)
         await undo(operation, current, work, toHandlerError(thrown), isClear)
@@ -1013,6 +1179,29 @@ export function createEngine(options: EngineOptions) {
       for (const [instanceId, { step }] of working) pending[instanceId] = [step.event.type]
       for (const { instanceId, type } of waiting) (pending[instanceId] ??= []).push(type)
       return pending
+    },
+
+    /** Resolves when the Flows about a record have it as the API has it now, or it could not be read */
+    refresh: askFor,
+
+    /** Asks once for each record that a Flow is about */
+    refreshAll(): void {
+      const abouts = instances.list().map((record) => instances.snapshotOf(record).about)
+      const byKey = new Map(abouts.flatMap((about) => (about ? [[recordKey(about), about]] : [])))
+      for (const about of byKey.values()) void askFor(about)
+    },
+
+    /**
+     * Takes every Flow out, without a word to its machine or its parent, and opens and reads nothing any more
+     *
+     * A handler that is at work goes on to its end, because the API may have done half of what it asked for.
+     */
+    end(): void {
+      instances.clear()
+      working.clear()
+      waiting.clear()
+      ending.abort()
+      refresher.end()
     },
 
     /** Changes nothing, and is undefined for a Flow that is closed */

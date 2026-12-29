@@ -7,6 +7,8 @@ export interface CollapseChoices {
   initial: Readonly<Record<string, boolean>>
   keep: (instanceId: string, isCollapsed: boolean) => void
   forget: (instanceId: string) => void
+  /** For a new chat, in which none of these Flows is */
+  clear: () => void
 }
 
 /** Without a storage that answers, a choice lasts as long as the app is open */
@@ -30,6 +32,10 @@ export async function openChoices(client: FlowClient): Promise<CollapseChoices> 
     },
     forget(instanceId) {
       if (choices.delete(instanceId)) save()
+    },
+    clear() {
+      choices.clear()
+      save()
     },
   }
 }

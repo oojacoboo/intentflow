@@ -19,7 +19,7 @@ if (parameters[0] === 'auth') {
 const prompt = await text(process.stdin)
 const { message, steps } = JSON.parse(prompt) as {
   message: string
-  steps: { tool?: string; result?: { flow?: { instanceId: string } } }[]
+  steps: { tool?: string }[]
 }
 const configurationFile = parameters[parameters.indexOf('--mcp-config') + 1]!
 const configuration = JSON.parse(readFileSync(configurationFile, 'utf8')) as {
@@ -111,22 +111,23 @@ const orderInput = {
   confidence: 1,
 }
 
-if (message.includes('order and place')) {
-  // Each start reads what the ones before it have done
-  const [order, placed] = steps.filter(({ tool }) => tool !== undefined)
-  if (!order) {
+if (message.startsWith('do ')) {
+  // The calls to make, as JSON. Each start goes on after those that the ones before it have made
+  const madeCount = steps.filter(({ tool }) => tool !== undefined).length
+  for (const call of (JSON.parse(message.slice('do '.length)) as Call[]).slice(madeCount)) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await callTools(call)
+  }
+  speak('I have read the results.')
+  finish('I have read the results.')
+} else if (message.includes('order and place')) {
+  if (steps.length === 0) {
     speak('One moment.')
     await callTools({ tool: 'order_place', input: orderInput })
     record({ hasGoneOn: true })
-  } else if (!placed) {
-    const instanceId = order.result?.flow?.instanceId
-    const input = { instanceId, event: 'CONFIRM', unmatched: [], confidence: 1 }
-    await callTools({ tool: 'send_event', input })
-    record({ hasGoneOn: true })
-  } else {
-    speak('Press Place Order on the screen to order it.')
-    finish('Press Place Order on the screen to order it.')
   }
+  speak('Press Place Order on the screen to order it.')
+  finish('Press Place Order on the screen to order it.')
 } else if (message.includes('usual and the menu')) {
   if (steps.length === 0) {
     await callTools({ tool: 'find_usual_order' })

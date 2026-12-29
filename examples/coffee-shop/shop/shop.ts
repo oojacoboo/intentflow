@@ -71,6 +71,8 @@ export interface ShopOptions {
   now?: () => number
   /** How long the payment provider takes, in milliseconds */
   paymentDelay?: number
+  /** The number of the first order */
+  firstNumber?: number
 }
 
 export type Shop = ReturnType<typeof createShop>
@@ -83,7 +85,11 @@ const answerKey = ({
   JSON.stringify([customerId, idempotencyKey])
 
 /** The coffee shop's orders and its payment provider, kept in memory */
-export function createShop({ now = Date.now, paymentDelay = 900 }: ShopOptions = {}) {
+export function createShop({
+  now = Date.now,
+  paymentDelay = 900,
+  firstNumber = 1001,
+}: ShopOptions = {}) {
   const orders: StoredOrder[] = []
   /** What was answered to each key, an order or a refusal, by customer and key */
   const answers = new Map<string, Promise<Order>>()
@@ -116,7 +122,7 @@ export function createShop({ now = Date.now, paymentDelay = 900 }: ShopOptions =
     await charge(paymentMethod)
     const placedAt = now()
     const stored: StoredOrder = {
-      id: String(1001 + orders.length),
+      id: String(firstNumber + orders.length),
       customerId: customer.id,
       customerFirstName: customer.firstName,
       lines: drafts.map((line) => ({

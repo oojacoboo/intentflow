@@ -1,6 +1,7 @@
 import type { FlowSnapshot } from '@intentflow/core'
 import { expect, test } from 'vitest'
 import { openCoffeeShop } from '../../server/testing.ts'
+import type { OrderStatus } from '../../shop/order.ts'
 import { orderWith } from '../order/order.test.fixture.ts'
 import { summaryOf } from './summary.ts'
 
@@ -69,16 +70,44 @@ test('an order that is placed has its number', async () => {
   })
 })
 
+/** The strip of an order that was placed, with the status that the shop has of it */
+const placed = (receipt: object, status?: OrderStatus) =>
+  summaryOf({
+    intentId: 'order.place',
+    props: { order: status && orderWith(status) },
+    state: 'confirmed',
+    context: { lines: [], receipt },
+  } as unknown as FlowSnapshot)
+
+const { id: orderId, ...order } = orderWith('received')
+const orderReceipt = { orderId, ...order }
+
 test('a placed order says what the shop took, not what the card had', () => {
   const receipt = {
     orderId: '1001',
     lines: [{ name: 'Mocha', size: 'small', quantity: 2, extras: [] }],
     total: 950,
   }
-  const flow = { intentId: 'order.place', state: 'confirmed', context: { lines: [], receipt } }
-  expect(summaryOf(flow as unknown as FlowSnapshot)).toEqual({
+  expect(placed(receipt)).toEqual({
     title: 'Order 1001 Was Placed',
     line: '2 × Mocha, small. $9.50.',
+  })
+})
+
+test.each(['received', 'preparing', 'ready', 'picked_up'] as const)(
+  'an order that is %s was placed',
+  (status) => {
+    expect(placed(orderReceipt, status)).toEqual({
+      title: 'Order 1001 Was Placed',
+      line: '2 × Latte, large. $10.50.',
+    })
+  },
+)
+
+test('a cancelled order says so, and where the money goes', () => {
+  expect(placed(orderReceipt, 'cancelled')).toEqual({
+    title: 'Order 1001 Was Cancelled',
+    line: '$10.50 goes back to Visa ending 4242.',
   })
 })
 

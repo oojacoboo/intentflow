@@ -1,32 +1,11 @@
 import { describe, expect, test, vi } from 'vitest'
 import { FlowError } from '../index.ts'
-import type { FlowStorage, MatchResult } from '../runtime.ts'
+import type { MatchResult } from '../runtime.ts'
 import { createShopClient, scriptedMatcher, type ShopClientOptions } from './testing/client.ts'
 import { openAnswer, settled } from './testing/engine.ts'
 import { machineFlow, picking, waitsFor } from './testing/machines.ts'
 import { counterRegistration, createShopRegistry, cupRegistration } from './testing/registry.ts'
-
-type Answers = 'at once' | 'with a promise'
-
-/** A storage that outlasts the client, as that of a page or of an app */
-function memory(answers: Answers = 'at once') {
-  const texts = new Map<string, string>()
-  const written: string[] = []
-  const later = <Value>(value: Value) => (answers === 'at once' ? value : Promise.resolve(value))
-  const storage: FlowStorage = {
-    getItem: (key) => later(texts.get(key) ?? null),
-    setItem: (key, text) => {
-      texts.set(key, text)
-      written.push(text)
-      return later(undefined)
-    },
-    removeItem: (key) => {
-      texts.delete(key)
-      return later(undefined)
-    },
-  }
-  return { storage, texts, written }
-}
+import { memory, type Answers } from './testing/storage.ts'
 
 const milk = { type: 'event', event: { type: 'ADD', what: 'milk' } } as const
 const clarify = {

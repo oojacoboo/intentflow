@@ -96,6 +96,60 @@ test.describe('with the keyboard', () => {
   })
 })
 
+test.describe('what a screen reader is told of a cancellation', () => {
+  test('in words: once by the dialog, and once by the tracker', async ({ shop, page }) => {
+    await shop.makeLatest(await shop.order())
+    const dialog = await shop.cancelInWords()
+    await expect(dialog.getByRole('alert')).toHaveText('$5.25 goes back to Visa ending 4242.')
+    await page.waitForTimeout(doublePress)
+    const told = await listen(page)
+    await dialog.getByRole('button', { name: 'Done' }).press('Enter')
+    await expect(shop.strip(/^Order \d+ Was Cancelled/)).toBeVisible()
+    await expect(shop.message).toBeFocused()
+    expect(await told()).toEqual([expect.stringMatching(/Cancelled.*goes back to Visa/)])
+  })
+
+  test('in the tracker: once by the tracker, also with the order opened above it', async ({
+    shop,
+    page,
+  }) => {
+    const order = await shop.order()
+    const tracking = await shop.track(order)
+    await shop.strip(/^Order \d+ Was Placed/).click()
+    await tracking.getByRole('button', { name: 'Cancel Order' }).click()
+    const told = await listen(page)
+    await shop.overlay('Cancel Order').getByRole('button', { name: 'Cancel Order' }).click()
+    await expect(order.locator('.card-title')).toHaveText(/Was Cancelled$/)
+    await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeVisible()
+    const texts = await told()
+    expect(texts.filter((text) => text === 'Cancelled')).toHaveLength(1)
+    // The sentence about the money is the tracker's too, and the order above says neither again
+    expect(texts.filter((text) => text.includes('goes back'))).toHaveLength(1)
+    expect(texts.join(' ')).not.toContain('Was Cancelled')
+  })
+})
+
+/** Notes each text about a cancellation that appears in the feed from now on where it is read out. Not in a dialog */
+async function listen(page: Page): Promise<() => Promise<string[]>> {
+  const heard = await page.evaluateHandle(() => {
+    const texts: string[] = []
+    const log = document.querySelector('[role=log]')!
+    new MutationObserver((records) => {
+      for (const { type, target, addedNodes } of records) {
+        for (const node of type === 'characterData' ? [target] : addedNodes) {
+          const element = node instanceof Element ? node : node.parentElement
+          const isRead = element?.closest('[aria-live]')?.getAttribute('aria-live') !== 'off'
+          const text = node.textContent ?? ''
+          const isAbout = /cancelled|goes back|went back/i.test(text)
+          if (isRead && isAbout && element?.checkVisibility()) texts.push(text)
+        }
+      }
+    }).observe(log, { childList: true, characterData: true, subtree: true })
+    return texts
+  })
+  return () => heard.jsonValue()
+}
+
 test.describe('in the colors of the system', () => {
   test.skip(({ browserName }) => browserName === 'webkit', 'Safari has no forced colors')
   for (const colorScheme of ['dark', 'light'] as const) {

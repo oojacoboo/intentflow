@@ -10,5 +10,6 @@ export const createShopFlows = (api: ShopApi): FlowRegistry =>
   createRegistry({
     name: 'coffee-shop',
     version: '1.0.0',
+    readers: { order: (id, { signal }) => api.findOrder(id, { signal }) },
     flows: [browseMenu, placeOrder(api), trackOrder(api), cancelOrder(api)],
   })

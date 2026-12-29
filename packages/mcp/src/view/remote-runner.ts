@@ -12,7 +12,7 @@ const answerSchema = z.union([
   z.object({ result: z.record(z.string(), z.unknown()).nullable() }),
 ])
 
-/** Runs hydrators and handlers in the MCP server, through the host. The server has the credentials for the API */
+/** Runs hydrators, handlers and readers in the MCP server, through the host. The server has the credentials for the API */
 export function createRemoteRunner(app: App, { token, handles, readOnly }: ViewMeta): FlowRunner {
   async function run(request: RunRequest, signal: AbortSignal): Promise<object | null> {
     const given = { name: RUN_TOOL, arguments: { viewToken: token, ...request } }
@@ -42,6 +42,13 @@ export function createRemoteRunner(app: App, { token, handles, readOnly }: ViewM
 
     handle: async ({ instance, ...request }: HandleRequest, signal) =>
       (await run({ type: 'handle', ...instance, ...request }, signal)) ?? undefined,
+
+    async read({ intentId, id }, signal) {
+      const answer = (await run({ type: 'read', intentId, id }, signal)) as {
+        value?: unknown
+      } | null
+      return answer?.value
+    },
 
     isReadOnly: (intentId) => readOnly.includes(intentId),
   }

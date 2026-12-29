@@ -48,7 +48,8 @@ test('a press without a request says so, with the state before and after', async
   expect(fact('Payload')).toBe('{"size":"large"}')
 
   await act(() => client.send(instanceId, 'CONFIRM'))
-  expect(fact('Requests')).toBe("1 request to the shop's API")
+  // The order, and then what the shop has of it
+  expect(fact('Requests')).toBe("2 requests to the shop's API")
   const request = newest().getByRole('list', { name: 'Requests' })
   expect(request.textContent).toMatch(/^POST \/api\/orders 201Idempotency key ./)
 })
@@ -66,7 +67,7 @@ test('a judgement shows its confidence, the minimum and what had no place', asyn
 test('a message to a model lists its requests, and the tools with what they answered', async () => {
   const client = openInspector({ model: (connect) => modelAgent(scriptedModel(), connect) })
   await act(() => client.prompt('a large latte'))
-  expect(fact('Requests')).toBe("2 requests to the model, 1 request to the shop's API")
+  expect(fact('Requests')).toBe("2 requests to the model's endpoint, 1 request to the shop's API")
   expect(await newest().findByText('Asked for order_place')).toBeDefined()
   const [call] = within(newest().getByRole('list', { name: 'Tool Calls' })).getAllByRole('listitem')
   expect(call?.textContent).toMatch(/^order_place Done.*"size": "large"/s)

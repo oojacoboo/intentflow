@@ -307,13 +307,16 @@ The definition of the older Flow decides, with one of three values:
 
 | `collapseOn` | It collapses when | For example |
 | --- | --- | --- |
-| `same-flow`, the default | A newer Flow of the same intent opens | An order. The user works on the new one, and the first becomes a line that says what is in it |
+| `same-flow`, the default | A newer Flow of the same intent opens, or one about the same record | An order. The user works on the new one, or follows this one in its tracker, and the first becomes a line that says what is in it |
 | `any-flow` | Any newer Flow opens | A long list of search results. It has served its purpose once something else opens |
 | `never` | It doesn't | The current temperature, or the status of an order. It shows something that still goes on |
 
-**The same Flow** means the same `intentId`, not the same content. Trackers of two orders are the same Flow, so the
+**The same Flow** means the same `intentId`, whatever it shows. Trackers of two orders are the same Flow, so the
 second would collapse the first. A Flow with an [`instanceKey`](state-and-events.md#more-than-one-flow-at-a-time) that
 tells different things apart mostly wants `never`.
+
+**The same record** means that both Flows name it in the [`about`](state-and-events.md#flows-about-the-same-record) of their
+definitions, whatever their intents. The tracker of an order collapses its receipt, and not the receipt of another order.
 
 **Newer** means later in the conversation. A press in an older Flow doesn't make it newer. Words that change it do, because
 they move it to the end: an order that was collapsed opens there, and collapses the one that was newer.
@@ -361,8 +364,12 @@ A collapsed Flow still counts as [seen by the user](../guides/agents.md#who-may-
 the client doesn't know what you draw. A model may act in it by the same rules as in an open one. So let the strip say what
 a "yes, do it" would mean: what is in the order, what it costs, and that it isn't placed yet.
 
+A strip stands in the feed for a long time, so take what can change from the record that the Flow is
+[about](state-and-events.md#flows-about-the-same-record), and not from what the Flow remembers. In the coffee shop, "Order 1001
+Was Placed" becomes "Order 1001 Was Cancelled" that way, although its Flow is long finished.
+
 A client that holds only a part of the conversation, as a view in an MCP host does, passes the whole list to the hook as `feed`:
-the `instanceId` and `intentId` of every inline Flow without a parent, oldest first.
+the `instanceId`, `intentId` and `about` of every inline Flow without a parent, oldest first.
 
 ## Primitives and Themes
 
@@ -394,7 +401,7 @@ They are optional. If you have a design system, use it, and take only `FlowConta
 | Place | How | State |
 | --- | --- | --- |
 | A web app | `@intentflow/react` | Tested in Chromium, Firefox and WebKit, on Linux. Not tried in Safari itself |
-| An MCP host with MCP Apps | The same component, in a frame inside the host | Tested with a small host page of our own. Not tried in Claude or ChatGPT |
+| An MCP host with MCP Apps | The same component, in a frame inside the host | Tested with a small host page of our own. The Claude desktop app has shown an order as a card, and its buttons worked |
 | An MCP host without them | No component: the model reads the Flow as text | Tested with the official SDK |
 | Static HTML | `renderToString`, with `interactive` false | Tested |
 | React Native | The same component with the primitives of `@intentflow/ui`, or your own | Experimental. Run in the iPhone simulator, never on a device |

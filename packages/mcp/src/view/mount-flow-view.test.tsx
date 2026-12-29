@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
-import { FlowError, type FlowSnapshot } from '@intentflow/core'
+import { FlowError } from '@intentflow/core'
+import {
+  createClientRegistry,
+  useFlowDispatch,
+  useFlowProps,
+  useFlowState,
+  useIntentFlow,
+} from '@intentflow/react'
+import type { CallToolResult } from '@modelcontextprotocol/client'
 import { waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createGate } from '../coffee.test.fixture.ts'
-import { RUN_TOOL } from '../ui-protocol.ts'
-import type { FlowViewStripProps } from '../view.ts'
+import { snapshotOf } from '../connect.test.fixture.ts'
+import { createOrders, orderFlows } from '../orders.test.fixture.ts'
+import { FLOW_META_KEY, RUN_TOOL } from '../ui-protocol.ts'
+import type { FlowViewOptions, FlowViewStripProps } from '../view.ts'
 import {
   aMoment,
   preparePage,
@@ -22,6 +32,15 @@ const storedTexts = () => Object.fromEntries(Object.entries(localStorage)) as Re
 
 const alertOf = async ({ ui }: Card) => (await ui.findByRole('alert')).textContent
 const noticeOf = async ({ ui }: Card) => (await ui.findByRole('status')).textContent
+
+/** As the server answers a host that did not say it has MCP Apps */
+const withoutToken = (result: CallToolResult): CallToolResult => ({
+  ...result,
+  _meta: { [FLOW_META_KEY]: snapshotOf(result) },
+})
+
+const inShort =
+  'Speak to them as to a customer, of what they asked for, such as their order or their booking, and never of a card on the screen, a Flow or a tool.'
 
 describe('a press', () => {
   test('without a handler makes no call', async () => {
@@ -163,9 +182,7 @@ describe('a call that goes wrong', () => {
     const { draw, charges } = await startConversation()
     const card = await draw(result)
     await card.press('Confirm')
-    expect(await alertOf(card)).toBe(
-      'This can only be done from an open card. If you see one, ask for it again in the chat.',
-    )
+    expect(await alertOf(card)).toBe('This can no longer be used. Ask for it again in the chat.')
     expect(charges).toEqual([])
   })
 })
@@ -239,11 +256,31 @@ test('hands a prompt to the conversation of the host', async () => {
   expect(await alertOf(card)).toBe('The message was not sent.')
 })
 
+function NewChat() {
+  const { clear } = useIntentFlow()
+  return <button onClick={() => void clear()}>New Chat</button>
+}
+
+test("no component can end the conversation, which is the host's", async () => {
+  const registry = createClientRegistry({ 'order.place': NewChat })
+  const { open, draw } = await startConversation()
+  const result = await open()
+  for (const shown of [result, withoutToken(result)]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    const { ui, press } = await draw(shown, { registry })
+    // oxlint-disable-next-line no-await-in-loop
+    await press('New Chat')
+    // oxlint-disable-next-line no-await-in-loop
+    await aMoment()
+    expect(ui.getByRole('button', { name: 'New Chat' })).toBeTruthy()
+  }
+})
+
 describe('a view that only shows', () => {
-  test('without `_meta` the view only shows', async () => {
+  test('without its token the view only shows', async () => {
     const { open, draw, charges } = await startConversation()
-    const { _meta, ...result } = await open()
-    const { ui, press, host } = await draw(result)
+    const result = await open()
+    const { ui, press, host } = await draw(withoutToken(result))
     const confirm = await ui.findByRole<HTMLButtonElement>('button', { name: 'Confirm' })
     expect(confirm.disabled).toBe(true)
     // Also for a component that does not ask whether it can
@@ -298,6 +335,10 @@ async function orderAndDrawAgain(
   return { ...conversation, result, first, second }
 }
 
+const Ended = ({ snapshot: { title, status } }: Pick<FlowViewStripProps, 'snapshot'>) => (
+  <p>{`${title} is ${status}`}</p>
+)
+
 describe('drawn again it shows what the user chose', () => {
   test('with view state', async () => {
     const viewState = { maxBytes: 100_000 }
@@ -329,6 +370,24 @@ describe('drawn again it shows what the user chose', () => {
     expect(await noticeOf(third)).toBe('This has ended.')
     third.remove()
     expect(await noticeOf(await draw(result))).toBe('This has ended.')
+  })
+
+  test('also what became of a finished Flow that was closed', async () => {
+    const { show, draw } = await startConversation()
+    const card = await show('order_place', {}, { ended: Ended })
+    await card.press('Confirm')
+    await card.ui.findByRole('heading', { name: 'Order A1' })
+    await card.press('Close')
+    expect(await card.ui.findByText('Place Order is done')).toBeTruthy()
+    expect(card.ui.queryByRole('status')).toBeNull()
+    card.remove()
+    const again = await draw(card.result, { ended: Ended })
+    expect(await again.ui.findByText('Place Order is done')).toBeTruthy()
+
+    // One that was closed before it was finished has nothing to say
+    const given = await show('order_place', {}, { ended: Ended })
+    await given.press('Close')
+    expect(await noticeOf(given)).toBe('This has ended.')
   })
 
   test('with neither it is as it was opened, and a press gets the first answer again', async () => {
@@ -399,7 +458,7 @@ describe('what the model learns', () => {
     await card.press('Note')
     await card.press('Note')
     await waitFor(() => expect(modelContext).toHaveLength(1))
-    expect(modelContext[0]).toContain('## Place Order')
+    expect(modelContext[0]).toContain('The card "Place Order" is open')
     expect(modelContext[0]).toContain('"note": "!!!"')
     expect(modelContext[0]).toContain(card.instanceId)
 
@@ -419,9 +478,11 @@ describe('what the model learns', () => {
     await waitFor(() => expect(host.modelContext.at(-1)).toContain('Your card was declined'))
     await press('Confirm')
     await ui.findByRole('heading', { name: 'Order A1' })
-    await waitFor(() => expect(host.modelContext.at(-1)).toContain('Status: finished'))
+    await waitFor(() => expect(host.modelContext.at(-1)).toContain('shows them what came of it.'))
     await press('Close')
-    await waitFor(() => expect(host.modelContext.at(-1)).toContain('Status: closed'))
+    await waitFor(() =>
+      expect(host.modelContext.at(-1)).toContain('The card "Place Order" is closed.'),
+    )
   })
 
   test('says nothing when it is only drawn, or the host does not take it', async () => {
@@ -438,6 +499,133 @@ describe('what the model learns', () => {
     await aMoment()
     expect(again.host.modelContext).toEqual([])
     expect(deaf.host.modelContext).toEqual([])
+  })
+})
+
+const describeForModel: FlowViewOptions['describeForModel'] = (
+  { state, context, props },
+  { presentation },
+) =>
+  state === 'placed'
+    ? `Order ${String(context['orderId'])} was placed.`
+    : `${presentation === 'card' ? 'The order' : 'Not placed'}: ${String(props['quantity'])} lattes.`
+
+const howToChange = (instanceId: string, events: string) =>
+  `- instanceId \`${instanceId}\`, open, in the state \`review\`. What they do on it you learn only from what it reports, so it can be further along than this.
+- For a change, call \`order_place\` with the whole input as it should be then, and this instanceId in "replaces".
+- For a change which that input has no field for, \`flow_send_event\` takes: ${events}.`
+
+describe('how a report tells it', () => {
+  const asTheUserSeesIt = `This is how the card stands now, in place of what you read of it before. The user did this on the card and sees it there, so it is no news to them. It is here for what they write next: answer that, and leave the rest of this out. What is finished is done. If they want it changed, say that it is done, and do it once more only if they ask for another one. ${inShort}`
+  const onScreen =
+    'The card "Place Order" is open on the user\'s screen. It shows them all of this, and they go on there.'
+
+  test('as a result does beside a card, with the words of the application', async () => {
+    const { show } = await startConversation({ describeForModel })
+    const { press, host, instanceId } = await show('order_place', {}, { describeForModel })
+    await press('More')
+    await waitFor(() => expect(host.modelContext).toHaveLength(1))
+    expect(host.modelContext[0])
+      .toBe(`${onScreen} Some steps are theirs alone, with the buttons on the card: from the chat they cannot be taken.
+
+What it holds, for when they write again:
+
+The order: 3 lattes.
+
+${howToChange(instanceId, '`SET_NOTE(note)`')}
+- Theirs alone, on the card: \`SET_QUANTITY\`, \`CONFIRM\`.
+
+${asTheUserSeesIt}`)
+    await press('Confirm')
+    await waitFor(() => expect(host.modelContext).toHaveLength(2))
+    expect(host.modelContext[1])
+      .toBe(`The card "Place Order" is on the user's screen and shows them what came of it.
+
+What it holds, for when they write again:
+
+Order A1 was placed.
+
+- instanceId \`${instanceId}\`, finished, in the state \`placed\`.
+
+${asTheUserSeesIt}`)
+  })
+
+  test('with the last step where the model can send that', async () => {
+    const { show } = await startConversation({ confirm: 'trust-host' })
+    const { press, host, instanceId } = await show('order_place', {}, { describeForModel })
+    await press('More')
+    await waitFor(() => expect(host.modelContext).toHaveLength(1))
+    const events = '`SET_NOTE(note)`, `SET_QUANTITY(quantity)`, `CONFIRM`'
+    expect(host.modelContext[0]).toBe(`${onScreen}
+
+What it holds, for when they write again:
+
+The order: 3 lattes.
+
+${howToChange(instanceId, events)}
+
+${asTheUserSeesIt}`)
+  })
+
+  test('with every event of a Flow whose handlers only read, also where the host cannot ask', async () => {
+    const { show } = await startConversation({ readOnlyFlows: ['order.track'] })
+    const { press, host } = await show('order_track')
+    await press('Refresh')
+    await waitFor(() => expect(host.modelContext).toHaveLength(1))
+    expect(host.modelContext[0]).toContain('"progress": "ready"')
+    expect(host.modelContext[0]).toContain('`flow_send_event` takes: `REFRESH`.')
+    expect(host.modelContext[0]).not.toContain('alone')
+  })
+
+  test('with what the user is to hear as a plain sentence, because they read it there', async () => {
+    const { show } = await startConversation()
+    const { press, host } = await show(
+      'order_place',
+      {},
+      { describeForModel: () => ({ text: 'No order.', tellUser: 'It was declined.' }) },
+    )
+    await press('Confirm')
+    await waitFor(() => expect(host.modelContext).toHaveLength(1))
+    expect(host.modelContext[0]).toContain('\n\nNo order.\n\n- instanceId ')
+    expect(host.modelContext[0]?.endsWith(`\n\nIt was declined.\n\n${asTheUserSeesIt}`)).toBe(true)
+    expect(host.modelContext[0]).not.toMatch(/Tell (them|the user)/)
+  })
+
+  test('with the data where the application says nothing', async () => {
+    const { show } = await startConversation()
+    const { press, host } = await show()
+    await press('Note')
+    await waitFor(() => expect(host.modelContext).toHaveLength(1))
+    expect(host.modelContext[0]).toContain('Its data:\n')
+    expect(host.modelContext[0]?.endsWith(`\n\n${asTheUserSeesIt}`)).toBe(true)
+  })
+
+  test('not at all when nothing changed that the model may know of', async () => {
+    const { show } = await startConversation()
+    const { press, host, ui } = await show('order_place', {}, { describeForModel })
+    await press('Note')
+    await ui.findByText('Note: !')
+    await aMoment()
+    expect(host.modelContext).toEqual([])
+  })
+
+  test('with the data when the words break, and the card goes on', async () => {
+    const report = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = new Error('No label')
+    const { show } = await startConversation()
+    const { press, host, ui } = await show(
+      'order_place',
+      {},
+      {
+        describeForModel() {
+          throw broken
+        },
+      },
+    )
+    await press('Confirm')
+    await ui.findByRole('heading', { name: 'Order A1' })
+    await waitFor(() => expect(host.modelContext.at(-1)).toContain('"orderId": "A1"'))
+    expect(report).toHaveBeenCalledWith('describeForModel broke', broken)
   })
 })
 
@@ -613,7 +801,7 @@ describe('the cards of one conversation', () => {
   test('a card that was not drawn when it was replaced closes when it is', async () => {
     const { open, draw, show } = await startConversation()
     const older = await open()
-    const { instanceId } = older.structuredContent as unknown as FlowSnapshot
+    const { instanceId } = snapshotOf(older)
     const newer = await show('order_place', { replaces: instanceId })
     await newer.ui.findByRole('button', { name: 'Confirm' })
     expect(await noticeOf(await draw(older))).toBe('There is a newer one below.')
@@ -672,6 +860,174 @@ describe('the cards of one conversation', () => {
   })
 })
 
+/** The Flows about an order, one component for all of them, and a conversation with that shop */
+async function startOrders() {
+  const { registry, orders, readings } = createOrders()
+  const conversation = await startConversation({ registry })
+  const view = { flows: orderFlows, registry: orderRegistry }
+  return {
+    ...conversation,
+    orders,
+    /** What the reader was asked for since the last call of this */
+    takeReadings: () => readings.splice(0),
+    drawOrder: (result: Card['result'], options?: DrawOptions) =>
+      conversation.draw(result, { ...view, ...options }),
+    showOrder: async (tool: string, options?: DrawOptions) => {
+      const result = await conversation.open(tool, tool === 'order_buy' ? {} : { orderId: '1001' })
+      return conversation.draw(result, { ...view, ...options })
+    },
+  }
+}
+
+function OrderCard() {
+  const { order } = useFlowProps() as { order?: { id: string; status: string } }
+  const { events } = useFlowState()
+  const dispatch = useFlowDispatch()
+  return (
+    <section>
+      <p>{order ? `Order ${order.id} is ${order.status}` : 'No order'}</p>
+      {events.map((type) => (
+        <button key={type} onClick={() => void dispatch({ type } as never)}>
+          {type}
+        </button>
+      ))}
+    </section>
+  )
+}
+
+const orderRegistry = createClientRegistry(
+  Object.fromEntries(orderFlows.map(({ intentId }) => [intentId, OrderCard])),
+)
+
+const statusOf = ({ element }: Card) => element.querySelector('p')?.textContent
+
+describe('a card about a record', () => {
+  test('that is drawn again shows it as it is now', async () => {
+    const { open, drawOrder, orders, takeReadings } = await startOrders()
+    const result = await open('order_show', { orderId: '1001' })
+    const first = await drawOrder(result)
+    await waitFor(() => expect(takeReadings()).toEqual(['1001']))
+    expect(statusOf(first)).toBe('Order 1001 is received')
+    first.remove()
+
+    orders.set('1001', { id: '1001', status: 'ready' })
+    const again = await drawOrder(result)
+    await waitFor(() => expect(statusOf(again)).toBe('Order 1001 is ready'))
+    expect(takeReadings()).toEqual(['1001'])
+    // The model hears of it, as of any other change
+    await waitFor(() => expect(again.host.modelContext.at(-1)).toContain('ready'))
+  })
+
+  test('asks again once a handler has ended in another card, which a look is not', async () => {
+    const { showOrder, takeReadings } = await startOrders()
+    const show = await showOrder('order_show')
+    const follow = await showOrder('order_follow')
+    await waitFor(() => expect(statusOf(follow)).toBe('Order 1001 is received'))
+    await aMoment()
+    takeReadings()
+
+    await follow.press('LOOK')
+    await waitFor(() => expect(follow.host.calls.at(-1)?.arguments?.type).toBe('handle'))
+    await aMoment()
+    // The readings of the cards tell nobody anything either
+    expect(takeReadings()).toEqual([])
+
+    await show.press('HURRY')
+    await waitFor(() => expect(statusOf(show)).toBe('Order 1001 is preparing'))
+    await waitFor(() => expect(statusOf(follow)).toBe('Order 1001 is preparing'))
+    await aMoment()
+    expect(takeReadings()).toEqual(['1001', '1001'])
+  })
+
+  test('asks again when another card about it opens', async () => {
+    const { showOrder, orders, takeReadings } = await startOrders()
+    const show = await showOrder('order_show')
+    await waitFor(() => expect(takeReadings()).toEqual(['1001']))
+    await aMoment()
+    orders.set('1001', { id: '1001', status: 'ready' })
+    await showOrder('order_follow')
+    await waitFor(() => expect(statusOf(show)).toBe('Order 1001 is ready'))
+  })
+
+  test('asks nothing when another one is only drawn again', async () => {
+    const { showOrder, drawOrder, takeReadings } = await startOrders()
+    const cards = [
+      await showOrder('order_show'),
+      await showOrder('order_follow'),
+      await showOrder('order_show'),
+    ]
+    await aMoment()
+    for (const card of cards) card.remove()
+    takeReadings()
+    for (const { result } of cards) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, as a host draws them
+      const { ui } = await drawOrder(result)
+      // oxlint-disable-next-line no-await-in-loop
+      await ui.findByText('Order 1001 is received')
+    }
+    await aMoment()
+    expect(takeReadings()).toEqual(['1001', '1001', '1001'])
+  })
+
+  test('hears also of the handler of a child, which closes in the same step', async () => {
+    const { showOrder } = await startOrders()
+    const follow = await showOrder('order_follow')
+    const show = await showOrder('order_show')
+    await show.press('ASK')
+    await show.press('CANCEL')
+    await waitFor(() => expect(statusOf(follow)).toBe('Order 1001 is cancelled'))
+    await waitFor(() => expect(statusOf(show)).toBe('Order 1001 is cancelled'))
+  })
+
+  test('asks nothing when another record changes', async () => {
+    const { showOrder, takeReadings } = await startOrders()
+    const show = await showOrder('order_show')
+    await waitFor(() => expect(statusOf(show)).toBe('Order 1001 is received'))
+    await aMoment()
+    takeReadings()
+    const buy = await showOrder('order_buy')
+    await buy.press('BUY')
+    await waitFor(() => expect(statusOf(buy)).toBe('Order 1002 is received'))
+    await aMoment()
+    expect(new Set(takeReadings())).toEqual(new Set(['1002']))
+  })
+
+  test('collapses for a newer one about it, also when that is known only later', async () => {
+    const { showOrder, orders } = await startOrders()
+    const older = await showOrder('order_show', { strip: Strip })
+    await older.ui.findByRole('button', { name: 'HURRY' })
+    const buy = await showOrder('order_buy', { strip: Strip })
+    await aMoment()
+    expect(looksOf(older)).toBe('open')
+    // The API gives the new order the number of the one that is shown
+    orders.clear()
+    await buy.press('BUY')
+    await waitFor(() => expect(statusOf(buy)).toBe('Order 1001 is received'))
+    await waitFor(() => expect(looksOf(older)).toBe('collapsed'))
+    expect(looksOf(buy)).toBe('open')
+    await showOrder('order_follow')
+    await waitFor(() => expect(looksOf(buy)).toBe('collapsed'))
+  })
+
+  test('stays as it is with a server that knows no records', async () => {
+    const { showOrder, takeReadings } = await startOrders()
+    const card = await showOrder('order_show')
+    await waitFor(() => expect(takeReadings()).toEqual(['1001']))
+    const message = 'This could not be read.'
+    const error = { code: 'INVALID_MESSAGE', message, category: 'validation', recoverable: false }
+    card.host.answerCalls(async (call, pass) =>
+      call.arguments?.type === 'read' ? { content: [], structuredContent: { error } } : pass(call),
+    )
+    await card.press('HURRY')
+    await waitFor(() => expect(card.host.calls.at(-1)?.arguments?.type).toBe('read'))
+    await aMoment()
+    expect(statusOf(card)).toBe('Order 1001 is received')
+    expect(card.ui.queryByRole('alert')).toBeNull()
+    await card.press('ASK')
+    expect(await card.ui.findByRole('button', { name: 'CANCEL' })).toBeTruthy()
+  })
+})
+
 const failure = (error: object, _meta?: Record<string, unknown>) => ({
   isError: true,
   content: [{ type: 'text' as const, text: 'Refused' }],
@@ -686,6 +1042,14 @@ describe('a result that shows no Flow', () => {
     expect(await alertOf(card)).toBe('Decaf is sold out')
     await card.host.bridge.sendToolCancelled({ reason: 'The user stopped it' })
     expect(await card.ui.findByText('This was cancelled.')).toBeTruthy()
+  })
+
+  test('shows an answer of the API, whatever its code is', async () => {
+    const { send, draw, failures } = await startConversation({ confirm: 'trust-host' })
+    failures.push(new FlowError('INVALID_PAYLOAD', 'The shop does not take this order.'))
+    expect(await alertOf(await draw(await send('CONFIRM')))).toBe(
+      'The shop does not take this order.',
+    )
   })
 
   test('shows the user nothing that is written for the model', async () => {
@@ -716,10 +1080,30 @@ describe('a result that shows no Flow', () => {
   test('does not break on a result it cannot read, or a Flow it does not know', async () => {
     const report = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { open, draw } = await startConversation()
-    const unreadable = { content: [], structuredContent: { version: 99 } }
-    expect(await alertOf(await draw(unreadable))).toBe('This could not be shown.')
-    expect(await alertOf(await draw(await open(), { flows: [] }))).toBe('This could not be shown.')
-    expect(report).toHaveBeenCalledTimes(2)
+    const unreadable = { content: [], _meta: { [FLOW_META_KEY]: { version: 99 } } }
+    // The last one is of a host that dropped the `_meta`
+    const { _meta, ...bare } = await open()
+    const cards = [
+      await draw(unreadable),
+      await draw(await open(), { flows: [] }),
+      await draw(bare),
+    ]
+    for (const card of cards) {
+      // oxlint-disable-next-line no-await-in-loop -- one card after the other
+      expect(await alertOf(card)).toBe('This could not be shown.')
+      // The result told the model that the user sees it
+      // oxlint-disable-next-line no-await-in-loop
+      await waitFor(() =>
+        expect(card.host.modelContext).toEqual([
+          `This card could not be shown, so the user sees nothing of its Flow. Tell them in words what they ask about it. ${inShort}`,
+        ]),
+      )
+    }
+    expect(report).toHaveBeenCalledTimes(3)
+
+    const deaf = await draw(unreadable, { takesModelContext: false })
+    expect(await alertOf(deaf)).toBe('This could not be shown.')
+    expect(deaf.host.modelContext).toEqual([])
     report.mockRestore()
   })
 })

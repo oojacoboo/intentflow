@@ -26,6 +26,12 @@ export interface FollowUp {
   entities?: Record<string, unknown>
 }
 
+/** One record of the application's API, such as `{ record: 'order', id: '1001' }` */
+export interface RecordReference {
+  record: string
+  id: string
+}
+
 /** Everything that is needed to show one Flow instance. Always complete, never a delta */
 export interface FlowSnapshot {
   v: typeof SNAPSHOT_VERSION
@@ -50,6 +56,8 @@ export interface FlowSnapshot {
   dismissable: boolean
   /** `same-flow` when it is left out */
   collapseOn?: CollapseOn
+  /** The record that the Flow is about, once it has one */
+  about?: RecordReference
   parentInstanceId?: string
   followUp?: FollowUp
   dismissReason?: DismissReason
@@ -128,6 +136,7 @@ export const flowSnapshotSchema: z.ZodMiniType<FlowSnapshot> = z.looseObject({
   displayMode: z.enum(DISPLAY_MODES),
   dismissable: z.boolean(),
   collapseOn: z.optional(z.enum(COLLAPSE_ON)),
+  about: z.optional(z.looseObject({ record: identifier, id: identifier })),
   parentInstanceId: z.optional(identifier),
   followUp: z.optional(
     z.looseObject({

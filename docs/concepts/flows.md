@@ -44,7 +44,7 @@ import { assign, setup } from 'xstate'
 import * as z from 'zod'
 import { orderSchema } from '../../../shop/order.ts'
 
-const events = { CONFIRM: null, KEEP: null }
+const events = { CONFIRM: z.object({}).meta({ title: 'Cancel this order' }), KEEP: null }
 const internalEvents = { CANCELLED: null, REFUSED: z.object({ reason: z.string() }) }
 
 /** Asks before it cancels an order */
@@ -52,7 +52,7 @@ export const cancelOrderFlow = defineFlow({
   intentId: 'order.cancel',
   meta: {
     title: 'Cancel Order',
-    description: 'Cancel an order that is not ready yet, after asking for confirmation',
+    description: 'Cancel an order that is not ready yet. The screen asks to confirm it',
     category: 'orders',
     displayMode: 'modal',
   },
@@ -63,6 +63,7 @@ export const cancelOrderFlow = defineFlow({
   events,
   internalEvents,
   permissions: { auth: 'authenticated' },
+  about: { record: 'order', id: ({ props: { order } }) => order.id },
   machine: setup({
     types: {} as {
       /** Why the order can no longer be cancelled */
@@ -106,11 +107,12 @@ export type CancelOrderFlow = typeof cancelOrderFlow
 | `meta.collapseOn` | What makes it collapse to a line in a conversation: `same-flow` (the default), `any-flow` or `never`. See [below](#when-a-flow-collapses) |
 | `entities` | What a caller may supply: a model, an MCP host, the client or another Flow. None by default |
 | `schema` | The props. Your hydrator makes them |
-| `events` | The events a user may send, each with a schema for its payload, or `null` for none |
+| `events` | The events a user may send, each with a schema for its payload, or `null` for none. A title on the schema, as on `CONFIRM` here, is what an MCP host [asks its user](../guides/mcp-integration.md#who-confirms) before a model may send the event: "Cancel this order?" No model reads it. An event without a payload has an empty object for it, and is still sent by its name alone |
 | `internalEvents` | Events that only the Flow's own handlers raise, with their payloads |
 | `machine` | An XState 5 machine, made with `setup(...).createMachine(...)` or `createMachine(...)` |
 | `permissions` | Who may use it: `auth`, `roles`, `scopes`, `features`. See [Registry](registry.md#permissions) |
-| `version` | Goes along in each snapshot. For your information only |
+| `about` | The record of your API that the Flow is about, such as order 1001. See [Flows About the Same Record](state-and-events.md#flows-about-the-same-record) |
+| `version` | Goes along in each snapshot. A Flow that was kept with another version is left out [after a reload](state-and-events.md#after-a-reload), so change it with the shape of the props |
 
 `EventUnion` turns the maps of schemas into the types of the machine's events, so that they are written down
 once. From the definition you also get `FlowProps`, `FlowEntities`, `FlowEvent`, `FlowContext` and
@@ -123,7 +125,7 @@ Inline Flows stay in the conversation, so an older one can take up room long aft
 
 | Value | It collapses when | For |
 | --- | --- | --- |
-| `same-flow` | a newer Flow of the same intent opens. This holds for a Flow that says nothing | Most Flows: a second order collapses the first |
+| `same-flow` | a newer Flow of the same intent opens, or one about the same record. This holds for a Flow that says nothing | Most Flows: a second order collapses the first, and so does the tracker of the first |
 | `any-flow` | any newer Flow opens | What is only of use in the moment, such as a list to pick from |
 | `never` | it does not | What the user keeps looking at, such as a tracker |
 
@@ -143,8 +145,9 @@ const trackOrderFlow = defineFlow({
 It is one setting for the whole Flow, and no state changes it. Only inline Flows collapse, and only where the
 application [draws a line for them](rendering.md#collapsing-older-flows). Nothing ends.
 
-Collapsing is about the whole Flow: a newer one of the same intent, whatever is in it. To remove the old card of the
-same *thing*, such as the same order, give the hydrator an `instanceKey`; see
+A newer Flow of the same intent counts whatever is in it. One of another intent counts when both name the same record in
+`about`: the tracker of order 1001 collapses the receipt of order 1001, and leaves that of order 1002 open. To remove the old
+card of the same *thing* instead, give the hydrator an `instanceKey`; see
 [More Than One Flow at a Time](state-and-events.md#more-than-one-flow-at-a-time).
 
 ## Entities Are Not Props
@@ -186,6 +189,11 @@ no longer be cancelled." With `suggest`, someone who asked in words is offered t
 `recovery`. Anything else that a hydrator throws
 is shown as "Cancel Order could not be opened. Please try again.", and `onError` of the client gets the cause. Without a
 hydrator, the entities are the props.
+
+An entity can hold the user's own words, for the hydrator to find what they mean. Nobody knows an id of your API in their first
+message, so `order.place` takes how to pay as `paymentMethod`, such as "gift card" or "my Visa". Its hydrator looks among the
+customer's saved payment methods, and sets the prop `paymentMethodId` to the one it finds. When none is like it, or two are, the
+order starts with the first one and a notice that says so.
 
 **Put nothing into the props that differs each time without a reason**, such as the time of now. Over MCP, a Flow is made
 again from its input for each call, and the user agrees to what they were shown. If the props are different the next
@@ -242,6 +250,7 @@ checks that:
 - no event is both a client event and an internal one, and no client event is named `done` or starts with
   `done.`
 - `meta.displayMode` and `meta.collapseOn` hold one of their values
+- `about.record` is a prop of the `schema`, and `about.id` and `about.event` are functions
 - the machine has no `invoke` and no `after`
 - the `output` of a final state is not lost, which happens when the root of the machine has no `output` too
 

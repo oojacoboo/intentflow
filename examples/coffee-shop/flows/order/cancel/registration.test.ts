@@ -54,6 +54,38 @@ test('a second press after a lost answer finds the order cancelled', async () =>
   expect((await send(instanceId, 'CONFIRM')).state).toBe('cancelled')
 })
 
+test('an order that was cancelled elsewhere while the question was open answers it', async () => {
+  const { client, open, get, shop, errorOf, network } = await openOrdered()
+  const { instanceId } = await open('order.cancel')
+  network.current = () => Promise.reject(new TypeError('Failed to fetch'))
+  await client.send(instanceId, 'CONFIRM')
+  await client.refresh({ record: 'order', id: '1001' })
+  expect(errorOf(instanceId)).toBeDefined()
+
+  network.current = (_request, answer) => answer()
+  shop.cancelOrder('alex', '1001')
+  await client.refresh({ record: 'order', id: '1001' })
+  expect(get(instanceId)).toMatchObject({ state: 'cancelled', status: 'done' })
+  expect(errorOf(instanceId)).toBeUndefined()
+})
+
+test('so does one that became ready, and one that is being made does not', async () => {
+  const { client, open, get, pass } = await openOrdered()
+  const { instanceId } = await open('order.cancel')
+  pass(40)
+  await client.refresh({ record: 'order', id: '1001' })
+  expect(get(instanceId)).toMatchObject({
+    state: 'confirming',
+    props: { order: { status: 'preparing' } },
+  })
+  pass(60)
+  await client.refresh({ record: 'order', id: '1001' })
+  expect(get(instanceId)).toMatchObject({
+    state: 'refused',
+    context: { refusal: 'Order 1001 is ready for pickup, so it can no longer be cancelled.' },
+  })
+})
+
 test.each([
   [90, 'Order 1001 is ready for pickup, so it can no longer be cancelled.'],
   [400, 'Order 1001 was already picked up, so it can no longer be cancelled.'],

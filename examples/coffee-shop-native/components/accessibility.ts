@@ -16,12 +16,14 @@ export interface AnnouncementOptions {
   fromStart?: boolean
   /** What the text is about. The same words about another one are read out again */
   about?: string | number | undefined
+  /** While something else says the same. It is not made up for later */
+  isSilent?: boolean
 }
 
 /** Reads a text out when it or what it is about changes. iOS has no live regions, so both systems are told the same way */
 export function useAnnouncement(
   text: string | undefined,
-  { fromStart = false, about }: AnnouncementOptions = {},
+  { fromStart = false, about, isSilent = false }: AnnouncementOptions = {},
 ): void {
   const said = useRef<{ text?: string | undefined; about?: string | number | undefined }>(
     fromStart ? {} : { text, about },
@@ -29,6 +31,6 @@ export function useAnnouncement(
   useEffect(() => {
     if (text === said.current.text && about === said.current.about) return
     said.current = { text, about }
-    if (text) announce(text)
-  }, [text, about])
+    if (text && !isSilent) announce(text)
+  }, [text, about, isSilent])
 }

@@ -116,10 +116,11 @@ export const requestedExtrasSchema = z.array(z.enum(EXTRA_IDS)).optional().meta(
 export const requestedLineSchema = z
   .object({
     quantity: z.int().min(1).optional().meta({ title: 'Quantity' }),
-    size: z
-      .enum(DRINK_SIZES)
-      .optional()
-      .meta({ title: 'Size', description: 'Size of a drink; pastries have one size' }),
+    size: z.enum(DRINK_SIZES).optional().meta({
+      title: 'Size',
+      description:
+        'Size of a drink; pastries have one size. Leave it out when none was named: the order then takes the size of the same drink in it, or a medium, and shows the other sizes to choose from',
+    }),
     item: z.enum(ITEM_IDS).meta({ title: 'Item', description: 'Item from the menu' }),
     extras: requestedExtrasSchema,
   })
@@ -143,6 +144,8 @@ export interface Addition {
 }
 
 export const overLimitNotice = `We make at most ${MAXIMUM_QUANTITY} of one item at a time.`
+/** For whoever asked for more, and has as many as there can be */
+export const atLimitNotice = `We make at most ${MAXIMUM_QUANTITY} of one item at a time, so we stopped at ${MAXIMUM_QUANTITY}.`
 
 /** Whether both are the same thing to make, however many */
 export function isSameItem(
@@ -174,7 +177,7 @@ export function addLine(lines: readonly DraftLine[], line: DraftLine): Addition 
   const changed = { ...line, quantity: Math.min(total, MAXIMUM_QUANTITY) }
   return {
     lines: position < 0 ? [...lines, changed] : lines.with(position, changed),
-    notice: total > MAXIMUM_QUANTITY ? overLimitNotice : null,
+    notice: total > MAXIMUM_QUANTITY ? atLimitNotice : null,
   }
 }
 
@@ -191,7 +194,7 @@ export function addToOrder(
     added = addition.lines
     isOverLimit ||= addition.notice !== null
   }
-  return { lines: added, notice: isOverLimit ? overLimitNotice : null }
+  return { lines: added, notice: isOverLimit ? atLimitNotice : null }
 }
 
 /** The first four follow each other as time passes */

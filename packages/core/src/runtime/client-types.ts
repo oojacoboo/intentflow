@@ -4,6 +4,7 @@ import type {
   DisplayMode,
   FlowErrorPayload,
   FlowSnapshot,
+  RecordReference,
   UntypedEvent,
 } from '../index.ts'
 import type { ConsequentialEvents, FlowAgent } from './agent/types.ts'
@@ -121,6 +122,21 @@ export interface FlowClient {
    */
   send: (instanceId: string, event: string | FlowClientEvent) => Promise<boolean>
   dismiss: (instanceId: string, reason?: DismissRequestReason) => Promise<void>
+  /**
+   * Asks your API for a record again, for every Flow about it, such as after news from outside
+   *
+   * Without a Flow about it, nothing is asked. It resolves once the Flows have it, and never rejects. A new
+   * call ends the request that is under way, so gather news that comes faster than your API answers.
+   */
+  refresh: (about: RecordReference) => Promise<void>
+  /**
+   * Starts a new conversation: every message and every Flow is gone, here and in the `storage`
+   *
+   * The state is empty when the call returns, and nothing that ends later brings anything of it back. Answers
+   * are stopped. A handler that is at work goes on, so your API does what it was asked to, but the user hears
+   * nothing of it here. It resolves when the `storage` has let go of the text, or `onError` was told that it failed.
+   */
+  clear: () => Promise<void>
   /** The live Flows as plain JSON, in the order of the feed, for whoever keeps them or passes them on */
   getRecords: () => FlowRecord[]
 }

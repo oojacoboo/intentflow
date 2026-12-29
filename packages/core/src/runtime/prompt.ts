@@ -6,6 +6,7 @@ import {
   parseClientEvent,
   restoreFromSnapshot,
   toIssues,
+  toPayloadSchema,
   toolName,
   toToolInputSchema,
   type ClarifyPayload,
@@ -157,8 +158,8 @@ export async function actOnMatch(
       ...(hydrator?.instanceKey && { isReplaceable: true }),
       ...(parent && { parent: { intentId: parent.intentId, title: parent.title } }),
       events: snapshot.events.map((type) => {
-        const schema = schemas[type]
-        return { type, ...(schema && { inputSchema: toToolInputSchema(schema) }) }
+        const inputSchema = toPayloadSchema(schemas[type])
+        return { type, ...(inputSchema && { inputSchema }) }
       }),
     }
   }

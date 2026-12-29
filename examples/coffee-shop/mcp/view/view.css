@@ -25,14 +25,30 @@ body {
     inset -1.5px 0 var(--print-blue);
 }
 
+/* The Flow that it opened stands in the place of its card. A strip above is for both, and shows neither while collapsed */
+article[hidden]:has(> .flow-strip) {
+  display: block;
+}
+
+article[hidden] > :not(.flow-strip),
+article[hidden]:has(> .flow-strip [aria-expanded='false']) + .child {
+  display: none;
+}
+
+article[hidden]:has(> .flow-strip) + .child {
+  /* 8 pixels below the strip, as a card */
+  margin-top: -8px;
+}
+
+article:focus {
+  outline: none;
+}
+
+/* As wide as the card whose place it takes */
 .child {
   container-type: inline-size;
   position: relative;
   max-width: 28rem;
-}
-
-.child:focus {
-  outline: none;
 }
 
 /* On the line of the title, with its mark at the edge of what is below */
@@ -43,7 +59,7 @@ body {
   right: 12px;
 }
 
-.child .close-button ~ .card .card-title {
+.child .close-button ~ * .card-title {
   padding-right: 44px;
 }
 

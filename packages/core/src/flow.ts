@@ -13,7 +13,12 @@ import {
   type SchemaIssue,
 } from './schema.ts'
 
-/** Payload schema of each event type; null for an event without a payload */
+/**
+ * Payload schema of each event type; null for an event without a payload
+ *
+ * With `.meta({ title })`, an MCP host asks its user in these words before a model may send the event. One without a
+ * payload is then an empty object, and is still sent by its name alone.
+ */
 export type EventSchemas = Record<string, ObjectSchema | null>
 
 /** The entities of a Flow that declares none */
@@ -27,6 +32,20 @@ export interface FlowMeta {
   displayMode: DisplayMode
   dismissable: boolean
   collapseOn: CollapseOn
+}
+
+/** Names the record of the application's API that a Flow is about, such as order 1001 */
+export interface FlowAbout<
+  Props = Record<string, unknown>,
+  Context = Record<string, unknown>,
+  InternalEvent = UntypedEvent,
+> {
+  /** The name of the record. The prop of the same name holds it, in every Flow about it */
+  record: keyof Props & string
+  /** Its id in the API; undefined while there is none */
+  id(parameters: { props: Props; context: Context }): string | undefined
+  /** What an open Flow hears each time that the record was read, when its machine takes it. Undefined for nothing */
+  event?(parameters: { props: Props; context: Context }): InternalEvent | undefined
 }
 
 /** The screen that answers an intent: what a caller may supply, what the component renders from, and the machine */
@@ -51,6 +70,14 @@ export interface FlowDefinition<
   /** Events that no component and no model can send, where the Flow declares their payloads. Has no prototype */
   readonly internalEvents: InternalEvents
   readonly machine: Machine
+  /** `FlowAbout` without its types, because a Flow with them would fit no list of definitions */
+  /* oxlint-disable typescript/no-explicit-any -- any other type makes the definition invariant */
+  readonly about?: {
+    readonly record: any
+    id(parameters: { props: any; context: any }): string | undefined
+    event?(parameters: { props: any; context: any }): any
+  }
+  /* oxlint-enable typescript/no-explicit-any */
   readonly permissions?: FlowPermissions
 }
 
@@ -204,9 +231,9 @@ export interface FlowConfig<
     /**
      * When this Flow collapses in a conversation. Defaults to `same-flow`
      *
-     * `same-flow`: when a newer Flow of the same intent opens. `any-flow`: when any newer one opens.
-     * `never`: it stays as it is, for what the user keeps looking at. Only inline Flows collapse, and only
-     * where the application draws a line for them.
+     * `same-flow`: when a newer Flow of the same intent opens, or one about the same record. `any-flow`:
+     * when any newer one opens. `never`: it stays as it is, for what the user keeps looking at. Only inline
+     * Flows collapse, and only where the application draws a line for them.
      */
     collapseOn?: CollapseOn
   }
@@ -224,6 +251,17 @@ export interface FlowConfig<
    */
   internalEvents?: InternalEvents
   machine: Machine & MachineFor<Machine, Schema, Events, InternalEvents>
+  /**
+   * The record of your API that the Flow is about
+   *
+   * When a Flow may have changed the record, the client asks your API for it again, with the reader of the
+   * registry, and gives it to every Flow about it. Finished ones get it too.
+   */
+  about?: FlowAbout<
+    NoInfer<core.output<Schema>>,
+    NoInfer<ContextFrom<Machine>>,
+    NoInfer<[keyof InternalEvents] extends [never] ? UntypedEvent : EventUnion<InternalEvents>>
+  >
   permissions?: FlowPermissions
 }
 
@@ -238,7 +276,7 @@ export function defineFlow<
 >(
   config: FlowConfig<IntentId, Schema, Entities, Events, InternalEvents, Machine>,
 ): FlowDefinition<IntentId, Schema, Entities, Events, InternalEvents, Machine> {
-  const { intentId, version, meta, schema, permissions } = config
+  const { intentId, version, meta, schema, about, permissions } = config
   const { machine }: { machine: Machine } = config
   const entities = config.entities ?? (z.object({}) as ObjectSchema as Entities)
   const events = withoutPrototype(config.events)
@@ -291,6 +329,7 @@ export function defineFlow<
       )
     }
   }
+  if (about) assertAbout(about, schema, intentId)
 
   return Object.freeze({
     intentId,
@@ -301,6 +340,7 @@ export function defineFlow<
     events,
     internalEvents,
     machine,
+    ...(about && { about: Object.freeze({ ...about }) }),
     ...(permissions && { permissions: parsePermissions(permissions, intentId) }),
   })
 }
@@ -395,6 +435,23 @@ function assertMachine(machine: AnyStateMachine, intentId: string): void {
       `machine.states.${lostOutput}.output`,
       'is lost unless the root of the machine has an output too, such as ({ event }) => event.output',
     )
+  }
+}
+
+function assertAbout(
+  about: NonNullable<FlowDefinition['about']>,
+  schema: ObjectSchema,
+  intentId: string,
+): void {
+  const { record } = about
+  if (!Object.hasOwn(objectDefinition(schema).shape, record)) {
+    throw new FlowDefinitionError(intentId, 'about.record', `"${record}" is no prop of the schema`)
+  }
+  if (typeof about.id !== 'function') {
+    throw new FlowDefinitionError(intentId, 'about.id', 'must be a function')
+  }
+  if (about.event !== undefined && typeof about.event !== 'function') {
+    throw new FlowDefinitionError(intentId, 'about.event', 'must be a function')
   }
 }
 

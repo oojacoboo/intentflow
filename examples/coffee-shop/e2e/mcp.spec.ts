@@ -27,17 +27,30 @@ class Conversation {
   /** Calls a tool as a model that is sure of it does, and returns the Flow */
   async callTool(name: string, input: object = {}): Promise<FlowSnapshot> {
     const given = { unmatched: [], ...input, confidence: 1 }
-    const result = (await this.page.evaluate(
+    const { isError, _meta } = (await this.page.evaluate(
       ([tool, values]) => globalThis.testHost!.callTool(tool, values),
       [name, given] as const,
     )) as CallToolResult
-    expect(result.isError).not.toBe(true)
-    return result.structuredContent as unknown as FlowSnapshot
+    expect(isError).not.toBe(true)
+    return _meta?.['ing.intentflow/flow'] as FlowSnapshot
   }
 
   /** Takes a card away and shows it anew, as hosts do with one that was out of sight */
   drawAgain(position: number): Promise<void> {
     return this.page.evaluate((index) => globalThis.testHost!.drawAgain(index), position)
+  }
+
+  /** Keeps what the views ask of one kind of Flow from the server, until it is let go */
+  async holdCalls(intentId: string): Promise<() => void> {
+    let letGo!: () => void
+    const isLetGo = new Promise<void>((resolve) => {
+      letGo = resolve
+    })
+    await this.page.route('**/mcp', async (route) => {
+      if (route.request().postData()?.includes(`"intentId":"${intentId}"`)) await isLetGo
+      await route.continue()
+    })
+    return letGo
   }
 
   /** The view of the first call, or of a later one */
@@ -47,6 +60,20 @@ class Conversation {
 
   flow(title: string, position = 0) {
     return this.card(position).getByRole('article', { name: title })
+  }
+
+  /** Holds once the host's frame around a card is as tall as what the card shows */
+  async expectFrameToFit(position = 0) {
+    const frame = this.page.locator('#cards > section').nth(position).locator('iframe')
+    const content = this.card(position).locator('body')
+    // Safari's engine lets a page measure itself only while its frame is in sight
+    await frame.scrollIntoViewIfNeeded()
+    await expect
+      .poll(async () => {
+        const [outside, inside] = [await frame.boundingBox(), await content.boundingBox()]
+        return Math.abs(outside!.height - inside!.height)
+      })
+      .toBeLessThanOrEqual(1)
   }
 
   /** What the views asked the host to call, as the JSON of each call */
@@ -112,13 +139,22 @@ test('the user places the order that the model opened', async ({ chat }) => {
   await expect(order.getByRole('heading', { name: isPlaced })).toBeVisible()
   await expect(order.getByText('with honey')).toBeVisible()
   await chat.take('03-confirmed')
-  expect(await chat.calls()).toMatchObject([
-    { name: 'flow_ui_run', arguments: { type: 'handle', intentId: 'order.place' } },
-  ])
-  await expect(chat.modelContext.last()).toContainText('Status: finished')
+  // What the shop has of the order comes after it
+  await expect
+    .poll(() => chat.calls())
+    .toMatchObject([
+      { name: 'flow_ui_run', arguments: { type: 'handle', intentId: 'order.place' } },
+      { name: 'flow_ui_run', arguments: { type: 'read', intentId: 'order.place' } },
+    ])
+  const report = chat.modelContext.last()
+  await expect(report).toContainText('finished, in the state')
+  // In the shop's words, and with no invitation to repeat them
+  await expect(report).toContainText('was placed: 1 × Latte, large, with honey. Total $5.25')
+  await expect(report).toContainText('so it is no news to them')
+  await expect(report).not.toContainText('"props"')
 })
 
-test('the menu stands below the order until something is chosen', async ({ chat }) => {
+test('the menu takes the place of the order until something is chosen', async ({ chat }) => {
   await chat.open()
   await chat.callTool('order_place', latte)
   const order = chat.flow('Place Order')
@@ -126,15 +162,15 @@ test('the menu stands below the order until something is chosen', async ({ chat 
   const addItem = order.getByRole('button', { name: 'Add Item' })
   await addItem.click()
   await expect(menu).toBeFocused()
-  await expect(order).toBeVisible()
-  await expect(order.getByRole('button', { name: /^Place Order/ })).toBeDisabled()
-  const [above, below] = [await order.boundingBox(), await menu.boundingBox()]
-  expect(below!.y).toBeGreaterThanOrEqual(above!.y + above!.height)
+  await expect(chat.card().getByRole('article')).toHaveCount(1)
+  await expect(chat.card().getByRole('button', { name: /^Place Order/ })).toHaveCount(0)
+  await chat.expectFrameToFit()
   await chat.take('04-menu')
 
   await menu.getByRole('button', { name: 'Close' }).click()
   await expect(menu).toBeHidden()
   await expect(addItem).toBeFocused()
+  await chat.expectFrameToFit()
 
   await addItem.click()
   await menu.getByRole('button', { name: 'Pastries' }).click()
@@ -152,6 +188,8 @@ test('the menu stands below the order until something is chosen', async ({ chat 
   await expect(menu).toBeHidden()
   await expect(order.getByRole('list', { name: 'Items' }).getByRole('listitem')).toHaveCount(2)
   await expect(order.getByRole('button', { name: 'Place Order: $11.00' })).toBeEnabled()
+  await expect(addItem).toBeFocused()
+  await chat.expectFrameToFit()
 })
 
 test('an item of the menu that the model opened is ordered in the same view', async ({ chat }) => {
@@ -177,16 +215,326 @@ test('an order is tracked and cancelled in the view it was placed in', async ({ 
   await expect(tracking.getByText('Received', { exact: true }).last()).toBeVisible()
   // As on the web page, so that everything has the same size
   await expect(tracking.getByRole('listitem').first()).toHaveCSS('box-sizing', 'border-box')
+  await expect(chat.card().getByRole('button', { name: /^Order \d+ Was Placed/ })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  )
+  await expect(order.getByRole('button', { name: 'Track Order' })).toBeHidden()
   await chat.take('06-tracking')
 
   await tracking.getByRole('button', { name: 'Cancel Order' }).click()
   const question = chat.flow('Cancel Order')
-  await expect(question).toBeVisible()
-  await expect(tracking).toBeVisible()
+  await expect(question).toBeFocused()
+  await expect(tracking).toBeHidden()
+  await chat.expectFrameToFit()
   await chat.take('07-cancel')
+  await question.getByRole('button', { name: 'Keep Order' }).click()
+  await expect(question).toBeHidden()
+  await expect(tracking.getByText('Received', { exact: true }).last()).toBeVisible()
+  await expect(tracking.getByRole('button', { name: 'Cancel Order' })).toBeFocused()
+  await chat.expectFrameToFit()
+
+  await tracking.getByRole('button', { name: 'Cancel Order' }).click()
   await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await expect(question).toBeHidden()
   await expect(tracking.getByText('Cancelled', { exact: true })).toBeVisible()
   await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeFocused()
+  await expect(
+    chat.card().getByRole('button', { name: /^Order \d+ Was Cancelled \$5\.25 goes back to/ }),
+  ).toBeVisible()
+  await chat.take('07-cancelled')
+})
+
+/** Places an order and opens its tracker in a second card */
+async function trackOrder(chat: Conversation) {
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order')
+  await order.getByRole('button', { name: /^Place Order/ }).click()
+  const receipt = order.getByRole('heading', { name: isPlaced })
+  const [orderId] = /\d+/.exec((await receipt.textContent())!)!
+  await chat.callTool('order_track', { orderId })
+  return {
+    tracking: chat.flow('Track Order', 1),
+    question: chat.flow('Cancel Order', 1),
+    cancel: chat.flow('Track Order', 1).getByRole('button', { name: 'Cancel Order' }),
+  }
+}
+
+/** Whether the shop was asked to do what a Flow asks about, such as to cancel an order */
+const isConfirmed = async (chat: Conversation, intentId: string) =>
+  (await chat.calls()).some(
+    ({ arguments: call }) =>
+      call['intentId'] === intentId && JSON.stringify(call).includes('"type":"CONFIRM"'),
+  )
+
+/** Stops the time of the page, so that the presses are 150 milliseconds apart however slow the test is */
+const stopTime = async ({ clock }: Page) => clock.pauseAt(Date.now() + 5000)
+
+test.describe('a double press does not go on into what takes the place of the card', () => {
+  test.beforeEach(async ({ chat, page }) => {
+    await page.clock.install()
+    await chat.open()
+  })
+
+  test('on Cancel Order', async ({ chat, page }) => {
+    const { tracking, question, cancel } = await trackOrder(chat)
+    await cancel.dblclick()
+    await expect(question).toBeVisible()
+    await question.getByRole('button', { name: 'Keep Order' }).click()
+    await expect(cancel).toBeFocused()
+
+    await stopTime(page)
+    await page.clock.runFor(1000)
+    await cancel.click()
+    await expect(question).toBeFocused()
+    await page.clock.runFor(150)
+    // Its button stands under the pointer when the conversation is scrolled to its end
+    const confirm = question.getByRole('button', { name: 'Cancel Order' })
+    await confirm.click({ force: true })
+    await page.clock.runFor(150)
+    await confirm.click({ force: true })
+    await expect(question.getByRole('heading', { name: /^Cancel Order \d+\?$/ })).toBeVisible()
+    await expect(question).toBeFocused()
+    expect(await isConfirmed(chat, 'order.cancel')).toBe(false)
+
+    await page.clock.runFor(500)
+    await confirm.click()
+    await expect(tracking.getByText('Cancelled', { exact: true })).toBeVisible()
+    expect(await isConfirmed(chat, 'order.cancel')).toBe(true)
+  })
+
+  test('on Cancel Order, when the question is slow to come or the first press is long', async ({
+    chat,
+    page,
+  }) => {
+    const { question, cancel } = await trackOrder(chat)
+    const confirm = question.getByRole('button', { name: 'Cancel Order' })
+    await expect(cancel).toBeVisible()
+    await stopTime(page)
+    const letGo = await chat.holdCalls('order.cancel')
+    await cancel.click()
+    await page.clock.runFor(900)
+    letGo()
+    await expect(question).toBeFocused()
+    await page.clock.runFor(50)
+    await confirm.click({ force: true })
+    await expect(question).toBeFocused()
+
+    await page.clock.runFor(500)
+    await question.getByRole('button', { name: 'Keep Order' }).click()
+    await expect(cancel).toBeFocused()
+    await page.clock.runFor(1000)
+    await cancel.hover()
+    await page.mouse.down()
+    await page.clock.runFor(600)
+    await page.mouse.up()
+    await expect(question).toBeFocused()
+    await page.clock.runFor(150)
+    await confirm.click({ force: true })
+    await expect(question).toBeFocused()
+    expect(await isConfirmed(chat, 'order.cancel')).toBe(false)
+  })
+
+  test('on Add Item, in the order and in the menu', async ({ chat, page }) => {
+    await chat.callTool('order_place', latte)
+    const order = chat.flow('Place Order')
+    const menu = chat.flow('Menu')
+    await expect(order).toBeVisible()
+    await stopTime(page)
+    await order.getByRole('button', { name: 'Add Item' }).click()
+    await expect(menu).toBeFocused()
+    await page.clock.runFor(150)
+    const choose = menu.getByRole('button', { name: 'Choose Mocha' })
+    await choose.click({ force: true })
+    await expect(menu).toBeFocused()
+    await expect(choose).toBeVisible()
+
+    await page.clock.runFor(500)
+    await choose.click()
+    await menu.getByRole('button', { name: /^Add Item/ }).click()
+    await expect(menu).toBeHidden()
+    await page.clock.runFor(150)
+    await order.getByRole('button', { name: /^Place Order/ }).click({ force: true })
+    await expect(order.getByRole('button', { name: 'Add Item' })).toBeFocused()
+    await expect(order.getByRole('button', { name: 'Place Order: $10.50' })).toBeEnabled()
+    expect(await isConfirmed(chat, 'order.place')).toBe(false)
+  })
+})
+
+test('the keyboard stays in the question, and goes back to the tracker with it', async ({
+  chat,
+  page,
+}) => {
+  await page.clock.install()
+  await chat.open()
+  const { question, cancel } = await trackOrder(chat)
+  await cancel.focus()
+  await stopTime(page)
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await expect(question).toBeFocused()
+  // The mark that closes it stands beside the title, in a wide card too
+  const isTitleClear = await question.evaluate((article) => {
+    const text = document.createRange()
+    text.selectNodeContents(article.querySelector('.card-title')!)
+    const close = article.querySelector('.close-button')!.getBoundingClientRect()
+    return [...text.getClientRects()].every(
+      ({ right, top, bottom }) => right <= close.left || bottom <= close.top || top >= close.bottom,
+    )
+  })
+  expect(isTitleClear).toBe(true)
+  for (const name of ['Close', 'Keep Order', 'Cancel Order']) {
+    await page.keyboard.press('Tab')
+    await expect(question.getByRole('button', { name })).toBeFocused()
+  }
+  await page.keyboard.press('Shift+Tab')
+  // Longer than a double press of a key
+  await page.clock.runFor(1000)
+  await page.keyboard.press('Enter')
+  await expect(question).toBeHidden()
+  await expect(cancel).toBeFocused()
+  expect(await isConfirmed(chat, 'order.cancel')).toBe(false)
+})
+
+test('the question stays until the tracker can say that the order is cancelled', async ({
+  chat,
+}) => {
+  await chat.open()
+  const { tracking, question, cancel } = await trackOrder(chat)
+  await cancel.click()
+  await expect(question).toBeVisible()
+  const letGo = await chat.holdCalls('order.track')
+  await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await expect
+    .poll(async () => (await chat.calls()).at(-1)?.arguments)
+    .toMatchObject({ intentId: 'order.track' })
+  await expect(question.getByRole('button', { name: 'Cancelling' })).toBeVisible()
+  await expect(tracking).toBeHidden()
+  await chat.expectFrameToFit(1)
+
+  letGo()
+  await expect(tracking.getByText('Cancelled', { exact: true })).toBeVisible()
+  await expect(question).toHaveCount(0)
+  await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeFocused()
+  await chat.expectFrameToFit(1)
+})
+
+test('a card that is drawn again while a question is open shows the question', async ({ chat }) => {
+  await chat.open({ keepsState: true })
+  const { tracking, question, cancel } = await trackOrder(chat)
+  await cancel.click()
+  await expect(question).toBeVisible()
+  await chat.drawAgain(1)
+  await expect(question.getByRole('button', { name: 'Keep Order' })).toBeVisible()
+  await expect(tracking).toBeHidden()
+  await chat.expectFrameToFit(1)
+  await question.getByRole('button', { name: 'Keep Order' }).click()
+  await expect(tracking).toBeFocused()
+})
+
+test('a card with the menu in it collapses to one strip, and opens to the menu', async ({
+  chat,
+}) => {
+  await chat.open({ origin: 'shared' })
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order')
+  const menu = chat.flow('Menu')
+  await order.getByRole('button', { name: 'Add Item' }).click()
+  await expect(menu).toBeVisible()
+  await chat.callTool('order_place', mocha)
+  const strip = chat.card().getByRole('button', { name: /^Your Order 1 × Latte, large/ })
+  await expect(strip).toHaveAttribute('aria-expanded', 'false')
+  await expect(menu).toBeHidden()
+  await chat.expectFrameToFit()
+
+  await strip.click()
+  await expect(menu).toBeVisible()
+  await expect(order.getByRole('button', { name: 'Add Item' })).toBeHidden()
+  await chat.take('12-strip-above-the-menu')
+  await menu.getByRole('button', { name: 'Close' }).click()
+  await expect(strip).toHaveAttribute('aria-expanded', 'true')
+  await expect(order.getByRole('button', { name: 'Add Item' })).toBeFocused()
+})
+
+test('a card with the menu in it closes when it is replaced', async ({ chat }) => {
+  await chat.open({ origin: 'shared' })
+  const { instanceId: replaces } = await chat.callTool('order_place', latte)
+  await chat.flow('Place Order').getByRole('button', { name: 'Add Item' }).click()
+  await expect(chat.flow('Menu')).toBeVisible()
+  await chat.callTool('order_place', { ...mocha, replaces })
+  await expect(chat.card().getByText('There is a newer one below.')).toBeVisible()
+  await expect(chat.card().getByRole('article')).toHaveCount(0)
+  await chat.expectFrameToFit()
+})
+
+test('an order that is tracked or cancelled in another card collapses, and says what became of it', async ({
+  chat,
+}) => {
+  await chat.open({ origin: 'shared' })
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order')
+  await order.getByRole('button', { name: /^Place Order/ }).click()
+  const receipt = order.getByRole('heading', { name: isPlaced })
+  await expect(receipt).toBeVisible()
+  const [orderId] = /\d+/.exec((await receipt.textContent())!)!
+
+  await chat.callTool('order_track', { orderId })
+  await expect(chat.flow('Track Order', 1)).toBeVisible()
+  const strip = chat.card(0).getByRole('button', { name: `Order ${orderId} Was` })
+  await expect(strip).toHaveAttribute('aria-expanded', 'false')
+  await expect(strip).toHaveAccessibleName(/Was Placed/)
+
+  await chat.callTool('order_cancel', { orderId })
+  const question = chat.flow('Cancel Order', 2)
+  await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await expect(question.getByRole('heading', { name: 'Is Cancelled' })).toBeVisible()
+  await expect(strip).toHaveAccessibleName(/Was Cancelled \$5\.25 goes back to/)
+  await expect(
+    chat.flow('Track Order', 1).getByRole('heading', { name: 'Cancelled' }),
+  ).toBeVisible()
+  await chat.take('10-cancelled-in-another-card')
+})
+
+test('the card of a cancellation says what became of the order, also when it is closed and drawn again', async ({
+  chat,
+}) => {
+  await chat.open({ keepsState: true })
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order')
+  await order.getByRole('button', { name: /^Place Order/ }).click()
+  const [orderId] = /\d+/.exec(
+    (await order.getByRole('heading', { name: isPlaced }).textContent())!,
+  )!
+  await chat.callTool('order_cancel', { orderId })
+  const question = chat.flow('Cancel Order', 1)
+  await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await question.getByRole('button', { name: 'Done' }).click()
+  const ended = chat.card(1).getByRole('status')
+  const text = `Order ${orderId} Is Cancelled $5.25 goes back to Visa ending 4242.`
+  await expect(ended).toHaveText(text)
+  await chat.take('11-closed-after-cancelling')
+  await chat.drawAgain(1)
+  await expect(ended).toHaveText(text)
+})
+
+test('a question that is drawn again without its state finds the order cancelled', async ({
+  chat,
+}) => {
+  await chat.open()
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order')
+  await order.getByRole('button', { name: /^Place Order/ }).click()
+  const [orderId] = /\d+/.exec(
+    (await order.getByRole('heading', { name: isPlaced }).textContent())!,
+  )!
+  await chat.callTool('order_cancel', { orderId })
+  const question = chat.flow('Cancel Order', 1)
+  await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await expect(question.getByRole('heading', { name: 'Is Cancelled' })).toBeVisible()
+  await chat.drawAgain(1)
+  await expect(
+    question.getByRole('heading', { name: `Order ${orderId} Is Cancelled` }),
+  ).toBeVisible()
 })
 
 test('a card that is replaced closes', async ({ chat }) => {
@@ -258,7 +606,10 @@ test.describe('a card that is drawn again after the order shows the receipt', ()
       const text = (await receipt.textContent())!
       await chat.drawAgain(0)
       await expect(order.getByRole('heading', { name: text })).toBeVisible()
-      expect(await chat.calls()).toHaveLength(1)
+      // It asked for the order again, and placed it once
+      await expect
+        .poll(async () => (await chat.calls()).map(({ arguments: { type } }) => type))
+        .toEqual(['handle', 'read', 'read'])
     })
   }
 
@@ -279,7 +630,7 @@ test.describe('a card that is drawn again after the order shows the receipt', ()
 
   test('with neither, after two presses when the first payment was declined', async ({ chat }) => {
     await chat.open()
-    await chat.callTool('order_place', { ...latte, paymentMethodId: 'mastercard-0002' })
+    await chat.callTool('order_place', { ...latte, paymentMethod: 'mastercard-0002' })
     const order = chat.flow('Place Order')
     const receipt = order.getByRole('heading', { name: isPlaced })
     const payTwice = async () => {

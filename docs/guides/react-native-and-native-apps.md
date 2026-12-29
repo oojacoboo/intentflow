@@ -200,9 +200,12 @@ export const fallbacks: FlowFallbacks = {
 - **The system stops an app in the background.** With a `storage` the conversation is there again, its open Flows
   included. A press whose answer never came shows as an error, and the next press has the same idempotency key. The
   whole of it is in [After a Reload](../concepts/state-and-events.md#after-a-reload).
-- **What the storage keeps is on the device**, as text: messages and what the Flows show. Clear it when the user signs out, and
-  put the user's id in the `storageKey`.
-- **A Flow that shows something of your API gets old.** Give it an event that reads it again, such as the `REFRESH` of the
+- **What the storage keeps is on the device**, as text: messages and what the Flows show.
+  [Clear the client](../concepts/state-and-events.md#starting-over) when the user signs out, and put the user's id in the
+  `storageKey`.
+- **A Flow that shows something of your API gets old.** Flows
+  [about the same record](../concepts/state-and-events.md#flows-about-the-same-record) keep each other up to date in an app as they
+  do in a page, and `client.refresh` tells them of a push message. For the rest, give a Flow an event that reads it again, such as the `REFRESH` of the
   example's tracker, and send that when the app comes back to the front.
 
 ### Metro
@@ -279,7 +282,7 @@ size of a phone. It was not tried in Safari itself, nor in a web view of either 
 | What | How far |
 |---|---|
 | `@intentflow/react` | Its source is checked for browser globals and `react-dom`. Its own tests run in jsdom. The tests of the [app](../../examples/coffee-shop-native/README.md#what-is-tested) run it on React Native's JavaScript in Node, against the shop's real API |
-| The runtime, the keyword matcher and the texts of IntentFlow on Hermes | In the iPhone simulator, with the app in Expo Go: an order was opened, changed and placed in words, and a question was answered. Their source is also checked for functions that Hermes lacks |
+| The runtime, the keyword matcher and the texts of IntentFlow on Hermes | In the iPhone simulator, with the app in Expo Go: an order was opened, changed and placed in words, a question was answered, and an order was tracked and cancelled, and the conversation was [started over](../concepts/state-and-events.md#starting-over). Their source is also checked for functions that Hermes lacks |
 | The setup under [Connecting](#connecting) | In the app's tests, in Node, with stand-ins for `expo/fetch`, `expo-crypto`, the safe area, the storage and the drawings. `index.ts`, which imports `random-values.ts` first, ran in the iPhone simulator with keywords, so without a model. That `expo/fetch` streams and returns a redirect was read in its source for iOS and Android, not run |
 | The bundle | Metro bundles the app for iOS and Android with Expo SDK 58: from the packages as they are published, and from their source. Neither has `react-dom` or a module of Node in it |
 | The React Native build of `@intentflow/ui` | Type-checked, and unit-tested with React Native 0.88's own JavaScript in Node, where the native side is replaced |

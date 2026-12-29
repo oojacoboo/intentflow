@@ -37,11 +37,7 @@ export function FlowStrip({
           if (!isSecondPress(event)) onPress()
         }}
       >
-        {isDone && <CheckMark />}
-        <span className="flow-strip-text">
-          <span className="flow-strip-title">{title}</span>{' '}
-          {line && <span className="flow-strip-line">{line}</span>}
-        </span>
+        <StripText title={title} line={line} isDone={isDone} />
         <PlusMinus isMinus={!isCollapsed} />
       </button>
       {/* The card that would read the problem out is hidden while it is collapsed */}
@@ -49,3 +45,26 @@ export function FlowStrip({
     </div>
   )
 }
+
+/** What a card leaves behind that nobody can open any more */
+export function FlowEnd(text: StripTextProps) {
+  return (
+    <div className="flow-strip">
+      <output>
+        <StripText {...text} />
+      </output>
+    </div>
+  )
+}
+
+type StripTextProps = Pick<FlowStripProps, 'title' | 'line' | 'isDone'>
+
+const StripText = ({ title, line, isDone }: StripTextProps) => (
+  <>
+    {isDone && <CheckMark />}
+    <span className="flow-strip-text">
+      <span className="flow-strip-title">{title}</span>{' '}
+      {line && <span className="flow-strip-line">{line}</span>}
+    </span>
+  </>
+)

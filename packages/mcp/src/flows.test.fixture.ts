@@ -25,10 +25,16 @@ export function serveFlows(flows: FlowRegistration[], options: Partial<McpServer
 }
 
 /** A Flow that does nothing, under a name of its own */
-export function createEmpty(intentId: string, permissions?: FlowPermissions): FlowRegistration {
+export function createEmpty(
+  intentId: string,
+  {
+    permissions,
+    description = 'A Flow',
+  }: { permissions?: FlowPermissions; description?: string } = {},
+): FlowRegistration {
   const flow = defineFlow({
     intentId,
-    meta: { title: 'Flow', description: 'A Flow' },
+    meta: { title: 'Flow', description },
     schema: z.object({}),
     permissions,
     machine: setup({}).createMachine({ initial: 'open', states: { open: {} } }),

@@ -21,6 +21,9 @@ async function openOrder(
   return { ...shop, instanceId, send, keys }
 }
 
+const stoppedAtTen = 'We make at most 10 of one item at a time, so we stopped at 10.'
+const tookTheFirst = 'We could not find that way to pay, so we chose your first one.'
+
 describe('reviewing', () => {
   test('starts with what was asked for and the first payment method', async () => {
     const { open } = openCoffeeShop()
@@ -47,27 +50,47 @@ describe('reviewing', () => {
     })
   })
 
-  test('a way to pay that was given is the chosen one', async () => {
-    const { flow } = await openOrder({ paymentMethodId: 'gift-card' })
-    expect(flow().context).toMatchObject({ paymentMethodId: 'gift-card', notice: null })
-  })
+  test.each(['gift-card', 'my gift card'])(
+    'a way to pay that was given is the chosen one, by its id and in words: %s',
+    async (paymentMethod) => {
+      const { flow } = await openOrder({ paymentMethod })
+      expect(flow().context).toMatchObject({ paymentMethodId: 'gift-card', notice: null })
+    },
+  )
 
   test('an unknown way to pay is not taken silently', async () => {
     const { flow, send } = await openOrder({
       lines: [{ item: 'latte', quantity: 11 }],
-      paymentMethodId: 'bitcoin',
+      paymentMethod: 'bitcoin',
     })
     expect(flow().context).toMatchObject({
       paymentMethodId: 'visa-4242',
-      notice:
-        'We make at most 10 of one item at a time. We could not find that way to pay, so please check it below.',
+      notice: `${stoppedAtTen} ${tookTheFirst}`,
     })
     const chosen = await send({ type: 'SELECT_PAYMENT', id: 'gift-card' })
-    expect(chosen.context).toMatchObject({ paymentMethodId: 'gift-card', notice: null })
-    const alone = await openOrder({ paymentMethodId: 'bitcoin' })
-    expect(alone.flow().context['notice']).toBe(
-      'We could not find that way to pay, so please check it below.',
-    )
+    expect(chosen.context).toMatchObject({ paymentMethodId: 'gift-card', notice: stoppedAtTen })
+    const alone = await openOrder({ paymentMethod: 'bitcoin' })
+    expect(alone.flow().context['notice']).toBe(tookTheFirst)
+  })
+
+  test('what the customer should know stays until something settles it', async () => {
+    const both = `${stoppedAtTen} ${tookTheFirst}`
+    const { flow, send } = await openOrder({
+      lines: [{ item: 'latte', quantity: 11 }],
+      paymentMethod: 'bitcoin',
+    })
+    const noticeAfter = async (event: Parameters<typeof send>[0]) =>
+      (await send(event)).context['notice']
+    expect(await noticeAfter({ type: 'CHANGE_SIZE', size: 'large' })).toBe(both)
+    expect(await noticeAfter({ type: 'ADD_EXTRA', extra: 'honey' })).toBe(both)
+    expect(await noticeAfter({ type: 'REMOVE_EXTRA', extra: 'honey' })).toBe(both)
+    // Another item is still not twelve lattes, and one more of too many says it once
+    expect(await noticeAfter({ type: 'ADD_TO_ORDER', lines: [{ item: 'mocha' }] })).toBe(both)
+    expect(await noticeAfter({ type: 'ADD_TO_ORDER', lines: [{ item: 'latte' }] })).toBe(both)
+    expect(await noticeAfter({ type: 'REMOVE_ITEM', item: 'mocha' })).toBe(both)
+    expect(await noticeAfter({ type: 'CHANGE_QUANTITY', quantity: 9 })).toBe(tookTheFirst)
+    await send('CONFIRM')
+    expect(flow()).toMatchObject({ state: 'confirmed', context: { notice: tookTheFirst } })
   })
 
   test('an empty order cannot be confirmed', async () => {
@@ -207,11 +230,12 @@ describe('extras', () => {
 describe('what a model reads', () => {
   test('is a JSON Schema, with the names that stand under a button', () => {
     const { properties } = toToolInputSchema(placeOrderFlow.entities)
-    expect(properties['paymentMethodId']).toMatchObject({
+    expect(properties['paymentMethod']).toMatchObject({
       type: 'string',
       description:
-        "How to pay: the id of one of the customer's payment methods, as an open order shows it. Leave it out unless they chose one",
+        'How to pay: one of the customer\'s saved payment methods, in their own words for it, such as "gift card" or "Visa", or by its id as an open order shows it. When they have none like it, the order says so. Leave it out unless they named one',
     })
+    expect(properties).not.toHaveProperty('paymentMethodId')
     expect(properties['lines']).toMatchObject({
       items: {
         required: ['item'],
@@ -257,7 +281,7 @@ describe('adding an item', () => {
     })
     expect(await add(9)).toMatchObject({
       lines: [{ quantity: 10 }, { quantity: 2 }],
-      notice: 'We make at most 10 of one item at a time.',
+      notice: stoppedAtTen,
     })
   })
 
@@ -341,8 +365,8 @@ describe('adding an item', () => {
 })
 
 /** The shop takes the order, and its answer never arrives */
-async function placeWithoutAnswer(paymentMethodId?: string) {
-  const shop = await openOrder({ lines: [{ item: 'latte', size: 'large' }], paymentMethodId })
+async function placeWithoutAnswer(paymentMethod?: string) {
+  const shop = await openOrder({ lines: [{ item: 'latte', size: 'large' }], paymentMethod })
   shop.network.current = async (request, answer) => {
     await answer()
     throw new TypeError('Failed to fetch')
@@ -391,6 +415,21 @@ describe('paying', () => {
       paidWith: 'Visa ending 4242',
       readyAt: expect.any(String),
     })
+  })
+
+  test('is about the order from then on, and has it as the shop does, also when it is finished', async () => {
+    const { client, open, send, flow } = await openOrder()
+    expect(flow('order.place').about).toBeUndefined()
+    const placed = await send('CONFIRM')
+    expect(placed.about).toEqual({ record: 'order', id: '1001' })
+    const order = () => flow('order.place').props.order
+    await expect.poll(order).toMatchObject({ id: '1001', status: 'received' })
+
+    const { instanceId } = await open('order.cancel')
+    await client.send(instanceId, 'CONFIRM')
+    await expect.poll(order).toMatchObject({ status: 'cancelled' })
+    // What it did stays what it was
+    expect(flow('order.place')).toMatchObject({ state: 'confirmed', context: placed.context })
   })
 
   test('a card that was declined on the first try stays the declined one, also when its answer was lost', async () => {

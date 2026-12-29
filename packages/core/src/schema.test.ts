@@ -7,6 +7,7 @@ import {
   dropNullOptionals,
   FlowDefinitionError,
   toIssues,
+  toPayloadSchema,
   toToolInputSchema,
 } from './index.ts'
 
@@ -32,6 +33,52 @@ test('assertPropsSchema names the Flow when Zod cannot convert the schema', () =
   const assertion = () => assertPropsSchema(schema, 'order.place', 'entities')
   expect(assertion).toThrow(FlowDefinitionError)
   expect(assertion).toThrow('Flow "order.place": entities: Duplicate schema id "Dup"')
+})
+
+describe('toPayloadSchema', () => {
+  const title = 'Send this money'
+
+  test('has no title of the event, whatever else it says, and keeps those of its fields', () => {
+    const fields = z.object({ memo: z.string().meta({ title: 'Memo' }) })
+    const payload = {
+      type: 'object',
+      properties: { memo: { type: 'string', title: 'Memo' } },
+      required: ['memo'],
+    }
+    expect(toPayloadSchema(fields.meta({ title }))).toEqual(payload)
+    const description = 'Sends it now'
+    const described = fields.meta({ title }).describe(description)
+    expect(toPayloadSchema(described)).toEqual({ ...payload, description })
+    const named = toPayloadSchema(fields.meta({ title, id: 'money-to-send' }))
+    expect(JSON.stringify(named)).not.toContain(title)
+    expect(named).toMatchObject(payload)
+  })
+
+  test.each<[string, (schema: z.ZodObject) => z.ZodObject]>([
+    ['described', (schema) => schema.describe('Sends it now')],
+    ['refined', (schema) => schema.superRefine(() => {})],
+    ['refined and described', (schema) => schema.superRefine(() => {}).describe('Sends it now')],
+  ])('has no title of an event with an id that is %s after it', (way, change) => {
+    const memo = z.string().meta({ title: 'Memo' })
+    const filled = z.object({ memo }).meta({ title, id: `money that is ${way}` })
+    const payload = toPayloadSchema(change(filled))
+    expect(JSON.stringify(payload)).not.toContain(title)
+    expect(payload?.properties['memo']).toHaveProperty('title', 'Memo')
+    const empty = z.object({}).meta({ title, id: `nothing that is ${way}` })
+    expect(JSON.stringify([toPayloadSchema(change(empty))])).not.toContain(title)
+  })
+
+  test('is nothing for an event that is sent by its name alone, unless a model is told what it does', () => {
+    for (const schema of [null, undefined, z.object({}), z.object({}).meta({ title })]) {
+      expect(toPayloadSchema(schema)).toBeUndefined()
+    }
+    expect(toPayloadSchema(z.object({}).meta({ title }).describe('Sends it'))).toEqual({
+      type: 'object',
+      properties: {},
+      description: 'Sends it',
+    })
+    expect(toPayloadSchema(z.looseObject({}))).toMatchObject({ type: 'object' })
+  })
 })
 
 describe('toToolInputSchema', () => {

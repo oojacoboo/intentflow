@@ -1,6 +1,9 @@
 import { describe, expect, test } from 'vitest'
-import type { FlowSnapshot } from '../index.ts'
-import { hasConsequences, openingHasConsequences } from '../runtime.ts'
+import { setup } from 'xstate'
+import * as z from 'zod'
+import { defineFlow, type FlowDefinition, type FlowSnapshot } from '../index.ts'
+import { defineIntent, hasConsequences, openingHasConsequences } from '../runtime.ts'
+import { dependsOnPayload } from './effects.ts'
 import { createShopRegistry } from './testing/registry.ts'
 
 const { registry } = createShopRegistry()
@@ -73,4 +76,31 @@ describe('hasConsequences', () => {
 test('openingHasConsequences is yes only for a Flow that may start a child, or is not known', () => {
   expect(openingHasConsequences({ registry }, { intentId: 'order.place' })).toBe(false)
   expect(openingHasConsequences({ registry }, { intentId: 'order.unknown' })).toBe(true)
+})
+
+/** Whether an event that this schema is for does another thing with another payload, by a machine that looks at all of it */
+function dependsBy(CONFIRM: FlowDefinition['events'][string]) {
+  const flow = defineFlow({
+    intentId: 'money.send',
+    meta: { title: 'Transfer', description: 'Send money' },
+    schema: z.object({}),
+    events: { CONFIRM },
+    machine: setup({ types: {} as { events: { type: 'CONFIRM' } } }).createMachine({
+      initial: 'review',
+      states: {
+        review: { on: { CONFIRM: { target: 'sent', guard: ({ event }) => !('memo' in event) } } },
+        sent: { type: 'final' },
+      },
+    }),
+  })
+  const registration = { flow, intent: defineIntent({ flow, examples: ['Send money'] }) }
+  const registered = createShopRegistry(registration).registry.getRegistration('money.send')!
+  const snapshot = snapshotOf({ intentId: 'money.send', state: 'review' })
+  return dependsOnPayload(registered, snapshot, 'CONFIRM')
+}
+
+test('dependsOnPayload is no for an event without fields, with a title or not', () => {
+  expect(dependsBy(null)).toBe(false)
+  expect(dependsBy(z.object({}).meta({ title: 'Send this money' }))).toBe(false)
+  expect(dependsBy(z.object({ memo: z.string().optional() }))).toBe(true)
 })

@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 import { Button } from './button.tsx'
+import { CloseButton } from './close-button.tsx'
 import { gestureMilliseconds, isStrayPress } from './second-press.ts'
 
 test('a busy button keeps focus and ignores presses', async () => {
@@ -58,10 +59,34 @@ test('a double press counts once, with a pointer or a key', async () => {
   await userEvent.keyboard('{Enter}{Enter}')
   expect(onClick).toHaveBeenCalledTimes(2)
   await new Promise((resolve) => {
-    setTimeout(resolve, gestureMilliseconds)
+    // A timer can fire a little early by the clock that the events have their time from
+    setTimeout(resolve, gestureMilliseconds + 50)
   })
   await userEvent.keyboard('{Enter}')
   expect(onClick).toHaveBeenCalledTimes(3)
+})
+
+test('a double press of a key closes, and does not press the button that has focus after it', async () => {
+  const [onOpen, onClose] = [vi.fn<() => void>(), vi.fn<() => void>()]
+  render(
+    <>
+      <Button onClick={onOpen}>Add Item</Button>
+      <CloseButton
+        accessibilityLabel="Close"
+        onPress={() => {
+          onClose()
+          screen.getByRole('button', { name: 'Add Item' }).focus()
+        }}
+      />
+    </>,
+  )
+  await new Promise((resolve) => {
+    setTimeout(resolve, gestureMilliseconds + 50)
+  })
+  screen.getByRole('button', { name: 'Close' }).focus()
+  await userEvent.keyboard('{Enter}{Enter}')
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(onOpen).not.toHaveBeenCalled()
 })
 
 test('a busy submit button does not send its form again', async () => {

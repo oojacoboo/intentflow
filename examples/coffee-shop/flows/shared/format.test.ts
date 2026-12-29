@@ -62,8 +62,11 @@ test('the steps of an order are done up to where it is, and only making it takes
 })
 
 test('a status says what it means for the customer', () => {
+  const due = `It should be ready at ${timeText('2026-05-04T08:01:30.000Z')}. Pickup at 12 Market Street.`
+  expect(explainStatus(orderWith('received'))).toBe(`We start on it in a moment. ${due}`)
+  expect(explainStatus(orderWith('preparing'))).toBe(`We are making it now. ${due}`)
   expect(explainStatus(orderWith('ready'))).toBe('It is waiting for you at 12 Market Street.')
-  expect(explainStatus(orderWith('cancelled'))).toBe('The payment went back to Visa ending 4242.')
+  expect(explainStatus(orderWith('cancelled'))).toBe('$10.50 goes back to Visa ending 4242.')
 })
 
 test('a time has no narrow space', () => {

@@ -2,7 +2,7 @@ import type { FlowSnapshot } from '@intentflow/core'
 import type { FlowClient, FlowClientState, FlowRecord } from '@intentflow/core/runtime'
 import type { App } from '@modelcontextprotocol/ext-apps'
 import * as z from 'zod'
-import { recordsSchema } from '../ui-protocol.ts'
+import { recordSchema, recordsSchema } from '../ui-protocol.ts'
 import { readStored, store } from './browser-storage.ts'
 
 const STORED_VERSION = 1
@@ -14,16 +14,23 @@ const viewStateSchema = z.object({
   /** Of the Flow that the tool result opened */
   instanceId: z.string(),
   records: recordsSchema,
+  ended: recordSchema.optional(),
 })
 type ViewState = z.infer<typeof viewStateSchema>
 const storedSchema = z.array(z.unknown())
+
+export interface KeptFlows {
+  records: FlowRecord[]
+  /** The finished Flow that was closed last, when none is left */
+  ended?: FlowRecord | undefined
+}
 
 export interface ViewStorage {
   /** Whether the host has the view only looked at, for example in a shared conversation */
   isReadOnly: boolean
   /** What the user made of the Flow before the host drew the view again. Undefined when that is not known */
-  load: () => FlowRecord[] | undefined
-  save: (records: FlowRecord[]) => Promise<void>
+  load: () => KeptFlows | undefined
+  save: (kept: KeptFlows) => Promise<void>
 }
 
 /**
@@ -38,9 +45,9 @@ export function createViewStorage(app: App, instanceId: string): ViewStorage {
     const { maxBytes, readOnly = false } = capability
     return {
       isReadOnly: readOnly,
-      load: () => recordsOf(app.getHostContext()?.viewState, instanceId),
-      async save(records) {
-        const state: ViewState = { version: STORED_VERSION, instanceId, records }
+      load: () => keptIn(app.getHostContext()?.viewState, instanceId),
+      async save(kept) {
+        const state: ViewState = { version: STORED_VERSION, instanceId, ...kept }
         if (readOnly || new TextEncoder().encode(JSON.stringify(state)).length > maxBytes) return
         try {
           await app.setViewState(state)
@@ -56,19 +63,21 @@ export function createViewStorage(app: App, instanceId: string): ViewStorage {
     isReadOnly: false,
     load: () =>
       readAll()
-        .map((entry) => recordsOf(entry, instanceId))
-        .find((records) => records !== undefined),
-    async save(records) {
-      const others = readAll().filter((entry) => !recordsOf(entry, instanceId))
-      const state: ViewState = { version: STORED_VERSION, instanceId, records }
+        .map((entry) => keptIn(entry, instanceId))
+        .find((kept) => kept !== undefined),
+    async save(kept) {
+      const others = readAll().filter((entry) => !keptIn(entry, instanceId))
+      const state: ViewState = { version: STORED_VERSION, instanceId, ...kept }
       store(storageKey, [...others, state].slice(-maximumStored))
     },
   }
 }
 
-function recordsOf(state: unknown, instanceId: string): FlowRecord[] | undefined {
+function keptIn(state: unknown, instanceId: string): KeptFlows | undefined {
   const { data } = viewStateSchema.safeParse(state)
-  return data?.instanceId === instanceId ? data.records : undefined
+  if (data?.instanceId !== instanceId) return undefined
+  const { records, ended } = data
+  return { records, ...(ended && { ended }) }
 }
 
 /** The view states of all views that share this storage, oldest first */
@@ -102,6 +111,9 @@ export function createShowingClient({ snapshots, records, prompt }: ShownFlows):
     invoke: async () => {},
     send: async () => false,
     dismiss: async () => {},
+    refresh: async () => {},
     getRecords: () => [...records],
+    // The conversation is the host's, and so is what it keeps of a call
+    clear: async () => {},
   }
 }

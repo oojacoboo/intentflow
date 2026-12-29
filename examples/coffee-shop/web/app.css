@@ -38,7 +38,7 @@ input {
 .masthead {
   grid-column: 1 / -1;
   display: flex;
-  /* The button goes below the name where large text leaves no room beside it */
+  /* The buttons go below the name where large text leaves no room beside it */
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
@@ -47,7 +47,7 @@ input {
   background: var(--print-blue);
 }
 
-.masthead > div {
+.shop-name {
   flex: 1 1 auto;
   /* Beside the mark at any size of text */
   max-width: calc(100% - 50px);
@@ -69,8 +69,13 @@ input {
   line-height: 1.1875rem;
 }
 
-.inspector-toggle {
-  flex: none;
+.masthead-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.masthead button {
+  min-width: 44px;
   min-height: 44px;
   padding: 0 10px;
   color: inherit;
@@ -83,11 +88,18 @@ input {
   cursor: pointer;
 }
 
-.inspector-toggle:hover {
+.masthead button:hover {
   background: var(--white-veil);
 }
 
-.inspector-toggle[aria-expanded='true'] {
+.masthead button[aria-disabled='true'] {
+  color: var(--print-blue-off);
+  background: transparent;
+  border: 1.5px dashed var(--print-blue-off);
+  cursor: default;
+}
+
+.masthead button[aria-expanded='true'] {
   color: var(--print-blue);
   background: var(--cup-white);
 }
@@ -695,7 +707,7 @@ aside pre {
     padding-inline: 24px;
   }
 
-  .inspector-toggle {
+  .masthead button {
     padding-inline: 16px;
     font-size: 0.875rem;
   }
@@ -707,6 +719,19 @@ aside pre {
   .welcome h2 {
     font-size: 4.5rem;
     line-height: 1;
+  }
+}
+
+/* Each label in two lines, or the two buttons and the name would not fit side by side */
+
+@media (max-width: 39.99rem) {
+  .masthead button {
+    width: min-content;
+    line-height: 1rem;
+  }
+
+  .masthead button > span {
+    white-space: nowrap;
   }
 }
 
@@ -730,12 +755,20 @@ aside pre {
 }
 
 @media (max-width: 22rem) {
-  /* The name and the button side by side at 320 pixels */
+  /* The name and the buttons side by side at 320 pixels */
   .masthead {
     gap: 8px;
   }
 
-  .inspector-toggle {
+  .masthead-buttons {
+    gap: 6px;
+  }
+
+  .masthead p {
+    font-size: 0.8125rem;
+  }
+
+  .masthead button {
     padding-inline: 6px;
   }
 

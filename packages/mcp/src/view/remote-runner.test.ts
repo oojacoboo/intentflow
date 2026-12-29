@@ -47,3 +47,30 @@ test('waits for the host as long as Claude does, and no longer than the Flow', a
     { signal, timeout: 240_000 },
   )
 })
+
+test('asks the server for a record, which it may not have', async () => {
+  const callServerTool = vi.fn<App['callServerTool']>()
+  const runner = createRemoteRunner({ callServerTool } as unknown as App, meta)
+  const { signal } = new AbortController()
+  const read = () => runner.read?.({ intentId: 'order.place', id: '1001' }, signal)
+  const answerWith = (structuredContent: Record<string, unknown>) =>
+    callServerTool.mockResolvedValueOnce({ content: [], structuredContent })
+
+  answerWith({ result: { value: { id: '1001' } } })
+  expect(await read()).toEqual({ id: '1001' })
+  expect(callServerTool).toHaveBeenCalledWith(
+    {
+      name: 'flow_ui_run',
+      arguments: { viewToken: 'token', type: 'read', intentId: 'order.place', id: '1001' },
+    },
+    { signal, timeout: 240_000 },
+  )
+  answerWith({ result: {} })
+  expect(await read()).toBeUndefined()
+  // What a server from before there were records says
+  const message = 'This could not be read.'
+  answerWith({
+    error: { code: 'INVALID_MESSAGE', message, category: 'validation', recoverable: false },
+  })
+  await expect(read()).rejects.toMatchObject({ code: 'INVALID_MESSAGE', message })
+})

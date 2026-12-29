@@ -3,6 +3,7 @@ import {
   canAccept,
   restoreFromSnapshot,
   stateMeta,
+  takesPayload,
   type FlowSnapshot,
   type FlowStateMeta,
   type StateValue,
@@ -60,7 +61,7 @@ export function dependsOnPayload(
 ): boolean {
   const { root } = flow.machine
   // With history, any event counts as one that may do everything
-  if (!flow.events[type] || hasHistory(root)) return false
+  if (!takesPayload(flow.events[type]) || hasHistory(root)) return false
   const payload = watchPayload(type)
   try {
     const before = restoreFromSnapshot(flow, snapshot)

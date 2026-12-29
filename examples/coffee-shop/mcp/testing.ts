@@ -79,10 +79,11 @@ export function textOf({ content }: CallToolResult): string {
   return content.map((block) => (block.type === 'text' ? block.text : '')).join('\n')
 }
 
-export function snapshotOf({ structuredContent }: CallToolResult): FlowSnapshot {
-  return structuredContent as unknown as FlowSnapshot
+export function snapshotOf({ _meta }: CallToolResult): FlowSnapshot {
+  return _meta?.['ing.intentflow/flow'] as FlowSnapshot
 }
 
+/** The error that a card gets. A host without cards has only the text */
 export function errorOf({ isError, structuredContent }: CallToolResult): FlowErrorPayload {
   if (!isError) throw new Error(`Not an error: ${JSON.stringify(structuredContent)}`)
   return structuredContent as unknown as FlowErrorPayload

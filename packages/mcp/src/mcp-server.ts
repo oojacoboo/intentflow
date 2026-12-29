@@ -25,10 +25,12 @@ import {
 import {
   McpServer,
   type AuthInfo,
+  type ListToolsResult,
   type McpRequestContext,
   type ServerContext,
   type StandardSchemaWithJSON,
 } from '@modelcontextprotocol/server'
+import { userTermsInShort } from './advice.ts'
 import {
   createCalls,
   eventCallInputSchema,
@@ -37,11 +39,13 @@ import {
   type ToolResult,
 } from './calls.ts'
 import { createConfirmation } from './confirmation.ts'
+import type { DescribedFor, OwnWords } from './describe.ts'
 import { sha256 } from './hash.ts'
-import { capabilitiesOf } from './host.ts'
+import { audienceOf, capabilitiesOf, type Audience, type HostCapabilities } from './host.ts'
 import { isFault } from './refusal.ts'
-import { createResults } from './results.ts'
+import { createResults, type Results } from './results.ts'
 import { createSigner } from './signer.ts'
+import { describeFlowTool, describeSendEvent } from './tool-descriptions.ts'
 import { RUN_TOOL } from './ui-protocol.ts'
 
 const reservedToolNames = [SEND_EVENT_TOOL, RUN_TOOL]
@@ -87,6 +91,26 @@ export interface McpServerOptions {
    * 4,000 characters is not asked.
    */
   describeFlow?: (snapshot: FlowSnapshot) => string | undefined
+  /**
+   * Says what a Flow holds, for the model
+   *
+   * Where the user sees the Flow as a card, the model reads this in place of the output, the context and the props.
+   * So name what it needs to answer a question and to call the tool again, such as an id, and what was done. Where
+   * there is no card, it reads both. Undefined leaves it with the data. Give `mountFlowView` the same function.
+   *
+   * Beside a card the model is told to write one short line, as to a customer. `tellUser` is for what is otherwise than the user
+   * asked, such as a payment that was declined: the model is told to say that to them in one sentence.
+   *
+   * `about.presentation` says whether there is a card. Beside one, leave out what a model would make conversation of,
+   * such as a remark about the application or a step that is still to do.
+   */
+  describeForModel?: (snapshot: FlowSnapshot, about: DescribedFor) => string | OwnWords | undefined
+  /**
+   * About the application, for the model. Added to the server's own instructions
+   *
+   * Not every host hands them on. What matters belongs in `describeForModel` or in the intents too.
+   */
+  instructions?: string
   /** intentIds of Flows whose event handlers change nothing, besides those that declare `readOnly` */
   readOnlyFlows?: readonly string[]
   /**
@@ -96,7 +120,11 @@ export interface McpServerOptions {
    * Without one, each process makes up its own.
    */
   secret?: string | Uint8Array
-  /** The confidence that a call of the model needs, from 0 to 1. Defaults to 0.5 */
+  /**
+   * The confidence that a call of the model needs, from 0 to 1. Defaults to 0.5
+   *
+   * An intent with a lower one of its own goes ahead below this, and the model is told to say what it took the user to mean.
+   */
   minimumConfidence?: number
   /** What happens when part of a request has no place, for every intent that does not say. Defaults to `ask` */
   whenUnmatched?: 'ask' | 'proceed'
@@ -119,7 +147,14 @@ export type FlowMcpServerFactory = (context?: Partial<McpRequestContext>) => Pro
  */
 export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory {
   const { registry: given, name, version, view, resolveSession, confirm = 'user' } = options
-  const { minimumConfidence, whenUnmatched, onDecision, handlerTimeoutMs, describeFlow } = options
+  const {
+    minimumConfidence = 0.5,
+    whenUnmatched,
+    onDecision,
+    handlerTimeoutMs,
+    describeFlow,
+  } = options
+  const { describeForModel, instructions } = options
   const { onError = (error) => console.error(`MCP server "${name}"`, error) } = options
   // Also for JavaScript, and for a value from a configuration file: a typo must not skip the user
   if (confirm !== 'user' && confirm !== 'trust-host') {
@@ -129,7 +164,6 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
   // Throws now what the engine of the first call would throw
   createFlowEngine({ ...limits, registry: createRegistry({ name, version, flows: [] }) })
 
-  const hasView = view !== undefined
   const signer = createSigner(options.secret)
   const confirmation = createConfirmation(signer)
   const readOnlyFlows = new Set(options.readOnlyFlows)
@@ -157,6 +191,26 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
     return readOnlyFlows.has(intentId) || isDeclared === true || handlers?.size === 0
   }
 
+  const audienceFor = (capabilities: HostCapabilities) =>
+    audienceOf(capabilities, { hasView: view !== undefined, confirm })
+
+  function resultsFor(registry: FlowRegistry, { presentation, leavesLastStep }: Audience) {
+    const isReadOnly = readOnlyIn(registry)
+    return createResults({
+      registry,
+      onError,
+      describeForModel,
+      presentation,
+      // Where nobody sees a card, the model hears of every event, and is refused the ones that need a yes
+      ...(leavesLastStep &&
+        presentation !== 'words' && {
+          isUsersOwn: (intentId, eventType) =>
+            !isReadOnly(intentId) &&
+            registry.getRegistration(intentId)?.handlers.has(eventType) === true,
+        }),
+    })
+  }
+
   return async (connection = {}) => {
     const callerOf = (context?: ServerContext): McpCaller => ({
       authInfo: context?.http?.authInfo ?? connection.authInfo,
@@ -164,17 +218,23 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
     })
     const listedSession = await resolveSession(callerOf())
     const listedRegistry = await registryFor(callerOf())
-    const listedResults = createResults({ registry: listedRegistry, onError })
     const isReadOnly = readOnlyIn(listedRegistry)
 
-    const server = new McpServer({ name, version }, { instructions: instructionsOf(name) })
+    const server = new McpServer(
+      { name, version },
+      {
+        instructions: instructionsOf(name, { hasView: view !== undefined, ownWords: instructions }),
+      },
+    )
 
     /** Runs a tool with what belongs to its caller. Whatever goes wrong before is a tool error too */
     async function answer(
       context: ServerContext,
       act: (calls: ReturnType<typeof createCalls>) => Promise<ToolResult>,
-      fail = (error: FlowError): ToolResult => listedResults.ofFailure(error),
+      fail = (error: FlowError, results: Results): ToolResult => results.ofFailure(error),
     ): Promise<ToolResult> {
+      const capabilities = capabilitiesOf(server, context)
+      const audience = audienceFor(capabilities)
       try {
         // A server made for one HTTP request ends with it. One that serves a connection may outlive a sign-out,
         // and over HTTP an access token too
@@ -188,12 +248,12 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
           name,
           registry,
           session,
-          capabilities: capabilitiesOf(server, context),
+          capabilities,
           context,
           signer,
           confirmation,
-          results: createResults({ registry, onError }),
-          hasView,
+          results: resultsFor(registry, audience),
+          ...audience,
           confirm,
           describeFlow,
           isReadOnly: readOnlyIn(registry),
@@ -203,7 +263,7 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
       } catch (thrown) {
         const error = FlowError.from(thrown)
         if (isFault(error)) onError(error)
-        return fail(error)
+        return fail(error, resultsFor(listedRegistry, audience))
       }
     }
 
@@ -211,12 +271,21 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
     const resourceUri = await viewUri
     const forModel = { ui: { visibility: ['model' as const], ...(resourceUri && { resourceUri }) } }
 
+    /** What each tool for the model says of itself, by its name */
+    const describers = new Map<string, (ownWords: string, audience: Audience) => string>()
     const definitions = listedRegistry.toToolDefinitions({ session: listedSession })
     for (const definition of definitions) {
       const { intentId, title, description, inputSchema } = definition
       const canActAtOnce = openingHasConsequences(
         { registry: listedRegistry },
         { intentId, isReadOnly },
+      )
+      describers.set(definition.name, (ownWords, audience) =>
+        describeFlowTool(ownWords, {
+          ...audience,
+          isReadOnly: isReadOnly(intentId),
+          about: listedRegistry.getFlow(intentId)!.meta.description,
+        }),
       )
       registerAppTool(
         server,
@@ -238,12 +307,15 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
 
     if (definitions.length > 0) {
       const schema = eventCallInputSchema(definitions.map((definition) => definition.name))
+      const isAllReadOnly = definitions.every(({ intentId }) => isReadOnly(intentId))
+      describers.set(SEND_EVENT_TOOL, (_, audience) =>
+        describeSendEvent({ ...audience, isReadOnly: isAllReadOnly, isAsked: confirm === 'user' }),
+      )
       registerAppTool(
         server,
         SEND_EVENT_TOOL,
         {
           title: 'Send Flow Events',
-          description: confirm === 'user' ? `${sendEvents} ${userIsAsked}` : sendEvents,
           inputSchema: unparsed(withReading(withReplaces(schema, REPLACES_OVER_MCP))),
           annotations: { readOnlyHint: false, destructiveHint: true },
           _meta: forModel,
@@ -251,6 +323,21 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
         (input, context) => answer(context, (calls) => calls.sendEvent(input)),
       )
     }
+
+    // The host says what it can do only once the tools are registered
+    server.server.use('tools/list', async (request, context, next) => {
+      const listing = (await next(request, context)) as ListToolsResult
+      const audience = audienceFor(capabilitiesOf(server, context))
+      return {
+        ...listing,
+        tools: listing.tools.map((tool) => {
+          const describe = describers.get(tool.name)
+          return describe
+            ? { ...tool, description: describe(tool.description ?? '', audience) }
+            : tool
+        }),
+      }
+    })
 
     if (view && resourceUri) {
       registerAppTool(
@@ -267,7 +354,7 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
           answer(
             context,
             (calls) => calls.run(request),
-            (error) => listedResults.ofRun({ error: error.toPayload() }),
+            (error, results) => results.ofRun({ error: error.toPayload() }),
           ),
       )
       const { html, ...ui } = view
@@ -278,16 +365,12 @@ export function createMcpServer(options: McpServerOptions): FlowMcpServerFactory
   }
 }
 
-const sendEvents =
-  'Opens a Flow and does something in it for the user, such as confirming an order they have agreed to. Give the tool and the whole input as for opening it, and the events in order. The result of an earlier call lists what is possible. Name the Flow that is shown now in "replaces". If the screen has reported that it is done, do not do it again.'
-const userIsAsked = 'The user is asked before anything that cannot be taken back.'
-
 /** What the view sends is read in `calls.ts`, so that it gets its own form of answer whatever is wrong */
 const runInputSchema: JsonObjectSchema = {
   type: 'object',
   properties: {
     viewToken: { type: 'string' },
-    type: { enum: ['hydrate', 'handle'] },
+    type: { enum: ['hydrate', 'handle', 'read'] },
     intentId: { type: 'string' },
   },
   required: ['viewToken', 'type', 'intentId'],
@@ -304,13 +387,27 @@ function assertToolName(intentId: string): void {
   }
 }
 
-function instructionsOf(name: string): string {
-  return `The tools of ${name} open Flows: small screens for one task, such as an order. A result names the instanceId of its Flow, its state, and the events the user can send. Opening a Flow does not finish the task. Never say that something was done before the state of the Flow says so.
+function instructionsOf(
+  name: string,
+  { hasView, ownWords = '' }: { hasView: boolean; ownWords?: string | undefined },
+): string {
+  const howItIsSeen = hasView
+    ? `Where the user sees a Flow as a card, it shows them everything and they finish it there. Under the card, write one short line, or one sentence when a result names something for the user to hear. ${userTermsInShort} Where there is no card, your words are`
+    : 'Your words are'
+  const text = `The tools of ${name} open Flows: small screens for one task, such as an order. ${howItIsSeen} all the user has, so tell them what the Flow shows and what they can do. Each result says what holds for it.
+
+A result names the instanceId of its Flow, its state, and the events it takes. Never say that something was done before the state of the Flow says so.
 
 Before you open one, compare what the user asked for, part by part, with what the tool takes and what its description says. When every part has its place, open it at once. When a part has none, do not leave it out silently: work out what the user most likely wants it for, say that it is not offered, and offer the closest things that are. A result with NEEDS_CLARIFICATION means that nothing was opened and that the user has to be asked first.
 
-The user can change a Flow on the screen without a word to you. Read what the screen last reported before you say how it stands or change it. To change it, call its tool again with the whole input as it should be now, and name the old one in "replaces". What the user chose on the screen is lost unless you give it again, in the input or as an event of flow_send_event. To do something in it for the user, call flow_send_event with the same input and the events in order. When the screen has reported that something is done, do not do it again.`
+${hasView ? changedOnScreen : changedInWords}`
+  return ownWords.trim() ? `${text}\n\n${ownWords.trim()}` : text
 }
+
+const changedOnScreen =
+  'The user can change a Flow on the screen without a word to you. Read what the screen last reported before you say how it stands or change it. To change it, call its tool again with the whole input as it should be now, and name the old one in "replaces". What the user chose on the screen is lost unless you give it again, in the input or as an event of flow_send_event. To do something in it for the user, call flow_send_event with the same input and the events in order. When the screen has reported that something is done, do not do it again.'
+const changedInWords =
+  'To change a Flow, call its tool again with the whole input as it should be now, and name the old one in "replaces". What was chosen in it since is lost unless you give it again, in the input or as an event of flow_send_event. To do something in it for the user, call flow_send_event with the same input and the events in order. When a result has said that something is done, do not do it again.'
 
 /** Advertises an input schema but checks nothing, so that what is wrong is answered in words the model can act on */
 function unparsed(schema: JsonObjectSchema): StandardSchemaWithJSON<Record<string, unknown>> {

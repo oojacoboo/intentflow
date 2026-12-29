@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { FlowError } from '@intentflow/core'
+import type { AgentToolResult } from '@intentflow/core/runtime'
 import type { ModelAgent, ModelStep, StepMessage } from '@intentflow/server'
 import { setUpProgram } from '../../setup/program-setup.ts'
 import {
@@ -62,8 +63,10 @@ process.on('exit', () => {
  * Answers with Claude Code, signed in with the developer's own subscription
  *
  * Experimental, and for the developer's own use on their computer. The program runs its own loop, and the
- * Flows are in the page. So the first call of a tool of the page ends the run, and the next request, which
- * brings the result, starts the program anew.
+ * Flows are in the page. So the first call of a tool of the page ends the run, and the next request brings the
+ * result. When that shows the user a Flow, the Flow is the answer: the program would be started once more only
+ * for a closing sentence. So there is no such sentence, and a message that asks for two things gets the first.
+ * After any other result the program starts anew, to say what happened.
  */
 export function programAgent({
   connect,
@@ -130,6 +133,7 @@ export function programAgent({
 
   return {
     async run(step) {
+      if (hasShownFlow(step)) return
       if (programCount >= maximumPrograms) {
         throw new FlowError(
           'RATE_LIMITED',
@@ -144,6 +148,18 @@ export function programAgent({
       }
     },
   }
+}
+
+const shownStatuses: readonly unknown[] = ['open', 'waiting', 'finished']
+
+/** Whether the latest step is a call of a tool of the page that went ahead, with its Flow now in front of the user */
+function hasShownFlow({ messages, tools }: Pick<ModelStep, 'messages' | 'tools'>): boolean {
+  const latest = messages.at(-1)
+  if (latest?.role !== 'tool' || !tools.some(({ name }) => name === latest.toolName)) return false
+  // What a client sends as a result can be anything
+  const { flow, error } = (latest.result ?? {}) as Partial<AgentToolResult>
+  // A refused call can bring the Flow too, as it was before
+  return error === undefined && shownStatuses.includes(flow?.status)
 }
 
 interface Outcome {

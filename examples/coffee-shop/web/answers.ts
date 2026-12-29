@@ -1,14 +1,12 @@
-import type { ClarifyOption, FlowProps, FlowSnapshot } from '@intentflow/core'
+import type { ClarifyOption } from '@intentflow/core'
 import type { ChatMessage, FlowClient } from '@intentflow/react'
 import { useState, useSyncExternalStore } from 'react'
-import type { CancelOrderFlow } from '../flows/order/cancel/definition.ts'
-import { refundText } from '../flows/shared/format.ts'
 
 /** Something that stands in the feed besides what the client has in it */
 export interface Aside {
   id: number
   /** Who said it; `page` for what nobody did, such as that an answer was stopped */
-  from: 'user' | 'assistant' | 'page'
+  from: 'user' | 'page'
   text: string
   /**
    * The messages it stands after, the last one first
@@ -31,22 +29,12 @@ export interface AsideStorage {
 /**
  * What stands in the feed for something that happened outside of it
  *
- * A cancelled order closes the dialog that said so, the answer that opened a Flow goes with its question, and an
- * answer that was stopped ends like any other.
+ * The answer that opened a Flow goes with its question, and an answer that was stopped ends like any other.
  */
 export function createAsides(client: FlowClient, storage?: AsideStorage) {
   let asides = storage?.initial ?? []
   let nextId = Math.max(0, ...asides.map(({ id }) => id)) + 1
   const listeners = new Set<() => void>()
-  /** The dialogs that say that an order is cancelled */
-  let cancellations = findCancellations()
-
-  function findCancellations(): FlowSnapshot[] {
-    // One that the tracker opened is closed before it gets there, as the tracker shows the cancellation itself
-    return client
-      .getState()
-      .flows.filter(({ intentId, state }) => intentId === 'order.cancel' && state === 'cancelled')
-  }
 
   function change(next: readonly Aside[]): void {
     asides = next
@@ -76,24 +64,11 @@ export function createAsides(client: FlowClient, storage?: AsideStorage) {
     if (left.length < asides.length) change(left)
   }
 
-  function update(): void {
-    const { flows } = client.getState()
-    const closed = cancellations.filter(
-      ({ instanceId }) => !flows.some((flow) => flow.instanceId === instanceId),
-    )
-    cancellations = findCancellations()
-    for (const { props } of closed) {
-      const { order } = props as FlowProps<CancelOrderFlow>
-      add('assistant', `Order ${order.id} is cancelled. ${refundText(order)}`)
-    }
-    dropGone()
-  }
-
   return {
     getState: () => asides,
     subscribe: (listener: () => void) => {
       listeners.add(listener)
-      const unsubscribe = client.subscribe(update)
+      const unsubscribe = client.subscribe(dropGone)
       return () => {
         listeners.delete(listener)
         unsubscribe()

@@ -1,3 +1,4 @@
+import type { FlowSnapshot } from '@intentflow/core'
 import { createFlowClient, type FlowClient } from '@intentflow/core/runtime'
 import { act, render, renderHook, screen } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
@@ -75,14 +76,16 @@ test('useIntentFlow follows the state and acts on the client', async () => {
   act(() => change({ status: 'running', isAnswering: true }))
   expect(result.current).toMatchObject({ status: 'running', isAnswering: true })
 
-  const { prompt, stop, invoke, dismiss } = result.current
+  const { prompt, stop, invoke, dismiss, clear } = result.current
   await act(async () => {
     await prompt('Hello')
     await stop()
     await invoke('order.track', { orderId: 'A7' }, { displayMode: 'sheet', replaces: 'order-1' })
     await dismiss('order-1', 'timeout')
+    await clear()
   })
   expect(client.prompt).toHaveBeenCalledExactlyOnceWith('Hello')
+  expect(client.clear).toHaveBeenCalledOnce()
   expect(client.stop).toHaveBeenCalledOnce()
   expect(client.invoke).toHaveBeenCalledExactlyOnceWith(
     'order.track',
@@ -284,6 +287,27 @@ describe('useCollapsedFlows', () => {
     act(() => change({ status: 'idle' }))
     expect(seen).toContainEqual({ flowCount: 1, isCollapsed: true })
     expect(seen.filter(({ isCollapsed }) => !isCollapsed)).toEqual([])
+  })
+
+  test('one about the same record collapses the older one, in the list of the conversation too', () => {
+    const about = { record: 'order', id: 'A7' }
+    const receipt = orderSnapshot({ ...confirmedOrder, about })
+    const { client, put } = createFakeClient([receipt])
+    const { result, rerender } = renderHook(
+      ({ feed }: { feed?: FlowSnapshot[] }) => useCollapsedFlows({ feed }),
+      { wrapper: inFlowless(client), initialProps: {} },
+    )
+    const tracker = orderSnapshot({ instanceId: 'track-1', intentId: 'order.track', about })
+    rerender({ feed: [receipt, tracker] })
+    expect(result.current.isCollapsed('order-1')).toBe(true)
+    rerender({})
+    expect(result.current.isCollapsed('order-1')).toBe(false)
+    act(() => put(tracker))
+    expect(result.current.isCollapsed('order-1')).toBe(true)
+    // What the API says of the order now is no newer Flow
+    act(() => result.current.toggle('order-1'))
+    act(() => put({ ...receipt, revision: 9, props: { ...receipt.props, drink: 'Mocha' } }))
+    expect(result.current.isCollapsed('order-1')).toBe(false)
   })
 
   test('a press, a change by the model, a question and an answer in words collapse nothing', () => {

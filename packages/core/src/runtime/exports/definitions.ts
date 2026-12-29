@@ -29,6 +29,7 @@ export type {
   FlowFilter,
   FlowRegistration,
   FlowRegistry,
+  RecordReader,
   RegisteredFlow,
   RegistryConfig,
   SearchResult,

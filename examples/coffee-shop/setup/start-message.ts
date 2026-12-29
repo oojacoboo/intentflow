@@ -13,7 +13,7 @@ export interface Running {
   dockerFolder: string
 }
 
-/** The one that was given the command below */
+/** The one that was given the command below, without its `--env` */
 const triedCodexVersion = '0.180.0'
 
 /** What `make start` prints once everything answers */
@@ -37,10 +37,17 @@ export function describeAgent({ agent, model, hasKey }: Settings): string {
   return `${program.title}, with your ${program.subscription} subscription${model ? ` (${model})` : ''}`
 }
 
+/** Where the entry for each agent is, from the root of the repo */
+const guide = 'examples/coffee-shop/README.md, under "Connect Your Agent"'
+
 const browserMessage = ({ settings, webUrl, mcpUrl }: Running) => `
 Coffee shop:  ${webUrl}
 Answered by:  ${describeAgent(settings)}
 MCP server:   ${mcpUrl}
+
+To order from an agent, such as Claude, ChatGPT, Codex or Cursor, add the MCP server to it by hand. How to do that is in
+${guide}.
+claude.ai and chatgpt.com cannot reach it, because they call from the internet.
 `
 
 const stdioCommand = (repository: string) => ({
@@ -52,9 +59,12 @@ const shellQuote = (word: string) =>
   /^[\w./:@%+=-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`
 
 // Codex: `mcp_2026_07_28` is off in https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/features/src/lib.rs
+// The form with `--env`: https://learn.chatgpt.com/docs/extend/mcp
 // Claude Code: https://code.claude.com/docs/en/mcp#mcp-client-runtimes
 // Claude Desktop: https://modelcontextprotocol.io/docs/develop/connect-local-servers. An address does
 // not work there, as Claude calls a connector from Anthropic's servers and not from this computer
+// Cursor: https://cursor.com/docs/mcp
+// Visual Studio Code: https://code.visualstudio.com/docs/agents/reference/mcp-configuration
 function connectMessage({ mcpUrl, repository, dockerFolder }: Running) {
   const { command, args } = stdioCommand(repository)
   const stdio = [command, ...args].map(shellQuote).join(' ')
@@ -66,8 +76,8 @@ The coffee shop is ready for your agent: ${mcpUrl}
 Claude Code, in the folder you want it for:
   claude mcp add --transport http coffee-shop ${mcpUrl}
 
-Codex:
-  codex mcp add coffee-shop -- ${stdio}
+Codex, which shares it with the ChatGPT desktop app:
+  codex mcp add coffee-shop --env ${shellQuote(`PATH=${path}`)} -- ${stdio}
 
 Claude Desktop: Settings, Developer, Edit Config. Add this under "mcpServers" and restart it:
   "coffee-shop": {
@@ -76,16 +86,21 @@ Claude Desktop: Settings, Developer, Edit Config. Add this under "mcpServers" an
     "env": { "PATH": ${JSON.stringify(path)} }
   }
 
-Any other agent takes the address (streamable HTTP), or this command (stdio):
+Cursor, under "mcpServers" in ~/.cursor/mcp.json: the same entry, with "type": "stdio" in it.
+Visual Studio Code, under "mcpServers" in ~/.copilot/mcp-config.json: the same, and "tools": ["*"] as well.
+
+Any other agent on this computer takes this command (stdio), or the address (streamable HTTP):
   ${stdio}
+
+claude.ai, the Claude app on a phone and chatgpt.com call from the internet, so they cannot reach the shop.
+Gemini CLI, Antigravity, Devin Desktop (Windsurf), Zed, Cline and goose, and what each agent can do, are in
+${guide}.
 
 Then ask it: "Order a large latte from the coffee shop", "What is on the menu?" or "Where is my order?"
 
-Placing the order takes your yes, in the order itself or in a question from your agent. Over the address, an agent
-can only ask with MCP 2026-07-28, which Claude Code has from 2.1.323 on. Codex ${triedCodexVersion} has it switched off, so it gets the
-stdio command. Both use the shop that runs here, so an order made with one is there with the other.
+Placing the order takes your yes, in the order itself or in a question from your agent. An agent with neither can
+show you the menu and an order, and not place it. All of them use the shop that runs here.
 
-Claude Code ${programs['claude-code'].version} and Codex ${triedCodexVersion} accept the commands above. The Claude Desktop entry was not tried,
-and none of the three has used this shop yet.
+Claude Code ${programs['claude-code'].version} accepts the command above, and Codex ${triedCodexVersion} accepts its own without the --env. The authors have not seen an agent order here yet.
 `
 }

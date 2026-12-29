@@ -129,7 +129,7 @@ the same props will do.
 
 | Hook | Gives |
 |---|---|
-| `useIntentFlow()` | `flows`, `messages`, `toolCalls`, `status`, `clarification`, `errors`, `pending`, `isAnswering`, and `prompt`, `stop`, `invoke`, `dismiss` |
+| `useIntentFlow()` | `flows`, `messages`, `toolCalls`, `status`, `clarification`, `errors`, `pending`, `isAnswering`, and `prompt`, `stop`, `invoke`, `dismiss`, `clear` |
 | `useFlowProps()` | The props that the hydrator made |
 | `useFlowState()` | `value`, `context`, `status`, `output`, `tags`, `events`, `pending`, `matches()`, `can()`, `hasTag()` |
 | `useFlowDispatch()` | Sends an event. The promise is `true` when the Flow took it and its handler did not fail |
@@ -204,7 +204,10 @@ export function Activity(): ReactNode {
 
 `isAnswering` is true until the whole answer is there. The user can go on in a Flow meanwhile, and another
 `prompt` waits for its turn. `stop()` ends the answer that is being written: what was said stays, and what was done is
-not undone.
+not undone. `clear()` is for a "New Chat" button. It leaves
+[nothing of the conversation](../core/README.md#a-new-conversation), and the endpoint gets a new `threadId`. An AG-UI agent of
+your own that you give to `agUiAgent` as `agent` starts with its own `threadId`, and does so again after a reload. When its
+endpoint keeps things by the thread, give the agent another one once the client was cleared.
 
 ## Questions
 
@@ -291,12 +294,16 @@ nothing: the line that stands for a collapsed Flow, its strip, is yours. Without
 
 | Value | It collapses when | For example |
 |---|---|---|
-| `same-flow` | A newer Flow of the same intent opens. The default | An order: the new one is the one the user works on |
+| `same-flow` | A newer Flow of the same intent opens, or one about the same record. The default | An order: the new one is the one the user works on |
 | `any-flow` | Any newer Flow opens | A long list of search results, once something else has opened |
 | `never` | It does not | The status of an order |
 
 - **The same Flow** means the same `intentId`, not the same content. A Flow whose `instanceKey` tells different
   things apart, such as a tracker for each order, mostly wants `never`, or the second collapses the first.
+- **The same record** means that both Flows name it in the `about` of their definitions, whatever their intents. So the
+  receipt of an order collapses when its tracker opens below it, and not for the tracker of another order. It counts from
+  when the Flow has its record. The README of `@intentflow/core` shows `about`, with which a collapsed receipt also
+  learns that its order was cancelled.
 - **Newer** means later in the feed. Only inline Flows count. One with a `parentInstanceId` is a part of another Flow
   and neither collapses nor makes another collapse. The same goes for overlays.
 - `toggle` is for a press on the strip. What the user chose holds until a newer Flow opens that collapses this one, or
@@ -321,7 +328,8 @@ strip should therefore say what a "yes, do it" would mean: what is in the order,
 placed yet.
 
 A client that holds only a part of the conversation, such as a view in an MCP host, passes the whole list as
-`feed`: the `instanceId` and `intentId` of each inline Flow without a parent, oldest first.
+`feed`: the `instanceId`, `intentId` and `about` of each inline Flow without a parent, oldest first. For a Flow that the
+client holds itself, its own `about` counts.
 
 ### Keeping What the User Collapsed
 

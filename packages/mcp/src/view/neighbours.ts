@@ -1,7 +1,10 @@
+import type { RecordReference } from '@intentflow/core'
 import * as z from 'zod'
 import { readStored, store } from './browser-storage.ts'
 
 const maximumStored = 50
+
+const recordSchema = z.object({ record: z.string(), id: z.string() })
 
 const neighbourSchema = z.object({
   instanceId: z.string(),
@@ -11,6 +14,8 @@ const neighbourSchema = z.object({
   openedAt: z.string(),
   /** The Flow that this one takes the place of */
   replaces: z.string().optional(),
+  /** The record of the application's API that it shows, once it has one */
+  about: recordSchema.optional(),
 })
 /** A Flow without a parent in one of the views of a conversation, as they tell each other of it */
 export type Neighbour = z.infer<typeof neighbourSchema>
@@ -18,8 +23,10 @@ export type Neighbour = z.infer<typeof neighbourSchema>
 const newsSchema = z.union([
   z.object({ opened: neighbourSchema }),
   z.object({ closed: z.string() }),
+  /** A handler that may have changed this record has ended */
+  z.object({ changed: recordSchema }),
 ])
-type News = z.infer<typeof newsSchema>
+export type News = z.infer<typeof newsSchema>
 
 export type Neighbours = ReturnType<typeof joinNeighbours>
 
@@ -27,16 +34,16 @@ export type Neighbours = ReturnType<typeof joinNeighbours>
  * Shares what is open with the other views of the conversation, as far as the host lets them hear each other
  *
  * The list in `localStorage` is for a view that is drawn later, and a `BroadcastChannel` for those that are
- * there. Each of them may be missing. `onNews` is called when another view has opened or closed something.
+ * there. Each of them may be missing. `onNews` hears what another view tells.
  */
-export function joinNeighbours(name: string, onNews: () => void) {
+export function joinNeighbours(name: string, onNews: (news: News) => void) {
   const key = `intentflow.neighbours:${name}`
   /** What this view added or heard of, by instanceId, for a host without storage */
   const heard = new Map<string, Neighbour>()
   const channel = openChannel(key, (news) => {
     if ('opened' in news) heard.set(news.opened.instanceId, news.opened)
-    else heard.delete(news.closed)
-    onNews()
+    else if ('closed' in news) heard.delete(news.closed)
+    onNews(news)
   })
 
   const readList = () => readStored(key, z.array(neighbourSchema)) ?? []
@@ -73,6 +80,9 @@ export function joinNeighbours(name: string, onNews: () => void) {
       )
       tell({ closed: instanceId })
     },
+
+    /** Not in the list: a view that is drawn later asks for its records anyway */
+    change: (about: RecordReference) => tell({ changed: about }),
 
     leave: () => channel?.close(),
   }

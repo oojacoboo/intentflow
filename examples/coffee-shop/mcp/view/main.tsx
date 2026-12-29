@@ -5,7 +5,8 @@ import { loadFonts } from '../../components/fonts.ts'
 // oxlint-disable-next-line import/no-unassigned-import -- a style sheet has nothing to assign
 import '../../components/styles.css'
 import { components, definitions } from '../../flows/index.ts'
-import { SummaryStrip } from '../../flows/shared/flow-frame.tsx'
+import { EndedSummary, SummaryStrip } from '../../flows/shared/flow-frame.tsx'
+import { describeForModel } from '../../flows/shared/for-model.ts'
 import { ShopFlow } from './shop-flow.tsx'
 
 loadFonts()
@@ -14,4 +15,6 @@ mountFlowView({
   registry: components,
   container: ShopFlow,
   strip: SummaryStrip,
+  ended: EndedSummary,
+  describeForModel,
 })

@@ -5,6 +5,25 @@ import type { ZodError } from 'zod'
 /** A refusal in words for the model. The view does not show it, because the user did nothing it could be an answer to */
 export class Refusal extends FlowError {}
 
+/** A refusal that the user has to hear of too: a step that was not done, or not seen to be done */
+export class RefusalForUser extends Refusal {}
+
+export const isForUserToo = (error: FlowError): boolean => error instanceof RefusalForUser
+
+/** Goes by where an error is from, because the application's own API can answer with any code */
+export const isForModel = (error: FlowError): boolean => error instanceof Refusal
+
+/** Does what core checks about a call before anything of the application runs. What it refuses is the model's to act on */
+export function checkCall<Result>(check: () => Result): Result {
+  try {
+    return check()
+  } catch (thrown) {
+    const { code, message, details } = FlowError.from(thrown)
+    if (code !== 'NEEDS_CLARIFICATION' && code !== 'INVALID_PAYLOAD') throw thrown
+    throw new Refusal(code, message, { details })
+  }
+}
+
 /** Throws once the host has given up the call, so that nothing of it begins any more */
 export function assertWanted(signal: AbortSignal): void {
   if (signal.aborted) throw new FlowError('SERVICE_UNAVAILABLE', 'The call was cancelled.')

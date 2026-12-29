@@ -9,7 +9,7 @@ import {
 import * as z from 'zod'
 import { hashOf } from './hash.ts'
 import { canAskUser, type HostCapabilities } from './host.ts'
-import { Refusal } from './refusal.ts'
+import { RefusalForUser } from './refusal.ts'
 import type { Signer } from './signer.ts'
 
 /** What the server signs when it asks, so that the answer can only be for that question. The client can read it */
@@ -55,6 +55,8 @@ const answerSchema = z.object({
   confirm: z.boolean().optional().meta({ title: 'Yes, go ahead' }),
 })
 const tenMinutes = 10 * 60 * 1000
+const notValid =
+  'The yes of the user is not valid any more, so nothing was done. Do not send it again unless they ask for it.'
 
 /** Has the user confirm what a model does, through the host. Nothing is stored: the question goes out sealed */
 export type Confirmation = ReturnType<typeof createConfirmation>
@@ -85,7 +87,7 @@ export function createConfirmation(signer: Signer) {
         asked.call === (await hashOf(call)) &&
         asked.expiresAt >= Date.now()
       if (!isAnswerToThis) {
-        throw new Refusal('PERMISSION_DENIED', 'The confirmation is not valid any more.')
+        throw new RefusalForUser('PERMISSION_DENIED', notValid)
       }
       const { instanceId, flow } = asked
       if (response.kind !== 'elicit' || response.action === 'cancel') {

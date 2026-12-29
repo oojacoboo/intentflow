@@ -1,4 +1,9 @@
-import { FlowError, type FlowDefinition, type FlowSnapshot } from '@intentflow/core'
+import {
+  FlowError,
+  type FlowDefinition,
+  type FlowSnapshot,
+  type RecordReference,
+} from '@intentflow/core'
 import {
   createFlowClient,
   createFlowEngine,
@@ -8,11 +13,12 @@ import {
   type FlowRunner,
 } from '@intentflow/core/runtime'
 import type { App } from '@modelcontextprotocol/ext-apps'
+import type { DescriberOptions } from '../describe.ts'
 import type { ViewMeta } from '../ui-protocol.ts'
 import { debounce } from './debounce.ts'
 import { createInlineClient } from './inline-client.ts'
 import { createModelContext } from './model-context.ts'
-import { isReplaced, joinNeighbours, type Neighbour } from './neighbours.ts'
+import { isReplaced, joinNeighbours, type Neighbour, type News } from './neighbours.ts'
 import { createRemoteRunner, fourMinutes } from './remote-runner.ts'
 import { createShowingClient, createViewStorage, type ViewStorage } from './view-storage.ts'
 
@@ -22,6 +28,8 @@ export interface Surroundings {
   feed?: readonly Neighbour[]
   /** Flows of this view that a newer one has the place of, by instanceId */
   replaced: ReadonlySet<string>
+  /** The finished Flow that was closed last, once no Flow is left in this view */
+  ended?: FlowSnapshot | undefined
 }
 
 /** The Flows of one tool result, at work in this page */
@@ -40,8 +48,9 @@ export interface FlowSessionOptions {
   flows: readonly FlowDefinition[]
   /** The Flow that the call opened */
   snapshot: FlowSnapshot
-  /** Undefined when the host dropped the `_meta` of the result. The Flow is only shown then */
+  /** Undefined in a host that did not tell the server of MCP Apps. The Flow is only shown then */
   meta?: ViewMeta
+  describeForModel?: DescriberOptions['describeForModel']
 }
 
 /** Starts the Flows of a tool result; undefined when this page does not know the Flow, or not this version of it */
@@ -50,6 +59,7 @@ export function startFlowSession({
   flows: given,
   snapshot,
   meta,
+  describeForModel,
 }: FlowSessionOptions): FlowSession | undefined {
   // The MCP server checks permissions. This page does not know the user, and would refuse every Flow that has some
   const flows = given.map((flow): FlowDefinition => ({ ...flow, permissions: undefined }))
@@ -72,8 +82,9 @@ export function startFlowSession({
   const storage = createViewStorage(app, snapshot.instanceId)
   const kept = storage.load()
   // A Flow that was closed stays closed. One that this page cannot read any more is shown as it was opened
-  const records =
-    kept && (kept.length === 0 || snapshotsOf(flows, kept).length > 0) ? kept : meta.records
+  const isReadable =
+    kept && (kept.records.length === 0 || snapshotsOf(flows, kept.records).length > 0)
+  const records = isReadable ? kept.records : meta.records
   const snapshots = snapshotsOf(flows, records)
   if (snapshots.length === 0 && records.length > 0) return undefined
 
@@ -88,7 +99,16 @@ export function startFlowSession({
           handlerTimeoutMs: fourMinutes,
         }),
       )
-  return watch({ app, flows, client, storage, meta, openedId: snapshot.instanceId })
+  return watch({
+    app,
+    flows,
+    client,
+    storage,
+    meta,
+    describeForModel,
+    openedId: snapshot.instanceId,
+    ended: isReadable ? kept.ended : undefined,
+  })
 }
 
 /** Tells the host, the model and the other views of what happens here, and listens to those views */
@@ -98,43 +118,72 @@ function watch({
   client,
   storage,
   meta,
+  describeForModel,
   openedId,
-}: Pick<FlowSessionOptions, 'app' | 'flows'> & {
+  ended,
+}: Pick<FlowSessionOptions, 'app' | 'flows' | 'describeForModel'> & {
   client: FlowClient
   storage: ViewStorage
   meta: ViewMeta
   openedId: string
+  /** From when the view was drawn before */
+  ended: FlowRecord | undefined
 }): FlowSession {
   const listeners = new Set<() => void>()
-  let surroundings: Surroundings = { replaced: new Set() }
-  /** Flows of this view that the others know of */
-  const announced = new Set<string>()
+  const snapshotOf = (record: FlowRecord | undefined) => record && snapshotsOf(flows, [record])[0]
+  let lastEnded = ended
+  let surroundings: Surroundings = { replaced: new Set(), ended: snapshotOf(ended) }
+  /** What the others know the Flows of this view to be about, by instanceId */
+  const announced = new Map<string, string>()
 
   const conversation = JSON.stringify([meta.server, meta.session ?? null])
-  const neighbours = joinNeighbours(conversation, judge)
+  const neighbours = joinNeighbours(conversation, hear)
+  /** What the Flows of the others are about, as text, by instanceId */
+  const known = new Map(
+    neighbours.list().map(({ instanceId, about }) => [instanceId, JSON.stringify(about)]),
+  )
   let saved = Promise.resolve()
   const saving = debounce(() => {
     const records = client.getRecords()
-    saved = storage.save(records.filter(isNotReplaced(records, surroundings.replaced)))
+    saved = storage.save({
+      records: records.filter(isNotReplaced(records, surroundings.replaced)),
+      ended: lastEnded,
+    })
   })
   const modelContext = createModelContext(
     app,
     (intentId) => flows.find((flow) => flow.intentId === intentId),
     client.getState().flows,
+    {
+      describeForModel,
+      isUsersOwn: (intentId, eventType) =>
+        meta.leavesLastStep === true &&
+        !meta.readOnly.includes(intentId) &&
+        meta.handles[intentId]?.includes(eventType) === true,
+    },
   )
 
-  const findRoots = () =>
-    client
+  function findRoots() {
+    const { flows: shown } = client.getState()
+    return client
       .getRecords()
       .filter(({ parentInstanceId }) => parentInstanceId === undefined)
-      .map((record) => ({ record, neighbour: toNeighbour(record) }))
+      .map((record) => {
+        const snapshot = shown.find(({ instanceId }) => instanceId === record.instanceId)
+        return { record, neighbour: toNeighbour(record, snapshot?.about) }
+      })
+  }
 
-  const toNeighbour = ({ instanceId, intentId, instanceKey, openedAt }: FlowRecord): Neighbour => ({
+  const toNeighbour = (
+    { instanceId, intentId, instanceKey, openedAt }: FlowRecord,
+    about: RecordReference | undefined,
+  ): Neighbour => ({
     instanceId,
     intentId,
     ...(instanceKey !== undefined && { instanceKey }),
     openedAt,
     ...(instanceId === openedId && meta.replaces !== undefined && { replaces: meta.replaces }),
+    ...(about && { about }),
   })
 
   function change(next: Partial<Surroundings>): void {
@@ -146,6 +195,22 @@ function watch({
   function findBusyRoots(): ReadonlySet<string> {
     const { flows: shown, pending } = client.getState()
     return new Set(Object.keys(pending).map((instanceId) => rootIdOf(shown, instanceId)))
+  }
+
+  function hear(news: News): void {
+    if ('changed' in news) {
+      void client.refresh(news.changed)
+      return
+    }
+    if ('opened' in news) hearOfOpened(news.opened)
+    judge()
+  }
+
+  /** A Flow with news about a record may have found it changed. One that is only drawn again has none */
+  function hearOfOpened({ instanceId, about }: Neighbour): void {
+    const text = JSON.stringify(about)
+    if (about && known.get(instanceId) !== text) void client.refresh(about)
+    known.set(instanceId, text)
   }
 
   /** Closes the Flows of this view that a newer one has the place of */
@@ -166,7 +231,7 @@ function watch({
     announce()
   }
 
-  /** Tells the other views which Flows have opened and closed here */
+  /** Tells the other views which Flows have opened and closed here, and what they are about */
   function announce(): void {
     const { replaced } = surroundings
     const roots = client
@@ -175,26 +240,63 @@ function watch({
         ({ instanceId, parentInstanceId }) =>
           parentInstanceId === undefined && !replaced.has(instanceId),
       )
-      .map(({ instanceId }) => instanceId)
-    const openedIds = roots.filter((instanceId) => !announced.has(instanceId))
-    const closedIds = [...announced].filter((instanceId) => !roots.includes(instanceId))
+      .map(({ instanceId, about }) => [instanceId, JSON.stringify(about ?? null)] as const)
+    const rootIds = roots.map(([instanceId]) => instanceId)
+    const news = new Map(roots.filter(([instanceId, about]) => announced.get(instanceId) !== about))
+    const closedIds = [...announced.keys()].filter((instanceId) => !rootIds.includes(instanceId))
     for (const instanceId of closedIds) {
       announced.delete(instanceId)
       neighbours.close(instanceId)
     }
-    if (openedIds.length > 0) {
+    if (news.size > 0) {
       for (const { neighbour } of findRoots()) {
-        if (!openedIds.includes(neighbour.instanceId)) continue
-        announced.add(neighbour.instanceId)
+        const about = news.get(neighbour.instanceId)
+        if (about === undefined) continue
+        announced.set(neighbour.instanceId, about)
         neighbours.open(neighbour)
       }
     }
-    if (closedIds.length > 0 || openedIds.length > 0) change({ feed: neighbours.list() })
+    if (closedIds.length > 0 || news.size > 0) change({ feed: neighbours.list() })
+  }
+
+  /** The Flows whose handlers are at work, as they were last: one can close in the step in which it ends */
+  let atWork = new Map<string, Pick<FlowSnapshot, 'intentId' | 'about'>>()
+
+  /** Tells the other views of a record that a handler which has ended may have changed */
+  function tellOfChanges(): void {
+    const { flows: shown, pending } = client.getState()
+    const find = (id: string) => shown.find(({ instanceId }) => instanceId === id)
+    const before = atWork
+    atWork = new Map(
+      Object.keys(pending).flatMap((instanceId) => {
+        const snapshot = find(instanceId)
+        return snapshot ? [[instanceId, snapshot]] : []
+      }),
+    )
+    for (const [instanceId, last] of before) {
+      if (atWork.has(instanceId) || meta.readOnly.includes(last.intentId)) continue
+      const about = find(instanceId)?.about ?? last.about
+      if (about) neighbours.change(about)
+    }
+  }
+
+  let lastRecords = client.getRecords()
+
+  /** Holds on to a finished Flow whose close leaves nothing here that says what became of it */
+  function noteEnd(): void {
+    const records = client.getRecords()
+    if (records.length === 0 && lastRecords.length > 0) {
+      const last = lastRecords.findLast(({ parentInstanceId }) => parentInstanceId === undefined)
+      lastEnded = last?.status === 'done' ? last : undefined
+      change({ ended: snapshotOf(lastEnded) })
+    }
+    lastRecords = records
   }
 
   let wereBusy = findBusyRoots()
   const unsubscribe = client.subscribe(() => {
     saving.request()
+    noteEnd()
     const areBusy = findBusyRoots()
     const hasEnded = [...wereBusy].some((rootId) => !areBusy.has(rootId))
     wereBusy = areBusy
@@ -203,6 +305,7 @@ function watch({
     const isShown = isNotReplaced(state.flows, surroundings.replaced)
     modelContext.note({ ...state, flows: state.flows.filter(isShown) })
     announce()
+    tellOfChanges()
   })
   judge()
 

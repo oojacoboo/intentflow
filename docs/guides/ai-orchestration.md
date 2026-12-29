@@ -344,7 +344,8 @@ export const client = createFlowClient({
 `createMcpServer` takes `minimumConfidence`, `whenUnmatched` and `onDecision` too.
 
 - **`minimumConfidence`** is 0.5 by default. The one of an intent replaces the client's, higher or lower. **It covers the events of
-  the Flow too**, so with a high one the user is also asked about "make it two".
+  the Flow too**, so with a high one the user is also asked about "make it two". Over MCP, an intent with a lower one
+  than the server has [a step in between](mcp-integration.md#when-a-request-does-not-fit), where the model is told to say what it understood.
 - **The numbers of different matchers and models cannot be compared.** Set a minimum for the one you use, and look at it again when
   you change it. A model's own number runs high, so `whenUnmatched` is the stronger of the two.
 - **`whenUnmatched: 'proceed'`** goes on with the rest, **also for an event with consequences**. When a Flow opens, the hydrator

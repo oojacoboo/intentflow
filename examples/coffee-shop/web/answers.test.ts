@@ -24,44 +24,6 @@ function openShop(storage?: AsideStorage) {
   }
 }
 
-test('a dialog that closes after a cancellation leaves what it said', async () => {
-  const { client, instanceId, said } = openShop()
-  await client.prompt('a large latte')
-  await client.send(instanceId('order.place'), 'CONFIRM')
-  await client.prompt('cancel my order')
-  await client.send(instanceId('order.cancel'), 'CONFIRM')
-  expect(said()).toEqual([])
-  await client.dismiss(instanceId('order.cancel'))
-  expect(said()).toEqual([
-    {
-      from: 'assistant',
-      text: 'Order 1001 is cancelled. $5.25 goes back to Visa ending 4242.',
-    },
-  ])
-})
-
-test('an order that is kept leaves nothing', async () => {
-  const { client, instanceId, said } = openShop()
-  await client.prompt('a large latte')
-  await client.send(instanceId('order.place'), 'CONFIRM')
-  await client.prompt('cancel my order')
-  await client.send(instanceId('order.cancel'), 'KEEP')
-  await client.dismiss(instanceId('order.cancel'))
-  expect(client.getState().flows.map(({ intentId }) => intentId)).toEqual(['order.place'])
-  expect(said()).toEqual([])
-})
-
-test('a cancellation in the tracker is said there, and not again', async () => {
-  const { client, instanceId, said } = openShop()
-  await client.prompt('a large latte')
-  await client.send(instanceId('order.place'), 'CONFIRM')
-  await client.prompt('where is my order')
-  await client.send(instanceId('order.track'), 'CANCEL_ORDER')
-  await client.send(instanceId('order.cancel'), 'CONFIRM')
-  expect(client.getState().flows.some(({ intentId }) => intentId === 'order.cancel')).toBe(false)
-  expect(said()).toEqual([])
-})
-
 /** Has the shop ask what to do with an order that has no place for a frappe */
 async function askWith(shop: ReturnType<typeof openShop>) {
   await shop.client.prompt('a large latte and a frappe')

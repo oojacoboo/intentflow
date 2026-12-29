@@ -10,12 +10,14 @@ import {
   RESOURCE_MIME_TYPE,
   RESOURCE_URI_META_KEY,
 } from '@modelcontextprotocol/ext-apps/server'
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/server'
 import { describe, expect, test, vi } from 'vitest'
 import { ada, createCoffeeShop, grace, manager, viewHtml } from './coffee.test.fixture.ts'
 import {
   call,
   connectHttp,
   connectInMemory,
+  errorOf,
   sessionFromToken,
   snapshotOf,
   textOf,
@@ -26,28 +28,71 @@ import { createEmpty, createRefund, createStatus, serveFlows } from './flows.tes
 import type { McpServerOptions } from './index.ts'
 import { accept, createShop, speakByHand, yesTo } from './shop.test.fixture.ts'
 
-const shownToUser =
-  'If your host shows Flows, the user sees this one and acts on it there. You learn of that only from what the screen reports. Otherwise tell the user what it shows and what they can do.'
+const howToChange =
+  'When the user asks for a change, call `order_place` again with the whole input as it should be now, and this instanceId in "replaces". For what that input has no field for, send the event with `flow_send_event`. What they do on a card you learn only from what it reports, so it can be further along than this.'
+const oneLine =
+  'Under the card, your whole text is one short line, twelve words at most, that tells the user what to do next there, or what came of it when nothing is left to do. It repeats nothing that is shown, asks nothing and offers nothing.'
+const userTerms =
+  'Whatever you write to the user about it, write as to a customer: to them it is what they asked for, such as their order or their booking, and it stands above your text. They do not know it as a card, a Flow or a tool, so never use those words.'
+const userTermsForNews =
+  'Whatever you write to the user about it, write as to a customer: to them it is what they asked for, such as their order or their booking, and it stands above your text. Never call it a card, a Flow or a tool.'
+const inShort =
+  'Speak to them as to a customer, of what they asked for, such as their order or their booking, and never of a card on the screen, a Flow or a tool.'
+const onlyNews =
+  'When a result names something for the user to hear, your text is that, in one sentence.'
+const inCard = `Your part of this is done, and theirs is on the card. Anything else they asked for in the same message is yours to do or answer as usual. ${oneLine} ${userTerms}`
+const perhapsInCard = `${howToChange}
+
+Where your host shows this as a card, your part of this is done, and theirs is on the card. ${oneLine} Where your host shows none, or you do not know, tell the user briefly what stands above and what they can do. ${inShort} If they asked for something else as well, do or answer that.`
 const notShownToUser =
   'The user does not see this. Tell them what it shows and what they can do, and send what they choose with `flow_send_event`.'
 
-async function findSendEvent(options?: Partial<McpServerOptions>) {
-  const { tools } = await (await createShop(options).connect()).listTools()
-  return tools.find(({ name }) => name === 'flow_send_event')
+const canAnswer: ConnectOptions = { answer: accept }
+
+/** The description of each tool, by its name */
+async function describedIn(
+  connection: ConnectOptions,
+  options?: Partial<McpServerOptions>,
+  mode?: 'auto' | 'legacy',
+): Promise<Record<string, string | undefined>> {
+  const { tools } = await (await connectHttp(createShop(options).mcp, connection, mode)).listTools()
+  return Object.fromEntries(tools.map(({ name, description }) => [name, description]))
 }
+
+const instructionsWith = async (instructions?: string) =>
+  (await createShop({ instructions }).connect()).getInstructions()
 
 describe('the server', () => {
   test('says how to work with Flows, in words of its own', async () => {
     const instructions = (await createShop().connect()).getInstructions()
     expect(instructions).toBe(
-      `The tools of Coffee Shop open Flows: small screens for one task, such as an order. A result names the instanceId of its Flow, its state, and the events the user can send. Opening a Flow does not finish the task. Never say that something was done before the state of the Flow says so.
+      `The tools of Coffee Shop open Flows: small screens for one task, such as an order. Where the user sees a Flow as a card, it shows them everything and they finish it there. Under the card, write one short line, or one sentence when a result names something for the user to hear. ${inShort} Where there is no card, your words are all the user has, so tell them what the Flow shows and what they can do. Each result says what holds for it.
+
+A result names the instanceId of its Flow, its state, and the events it takes. Never say that something was done before the state of the Flow says so.
 
 Before you open one, compare what the user asked for, part by part, with what the tool takes and what its description says. When every part has its place, open it at once. When a part has none, do not leave it out silently: work out what the user most likely wants it for, say that it is not offered, and offer the closest things that are. A result with NEEDS_CLARIFICATION means that nothing was opened and that the user has to be asked first.
 
 The user can change a Flow on the screen without a word to you. Read what the screen last reported before you say how it stands or change it. To change it, call its tool again with the whole input as it should be now, and name the old one in "replaces". What the user chose on the screen is lost unless you give it again, in the input or as an event of flow_send_event. To do something in it for the user, call flow_send_event with the same input and the events in order. When the screen has reported that something is done, do not do it again.`,
     )
-    // Claude Code cuts them there
-    expect(instructions?.length).toBeLessThan(4096)
+    // Claude Code cuts them at 4,096, and before 2.1.296 at 2,048. The application needs room for its own
+    expect(instructions?.length).toBeLessThan(1750)
+  })
+
+  test('says nothing of a card or a screen where there is no view', async () => {
+    const instructions = (await createShop({ view: undefined }).connect()).getInstructions()
+    expect(instructions).toMatch(
+      /^The tools of Coffee Shop open Flows: small screens for one task, such as an order\. Your words are all the user has, so tell them what the Flow shows and what they can do\. Each result says what holds for it\.\n/,
+    )
+    expect(instructions).toMatch(
+      /\n\nTo change a Flow, call its tool again with the whole input as it should be now, and name the old one in "replaces"\. What was chosen in it since is lost unless you give it again, in the input or as an event of flow_send_event\. To do something in it for the user, call flow_send_event with the same input and the events in order\. When a result has said that something is done, do not do it again\.$/,
+    )
+    expect(instructions).not.toMatch(/card|on the screen|one short line|customer/)
+  })
+
+  test('puts the words of the application after its own, and nothing where there are none', async () => {
+    const own = await instructionsWith()
+    expect(await instructionsWith(' It closes at six.\n')).toBe(`${own}\n\nIt closes at six.`)
+    expect(await instructionsWith(' ')).toBe(own)
   })
 })
 
@@ -101,13 +146,9 @@ describe('the tool list', () => {
     ])
   })
 
-  test('says of flow_send_event what it takes, and that the user is asked', async () => {
-    const tool = await findSendEvent()
-    const description =
-      'Opens a Flow and does something in it for the user, such as confirming an order they have agreed to. Give the tool and the whole input as for opening it, and the events in order. The result of an earlier call lists what is possible. Name the Flow that is shown now in "replaces". If the screen has reported that it is done, do not do it again.'
-    expect(tool?.description).toBe(
-      `${description} The user is asked before anything that cannot be taken back.`,
-    )
+  test('says of flow_send_event what it takes', async () => {
+    const { tools } = await (await createShop().connect()).listTools()
+    const tool = tools.find(({ name }) => name === 'flow_send_event')
     expect(tool?.inputSchema).toMatchObject({
       properties: {
         input: { type: 'object' },
@@ -125,7 +166,6 @@ describe('the tool list', () => {
     expect(tool).toMatchObject({
       _meta: { ui: { visibility: ['model'], resourceUri: expect.any(String) } },
     })
-    expect((await findSendEvent({ confirm: 'trust-host' }))?.description).toBe(description)
   })
 
   test('tells which tools only read', async () => {
@@ -160,6 +200,13 @@ describe('the tool list', () => {
     })
   })
 
+  test('the tool of the view names each kind of work, or a host refuses it', async () => {
+    const { tools } = await (await createShop().connect()).listTools()
+    expect(tools.find(({ name }) => name === 'flow_ui_run')).toMatchObject({
+      inputSchema: { properties: { type: { enum: ['hydrate', 'handle', 'read'] } } },
+    })
+  })
+
   test('passes on what the view asks of the host', async () => {
     const csp = { resourceDomains: ['https://images.example.com'] }
     const view = { html: viewHtml, csp, prefersBorder: true }
@@ -181,7 +228,7 @@ describe('the tool list', () => {
   })
 
   test('without a Flow for the caller has nothing to send events in', async () => {
-    const mcp = serveFlows([createEmpty('shop.close', { roles: ['manager'] })])
+    const mcp = serveFlows([createEmpty('shop.close', { permissions: { roles: ['manager'] } })])
     const client = await connectHttp(async (context) => {
       const server = await mcp(context)
       server.registerTool('hours', {}, () => ({ content: [] }))
@@ -257,13 +304,135 @@ describe('options that cannot be served', () => {
   )
 })
 
+const lines = (...given: string[]) => given.join('\n')
+const sendChanges = (whoCan: string) =>
+  `Opens a Flow with changes that the user asked for in words and that the input of its own tool has no field for. The last step of a Flow, such as placing an order, is not among them: only the user can take it, with the button on the card${whoCan}. When they ask you for it, tell them that in one sentence. Give the tool and the whole input as for opening it, and the events in order. The result of an earlier call lists what is possible. Name the Flow that is shown now in "replaces".`
+
+describe('what a tool says of itself', () => {
+  const title = 'Place Order: Order drinks for pickup'
+  const example = 'Example requests: Order a latte'
+  const cardWhere = (where: string) =>
+    `The user gets this as a card in the chat, which shows them everything. ${where} Your part is done when the card is there. ${oneLine} ${userTerms} ${onlyNews}`
+  const theirsOnCard = cardWhere(
+    'They change it there, and they take the last step there, which cannot be taken from the chat.',
+  )
+  const perhapsACard = `Where your host shows the result as a card, the card shows the user everything. ${oneLine} ${onlyNews} Where your host shows none, or you do not know, your words are all that the user has. ${inShort}`
+  const sendWithoutCard =
+    'Opens a Flow and does something in it that the user asked for in words, such as "place it". Give the tool and the whole input as for opening it, and the events in order. The result of an earlier call lists what is possible. Name the Flow that it goes on from in "replaces". If a result has said that it is done, do not do it again.'
+  const sendEvents =
+    'Opens a Flow and does something in it that the user asked for in words, such as "place it". Do not offer it for what a button on a card does. Give the tool and the whole input as for opening it, and the events in order. The result of an earlier call lists what is possible. Name the Flow that is shown now in "replaces". If the screen has reported that it is done, do not do it again.'
+  const userIsAsked = 'The user is asked before anything that cannot be taken back.'
+
+  test('beside a card is what the card does, and how little to write under it', async () => {
+    expect(await describedIn({})).toMatchObject({
+      order_place: lines(title, theirsOnCard, example),
+      flow_send_event: lines(sendChanges(''), theirsOnCard),
+    })
+  })
+
+  test('has the last step in the chat too where the host can ask the user, or is trusted', async () => {
+    const onCard = cardWhere('They change it and finish it there.')
+    expect(await describedIn(canAnswer)).toMatchObject({
+      order_place: lines(title, onCard, example),
+      flow_send_event: lines(`${sendEvents} ${userIsAsked}`, onCard),
+    })
+    expect(await describedIn({}, { confirm: 'trust-host' })).toMatchObject({
+      order_place: lines(title, onCard, example),
+      flow_send_event: lines(sendEvents, onCard),
+    })
+  })
+
+  test('names no last step where there is none', async () => {
+    const readOnlyFlows = ['order.place', 'order.track']
+    const described = await describedIn({}, { readOnlyFlows })
+    const onCard = cardWhere('They go on there.')
+    expect(described.order_place).toBe(lines(title, onCard, example))
+    expect(described.flow_send_event).toBe(lines(`${sendEvents} ${userIsAsked}`, onCard))
+    // Of one Flow that only looks, among others
+    expect((await describedIn({})).menu_browse).toContain(onCard)
+  })
+
+  test('without a card has nothing of one', async () => {
+    const described = {
+      order_place: lines(title, example),
+      flow_send_event: `${sendWithoutCard} ${userIsAsked}`,
+    }
+    expect(await describedIn({ showsViews: false })).toMatchObject(described)
+    expect(await describedIn({}, { view: undefined })).toMatchObject(described)
+  })
+
+  test('has both cases where the host does not tell', async () => {
+    expect(await describedIn({ showsViews: false }, {}, 'legacy')).toMatchObject({
+      order_place: lines(title, perhapsACard, example),
+      flow_send_event: lines(
+        sendChanges(' if your host shows one, and otherwise in the application itself'),
+        perhapsACard,
+      ),
+    })
+  })
+
+  test('goes by the host on a lasting connection too, and leaves the tool of the view alone', async () => {
+    const { mcp } = createShop({ resolveSession: () => ada })
+    const listed = async (connection: ConnectOptions) =>
+      (await (await connectInMemory(mcp, connection)).listTools()).tools
+    const place = (tools: Awaited<ReturnType<typeof listed>>) =>
+      tools.find(({ name }) => name === 'order_place')?.description
+    expect(place(await listed({}))).toBe(lines(title, theirsOnCard, example))
+    expect(place(await listed({ showsViews: false }))).toBe(lines(title, example))
+    expect((await listed({})).find(({ name }) => name === 'flow_ui_run')?.description).toBe(
+      'Used by the Flow that is shown to the user. Not for the model.',
+    )
+  })
+
+  test('says it after what the Flow is for, however many lines that has', async () => {
+    const trip = createEmpty('trip.plan', { description: 'Plan a trip.\n\nBring a passport.' })
+    const client = await connectHttp(serveFlows([trip], { view: { html: viewHtml } }))
+    const { tools } = await client.listTools()
+    expect(tools.find(({ name }) => name === 'trip_plan')?.description).toBe(
+      lines(
+        'Flow: Plan a trip.\n\nBring a passport.',
+        cardWhere('They go on there.'),
+        'Example requests: Open it',
+      ),
+    )
+  })
+
+  test('keeps what the application makes of the description later', async () => {
+    const register = vi.spyOn(McpServer.prototype, 'registerTool')
+    const { mcp } = createShop({ resolveSession: () => ada })
+    const client = await connectInMemory(async (context) => {
+      const server = await mcp(context)
+      const position = register.mock.calls.findIndex(([name]) => name === 'order_place')
+      const tool = register.mock.results[position]?.value as RegisteredTool
+      tool.update({ description: 'Only drinks\nNothing to eat' })
+      return server
+    })
+    register.mockRestore()
+    const { tools } = await client.listTools()
+    expect(tools.find(({ name }) => name === 'order_place')?.description).toBe(
+      lines('Only drinks', theirsOnCard, 'Nothing to eat'),
+    )
+  })
+
+  test('leaves a tool that the application added as it is', async () => {
+    const { mcp } = createShop({ resolveSession: () => ada })
+    const client = await connectInMemory(async (context) => {
+      const server = await mcp(context)
+      server.registerTool('open_hours', { description: 'When it is open' }, () => ({ content: [] }))
+      return server
+    })
+    const { tools } = await client.listTools()
+    expect(tools.find(({ name }) => name === 'open_hours')?.description).toBe('When it is open')
+  })
+})
+
 describe('opening a Flow', () => {
   test('returns the snapshot, a text for the model, and what the view needs', async () => {
     const client = await createShop().connect({ session: ada })
     const result = await call(client, 'order_place', { drink: 'latte', quantity: 2 })
     expect(result.isError).toBeUndefined()
 
-    const snapshot = flowSnapshotSchema.parse(result.structuredContent)
+    const snapshot = flowSnapshotSchema.parse(snapshotOf(result))
     const { instanceId } = snapshot
     expect(snapshot).toMatchObject({
       intentId: 'order.place',
@@ -274,17 +443,7 @@ describe('opening a Flow', () => {
       displayMode: 'inline',
     })
 
-    const text = textOf(result)
-    expect(text).toContain('## Place Order')
-    expect(text).toContain('State: `review`')
-    expect(text).toContain(`- instanceId: \`${instanceId}\``)
-    expect(text).toContain('- `CONFIRM`')
-    expect(text).toMatch(/- `SET_NOTE` with the payload `\{.*"note".*\}`/)
-    expect(text).toContain('"quantity": 2')
-    expect(text.endsWith(`\n\n${shownToUser}`)).toBe(true)
-    // Props can hold markup; the text for the model does not
-    expect(text).not.toContain('<')
-
+    expect(textOf(result)).toContain(`- instanceId \`${instanceId}\`, open`)
     const view = viewOf(result)
     expect(view).toEqual({
       token: expect.any(String),
@@ -295,11 +454,26 @@ describe('opening a Flow', () => {
         'order.track': ['REFRESH'],
       },
       readOnly: ['menu.browse'],
+      leavesLastStep: true,
       server: 'Coffee Shop',
     })
-    // The model reads these two
-    const forModel = JSON.stringify([result.content, result.structuredContent])
-    expect(forModel).not.toContain(view?.token)
+    // A model reads these two
+    expect(JSON.stringify(result.content)).not.toContain(view?.token)
+    expect(result).not.toHaveProperty('structuredContent')
+  })
+
+  test('has the view leave the last step to the user only where nobody can ask them', async () => {
+    const connections: [ConnectOptions, Partial<McpServerOptions>][] = [
+      [canAnswer, {}],
+      [{}, { confirm: 'trust-host' }],
+    ]
+    for (const [connection, options] of connections) {
+      // oxlint-disable-next-line no-await-in-loop -- one host after the other
+      const client = await createShop(options).connect(connection)
+      // oxlint-disable-next-line no-await-in-loop
+      const opened = await call(client, 'order_place', { drink: 'latte' })
+      expect(viewOf(opened)).not.toHaveProperty('leavesLastStep')
+    }
   })
 
   test('hands on what it replaces and the conversation, and leaves both out otherwise', async () => {
@@ -362,7 +536,253 @@ describe('a host that declares no MCP Apps', () => {
     const client = await connectHttp(mcp, { session: ada, showsViews: false }, 'legacy')
     const opened = await call(client, 'order_place', { drink: 'latte' })
     expect(viewOf(opened)?.token).toEqual(expect.any(String))
-    expect(textOf(opened).endsWith(`\n\n${shownToUser}`)).toBe(true)
+    expect(textOf(opened).endsWith(`\n\n${perhapsInCard}`)).toBe(true)
+  })
+})
+
+const orderTwo = { drink: 'latte', quantity: 2 }
+/** The data that nobody has said in words. Props can hold markup; the text for the model does not */
+const data = `\`\`\`json
+{
+  "context": {
+    "orderId": null,
+    "note": null
+  },
+  "props": {
+    "drinks": [
+      "\\u003cb>latte\\u003c/b>"
+    ],
+    "quantity": 2,
+    "price": 4.5
+  }
+}
+\`\`\``
+const onScreen =
+  'The card "Place Order" is open on the user\'s screen. It shows them all of this, and they go on there.'
+const someAreTheirs =
+  'Some steps are theirs alone, with the buttons on the card: from the chat they cannot be taken.'
+const onCard = (
+  instanceId: string,
+  contents: string,
+  {
+    events = '`SET_NOTE(note)`.\n- Theirs alone, on the card: `SET_QUANTITY`, `CONFIRM`',
+    standing = `${onScreen} ${someAreTheirs}`,
+  } = {},
+) => `${standing}
+
+What it holds, for when they write again:
+
+${contents}
+
+- instanceId \`${instanceId}\`, open, in the state \`review\`. What they do on it you learn only from what it reports, so it can be further along than this.
+- For a change, call \`order_place\` with the whole input as it should be then, and this instanceId in "replaces".
+- For a change which that input has no field for, \`flow_send_event\` takes: ${events}.`
+/** ADD_ITEM opens the menu, which no call can do, and the two others need the yes of the user */
+const inBrief = (instanceId: string, contents: string) => `## Place Order
+
+- Status: open
+- State: \`review\`
+- instanceId: \`${instanceId}\`
+- Events: \`SET_NOTE(note)\`
+- Steps that are the user's alone, on the card if your host shows one, and otherwise in the application itself: \`SET_QUANTITY\`, \`CONFIRM\`
+
+${contents}`
+const inFull = (instanceId: string, contents: string) => `## Place Order
+
+- Status: open
+- State: \`review\`
+- instanceId: \`${instanceId}\`
+
+What the user can do next (events of this Flow):
+- \`ADD_ITEM\`
+- \`SET_NOTE\` with the payload \`{"type":"object","properties":{"note":{"type":"string"}},"required":["note"]}\`
+- \`SET_QUANTITY\` with the payload \`{"type":"object","properties":{"quantity":{"type":"integer"}},"required":["quantity"]}\`
+- \`CONFIRM\`
+
+${contents}`
+const dataForYou = `What the Flow holds, for you:\n${data}`
+const itsData = `Its data:\n${data}`
+const dataShown = `What the Flow shows:\n${data}`
+
+describe('what a model reads of a Flow that it opened', () => {
+  const showsNone = { showsViews: false }
+  test.each<[string, ConnectOptions, 'auto' | 'legacy', (id: string) => string]>([
+    ['shows cards', {}, 'auto', (id) => `${onCard(id, itsData)}\n\n${inCard}`],
+    [
+      'does not tell',
+      showsNone,
+      'legacy',
+      (id) => `${inBrief(id, dataForYou)}\n\n${perhapsInCard}`,
+    ],
+    ['shows none', showsNone, 'auto', (id) => `${inFull(id, dataShown)}\n\n${notShownToUser}`],
+  ])('in a host that %s', async (_, connection, mode, textFor) => {
+    const client = await connectHttp(createShop().mcp, connection, mode)
+    const result = await call(client, 'order_place', orderTwo)
+    const { instanceId, props } = snapshotOf(result)
+    expect(textOf(result)).toBe(textFor(instanceId))
+    // Some hosts give their model what is there, and not the text
+    expect(result).not.toHaveProperty('structuredContent')
+    expect(props).toMatchObject({ quantity: 2, price: 4.5 })
+  })
+
+  test.each<[string, ConnectOptions, Partial<McpServerOptions>]>([
+    ['can ask the user', canAnswer, {}],
+    ['is trusted', {}, { confirm: 'trust-host' }],
+  ])('in one that %s has every event that a call can send', async (_, connection, options) => {
+    const client = await createShop(options).connect(connection)
+    const result = await call(client, 'order_place', orderTwo)
+    const events = '`SET_NOTE(note)`, `SET_QUANTITY(quantity)`, `CONFIRM`'
+    const { instanceId } = snapshotOf(result)
+    expect(textOf(result)).toBe(
+      `${onCard(instanceId, itsData, { events, standing: onScreen })}\n\n${inCard}`,
+    )
+  })
+
+  const ownWords = 'Two lattes, $9.00.\nThe way to pay: `visa`.'
+  const describeForModel = () => ` ${ownWords} `
+  test.each<[string, ConnectOptions, 'auto' | 'legacy', (id: string) => string]>([
+    [
+      'in place of the data, in a host that shows cards',
+      {},
+      'auto',
+      (id) => `${onCard(id, ownWords)}\n\n${inCard}`,
+    ],
+    [
+      'in place of the data, in one that does not tell',
+      showsNone,
+      'legacy',
+      (id) => `${inBrief(id, ownWords)}\n\n${perhapsInCard}`,
+    ],
+    [
+      'before the data, in one that shows none',
+      showsNone,
+      'auto',
+      (id) => `${inFull(id, `${ownWords}\n\n${dataShown}`)}\n\n${notShownToUser}`,
+    ],
+  ])('has the words of the application %s', async (_, connection, mode, textFor) => {
+    const client = await connectHttp(createShop({ describeForModel }).mcp, connection, mode)
+    const result = await call(client, 'order_place', orderTwo)
+    expect(textOf(result)).toBe(textFor(snapshotOf(result).instanceId))
+  })
+
+  test('is told to the application, which finds its words by it', async () => {
+    const words = vi.fn<NonNullable<McpServerOptions['describeForModel']>>()
+    const { mcp } = createShop({ describeForModel: words })
+    const hosts = [
+      await connectHttp(mcp),
+      await connectHttp(mcp, showsNone, 'legacy'),
+      await connectHttp(mcp, showsNone),
+    ]
+    // oxlint-disable-next-line no-await-in-loop -- one host after the other
+    for (const client of hosts) await call(client, 'order_place', orderTwo)
+    expect(words.mock.calls.map(([, about]) => about)).toEqual([
+      { presentation: 'card' },
+      { presentation: 'unknown' },
+      { presentation: 'words' },
+    ])
+  })
+
+  test.each<[string, ConnectOptions, 'auto' | 'legacy', (id: string) => string]>([
+    [
+      'the news beside a card',
+      {},
+      'auto',
+      (id) =>
+        `${onCard(id, 'Two lattes.')}\n\nOne thing is not as the user asked, and they are to hear it from you. The application says to them: "We make two at most."\n\nAnything else they asked for in the same message is yours to do or answer as usual. About the card, your whole text is that one thing, in one sentence. The card has the rest. ${userTermsForNews}`,
+    ],
+    [
+      'the news where the host does not tell',
+      showsNone,
+      'legacy',
+      (id) =>
+        `${inBrief(id, 'Two lattes.')}\n\n${howToChange}\n\nNot as the user asked. The application says to them: "We make two at most." Tell them so.\n\nWhere your host shows this as a card, your whole text about it is that, in one sentence. Where your host shows none, or you do not know, tell the user briefly what stands above too. ${inShort} If they asked for something else as well, do or answer that.`,
+    ],
+    [
+      'before the data without a card',
+      showsNone,
+      'auto',
+      (id) =>
+        `${inFull(id, `Two lattes.\n\nWe make two at most.\n\n${dataShown}`)}\n\n${notShownToUser}`,
+    ],
+  ])('has what is otherwise than asked as %s', async (_, connection, mode, textFor) => {
+    const words = { text: 'Two lattes.', tellUser: 'We make two at most.' }
+    const { mcp } = createShop({ describeForModel: () => words })
+    const result = await call(await connectHttp(mcp, connection, mode), 'order_place', orderTwo)
+    expect(textOf(result)).toBe(textFor(snapshotOf(result).instanceId))
+  })
+
+  test('beside a card has no "if", and invites to nothing', async () => {
+    const client = await createShop().connect()
+    const text = textOf(await call(client, 'order_place', orderTwo))
+    for (const words of [
+      'your host',
+      'ell the user',
+      'can do next',
+      'could go on with',
+      'Status:',
+    ]) {
+      expect(text).not.toContain(words)
+    }
+  })
+})
+
+describe('an error, told to the model', () => {
+  const inOneSentence = `Tell the user that in one sentence, and nothing more about it. ${inShort} If they asked for something else as well, do or answer that.`
+
+  test('of the application is one sentence where the user may see cards, and is there for the card', async () => {
+    const { mcp } = createShop()
+    for (const client of [
+      await connectHttp(mcp),
+      await connectHttp(mcp, { showsViews: false }, 'legacy'),
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one host after the other
+      const result = await call(client, 'order_place', { drink: 'decaf' })
+      expect(textOf(result)).toBe(
+        `**Decaf is sold out** (HYDRATION_FAILED)\n\nThe user could go on with "Menu": \`menu_browse\`.\n\n${inOneSentence}`,
+      )
+      expect(result.structuredContent).toMatchObject({ code: 'HYDRATION_FAILED' })
+    }
+  })
+
+  test('leaves the rest to the model where there are no cards, and has nothing but the text', async () => {
+    const client = await createShop().connect({ showsViews: false })
+    const result = await call(client, 'order_place', { drink: 'decaf' })
+    expect(textOf(result)).toBe(
+      '**Decaf is sold out** (HYDRATION_FAILED)\n\nThe user could go on with "Menu": `menu_browse`.',
+    )
+    expect(result.isError).toBe(true)
+    expect(result).not.toHaveProperty('structuredContent')
+  })
+
+  test('that the model made is for it to put right, and the user hears nothing of it', async () => {
+    const client = await createShop().connect()
+    const text = textOf(await call(client, 'order_place', { drink: 'tea' }))
+    expect(
+      text.endsWith(
+        `\n\nPut this right with another call if you can, and write nothing about it then, unless you need something from the user. If you cannot, or if your call leaves out something that they asked for, tell them that in one sentence. ${inShort}`,
+      ),
+    ).toBe(true)
+    expect(text).not.toContain(inOneSentence)
+  })
+
+  test('goes by the host too when it comes before the Flow is found', async () => {
+    const { mcp } = createShop({
+      onError: () => {},
+      resolveSession: vi
+        .fn<() => Session>(() => {
+          throw new Error('No session')
+        })
+        .mockReturnValueOnce(ada)
+        .mockReturnValueOnce(ada),
+    })
+    const seeing = await connectInMemory(mcp)
+    const blind = await connectInMemory(mcp, { showsViews: false })
+    const shown = await call(seeing, 'order_place', { drink: 'latte' })
+    expect(textOf(shown)).toContain(inOneSentence)
+    expect(shown.structuredContent).toMatchObject({ code: 'INTERNAL_ERROR' })
+    const told = await call(blind, 'order_place', { drink: 'latte' })
+    expect(textOf(told)).not.toContain(inOneSentence)
+    expect(told).not.toHaveProperty('structuredContent')
   })
 })
 
@@ -409,7 +829,6 @@ describe('opening a Flow that opens another one at once', () => {
     const client = await connectHttp(serveFlows(registrations), { answer })
     const result = await call(client, 'refund_run', input)
     expect(result.isError).toBe(true)
-    expect(result.structuredContent).toMatchObject({ code: 'PERMISSION_DENIED', message })
     expect(textOf(result)).toBe(`**${message}** (PERMISSION_DENIED)`)
     expect(refund).not.toHaveBeenCalled()
   })
@@ -429,7 +848,7 @@ describe('opening a Flow that opens another one at once', () => {
     const answer = vi.fn<NonNullable<ConnectOptions['answer']>>(accept)
     const client = await connectHttp(serveFlows(registrations), { answer })
     const wrong = await call(client, 'refund_run', {})
-    expect(wrong.structuredContent).toMatchObject({ code: 'INVALID_ENTITIES' })
+    expect(errorOf(wrong).code).toBe('INVALID_ENTITIES')
     expect(refund).not.toHaveBeenCalled()
 
     const trusting = serveFlows(registrations, { confirm: 'trust-host' })
@@ -456,10 +875,8 @@ describe('opening a Flow that opens another one at once', () => {
     const client = await connectHttp(serveFlows(registrations, { confirm: 'trust-host', onError }))
     const result = await call(client, 'refund_run', input)
     expect(refund).toHaveBeenCalledTimes(1)
-    expect(result).toMatchObject({
-      isError: true,
-      structuredContent: { code: 'MUTATION_FAILED', message: notSeen },
-    })
+    expect(result.isError).toBe(true)
+    expect(errorOf(result)).toEqual({ code: 'MUTATION_FAILED', message: notSeen })
     expect(onError).toHaveBeenCalledTimes(1)
   })
 
@@ -471,7 +888,7 @@ describe('opening a Flow that opens another one at once', () => {
     const client = await connectInMemory(mcp, { answer })
     session = ada
     const refused = await call(client, 'refund_run', input)
-    expect(refused.structuredContent).toMatchObject({ code: 'PERMISSION_DENIED' })
+    expect(errorOf(refused).code).toBe('PERMISSION_DENIED')
     expect(textOf(refused)).not.toContain('confirm')
     expect(answer).not.toHaveBeenCalled()
 
@@ -492,12 +909,13 @@ describe('opening a Flow that opens another one at once', () => {
     expect(second).toEqual(first)
 
     const other = await speak({ name: 'refund_run', input: { order: 'A2' }, params })
-    expect(other.structuredContent).toMatchObject({
+    expect(errorOf(other)).toEqual({
       code: 'PERMISSION_DENIED',
-      message: 'The confirmation is not valid any more.',
+      message:
+        'The yes of the user is not valid any more, so nothing was done. Do not send it again unless they ask for it.',
     })
     const thief = await speak({ name: 'refund_run', input, params, session: grace })
-    expect(thief.structuredContent?.code).toBe('PERMISSION_DENIED')
+    expect(errorOf(thief).code).toBe('PERMISSION_DENIED')
     expect(refund).toHaveBeenCalledTimes(2)
   })
 })
@@ -548,26 +966,33 @@ describe('the caller', () => {
     expect(made.map(({ charges }) => charges.length)).toEqual([1, 1])
     // Each was built from its own call, and has only itself in the result
     expect(snapshotOf(second).instanceId).not.toBe(snapshotOf(first).instanceId)
-    expect(textOf(second).match(/## Place Order/g)).toHaveLength(1)
+    expect(textOf(second).match(/The card "Place Order"/g)).toHaveLength(1)
   })
 })
 
 describe('faults', () => {
   test('a result that is too long for a host is sent, and reported', async () => {
     const onError = vi.fn<(error: FlowError) => void>()
-    const client = await createShop({ onError }).connect({ session: ada })
-    const note = async (text: string) =>
-      snapshotOf(
-        await call(client, 'flow_send_event', {
-          tool: 'order_place',
-          input: { drink: 'latte' },
-          events: [{ event: 'SET_NOTE', payload: { note: text } }],
-        }),
-      ).context.note
-    expect(await note('No sugar')).toBe('No sugar')
+    const describeForModel = vi.fn<NonNullable<McpServerOptions['describeForModel']>>()
+    const client = await createShop({ onError, describeForModel }).connect({ session: ada })
+    const noted = (note: string) =>
+      call(client, 'flow_send_event', {
+        tool: 'order_place',
+        input: { drink: 'latte' },
+        events: [{ event: 'SET_NOTE', payload: { note } }],
+      })
+    expect(textOf(await noted('No sugar'))).toContain(oneLine)
     expect(onError).not.toHaveBeenCalled()
+    describeForModel.mockClear()
     const long = 'x'.repeat(160_000)
-    expect(await note(long)).toBe(long)
+    const result = await noted(long)
+    expect(snapshotOf(result).context.note).toBe(long)
+    // The host may show no card for it, and nobody would have said a word
+    expect(describeForModel.mock.lastCall?.[1]).toEqual({ presentation: 'words' })
+    expect(textOf(result)).not.toContain(oneLine)
+    expect(textOf(result)).toContain(
+      'Tell the user briefly what stands above and what they can do, because this is so long',
+    )
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onError.mock.calls[0]?.[0].cause).toMatchObject({
       message: expect.stringMatching(/^Flow "order\.place": the tool result has \d+ characters/),
@@ -584,7 +1009,8 @@ describe('faults', () => {
       input: { drink: 'latte' },
       events: [{ event: 'CONFIRM' }],
     })
-    expect(result).toMatchObject({ isError: true, structuredContent: { code: 'MUTATION_FAILED' } })
+    expect(result.isError).toBe(true)
+    expect(errorOf(result).code).toBe('MUTATION_FAILED')
     expect(JSON.stringify(result)).not.toContain('hunter2')
     expect(onError).toHaveBeenCalledTimes(1)
     expect(onError).toHaveBeenCalledWith(expect.any(FlowError))

@@ -332,7 +332,7 @@ test.each(['I want 12 lattes', 'a dozen lattes', 'eleven lattes'])(
     await say(shop, text)
     expect(shop.flow().context).toMatchObject({
       lines: [{ itemId: 'latte', quantity: MAXIMUM_QUANTITY }],
-      notice: 'We make at most 10 of one item at a time.',
+      notice: 'We make at most 10 of one item at a time, so we stopped at 10.',
     })
   },
 )

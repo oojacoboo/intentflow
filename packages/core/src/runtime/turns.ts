@@ -1,5 +1,5 @@
 import type { ClarifyPayload } from '../index.ts'
-import { isSameJson } from '../json.ts'
+import { asJson, isSameJson } from '../json.ts'
 
 /** Why a request led to a question, and what had no place in it */
 export interface Refusal {
@@ -70,6 +70,3 @@ export function createTurns() {
 }
 
 export type Turns = ReturnType<typeof createTurns>
-
-/** Without the fields that are undefined, which say the same as those that are missing */
-const asJson = (value: unknown): unknown => JSON.parse(JSON.stringify(value))

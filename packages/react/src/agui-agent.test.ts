@@ -1,7 +1,12 @@
 import { AbstractAgent, HttpAgent } from '@ag-ui/client'
 import { EventType, type Event } from '@ag-ui/core'
 import { FlowError } from '@intentflow/core'
-import { createFlowClient, type AgentTurn, type FlowDescription } from '@intentflow/core/runtime'
+import {
+  createFlowClient,
+  type AgentTurn,
+  type FlowDescription,
+  type FlowStorage,
+} from '@intentflow/core/runtime'
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from 'vitest'
 import { agUiAgent, type AgUiAgentOptions } from './agui-agent.ts'
 import {
@@ -445,6 +450,130 @@ describe('the connection', () => {
     expect(endpoint.sent.map(({ body }) => body.threadId)).toEqual(['its-own', 'its-own'])
     expect(agent).toBeInstanceOf(AbstractAgent)
     expect(agent.messages).toEqual([])
+  })
+})
+
+/** An agent with a thread of its own, and the threads that its endpoint was asked in */
+function connectOwn() {
+  const { fetch, sent } = createEndpoint([...says('Hello'), finishes()])
+  const connect = () => agUiAgent({ agent: new HttpAgent({ url, fetch, threadId: 'its-own' }) })
+  return { connect, threads: () => sent.map(({ body }) => body.threadId) }
+}
+
+describe('the thread', () => {
+  type Fetch = ReturnType<typeof createEndpoint>['fetch']
+  const connections = [
+    { name: 'an address', own: /./, connect: (fetch: Fetch) => agUiAgent({ url, fetch }) },
+    {
+      name: 'an agent',
+      own: /^its-own$/,
+      connect: (fetch: Fetch) =>
+        agUiAgent({ agent: new HttpAgent({ url, fetch, threadId: 'its-own' }) }),
+    },
+  ]
+  test.each(connections)(
+    'with $name, is the same for a conversation, and a new one after the client was cleared',
+    async ({ connect, own }) => {
+      const { fetch, sent } = createEndpoint([...says('Hello'), finishes()])
+      const { registry } = createShop()
+      const client = createFlowClient({ registry, agent: connect(fetch) })
+      await client.prompt('hi')
+      await client.prompt('and hi again')
+      await client.clear()
+      await client.prompt('good morning')
+      await client.prompt('and a good one')
+      const [first, second, third, fourth] = sent.map(({ body }) => body.threadId)
+      expect(first).toMatch(own)
+      expect(third).toMatch(/./)
+      expect(third).not.toBe(first)
+      expect([second, fourth]).toEqual([first, third])
+      expect(sent.map(({ body }) => body.messages.length)).toEqual([1, 3, 1, 3])
+    },
+  )
+
+  describe('that an agent has of its own', () => {
+    const { registry } = createShop()
+
+    test('is not that of a conversation after the one that was kept', async () => {
+      const { connect, threads } = connectOwn()
+      const texts = new Map<string, string>()
+      const storage: FlowStorage = {
+        getItem: (key) => texts.get(key) ?? null,
+        setItem: (key, text) => void texts.set(key, text),
+        removeItem: (key) => void texts.delete(key),
+      }
+      await createFlowClient({ registry, storage, agent: connect() }).prompt('hi')
+      const reloaded = createFlowClient({ registry, storage, agent: connect() })
+      expect(reloaded.getState().messages).toHaveLength(2)
+      await reloaded.clear()
+      await reloaded.prompt('good morning')
+      const [first, second] = threads()
+      expect(first).toBe('its-own')
+      expect(second).toMatch(/./)
+      expect(second).not.toBe('its-own')
+    })
+
+    test('is not that of a new one whose first message never came to the agent', async () => {
+      const { connect, threads } = connectOwn()
+      const asked = connect()
+      const client = createFlowClient({
+        registry,
+        agent: {
+          async run(turn) {
+            if (turn.text !== 'help') return asked.run(turn)
+            turn.write('Ask for a drink.')
+            return undefined
+          },
+        },
+      })
+      await client.prompt('hi')
+      await client.clear()
+      await client.prompt('help')
+      await client.prompt('a latte')
+      await client.clear()
+      const stopped = client.prompt('hi')
+      await client.stop()
+      await stopped
+      await client.prompt('a mocha')
+      expect(threads()[0]).toBe('its-own')
+      expect(new Set(threads()).size).toBe(3)
+    })
+
+    test('is not that of another client either', async () => {
+      const { connect, threads } = connectOwn()
+      const agent = connect()
+      await createFlowClient({ registry, agent }).prompt('hi')
+      await createFlowClient({ registry, agent }).prompt('good morning')
+      expect(threads()[0]).toBe('its-own')
+      expect(threads()[1]).not.toBe('its-own')
+    })
+  })
+
+  test('of an answer that was stopped is not that of the next conversation', async () => {
+    const { fetch, sent } = createEndpoint([...says('Hello'), finishes()])
+    const asked = createGate()
+    let hold: Promise<void> | undefined = asked.opened
+    const client = createFlowClient({
+      registry: createShop().registry,
+      agent: agUiAgent({
+        url,
+        fetch,
+        headers: async () => {
+          await hold
+          return {}
+        },
+      }),
+    })
+    const old = client.prompt('hi')
+    await Promise.resolve()
+    await client.clear()
+    hold = undefined
+    await client.prompt('good morning')
+    asked.open()
+    await old
+    await client.prompt('and a good one')
+    expect(sent.map(({ body }) => body.messages.length)).toEqual([1, 3])
+    expect(sent[1]!.body.threadId).toBe(sent[0]!.body.threadId)
   })
 })
 

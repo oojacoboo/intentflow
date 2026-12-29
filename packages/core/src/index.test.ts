@@ -30,7 +30,9 @@ test('loads outside a browser and exports the public API', () => {
     'restoreMachine',
     'startMachine',
     'stateMeta',
+    'takesPayload',
     'toIssues',
+    'toPayloadSchema',
     'toToolInputSchema',
     'toolName',
   ])

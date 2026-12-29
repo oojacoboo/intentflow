@@ -122,6 +122,8 @@ export const placeOrderFlow = defineFlow({
 - `meta.displayMode` is `inline`, `modal`, `sheet` or `fullscreen`.
 - `meta.collapseOn` is `same-flow`, `any-flow` or `never`: which newer Flow makes this one collapse in a
   conversation. It is `same-flow` when left out.
+- `about.record` must be a prop of `schema`, and `about.id` and `about.event` must be functions. See
+  [Records of Your API](#records-of-your-api).
 
 Custom machine actions are not executed; change the context with `assign`.
 
@@ -278,7 +280,9 @@ export async function orderMocha(client: ReturnType<typeof createShopClient>) {
 | `invoke(intentId, entities, options)` | Opens a Flow, as a button does. `replaces` in the options names the open one that it takes the place of |
 | `send(instanceId, event)` | Gives an event of the user to a Flow. It is `true` when the Flow took it and its handler did not fail |
 | `dismiss(instanceId, reason)` | Closes a Flow |
+| `refresh({ record, id })` | Asks your API again for a [record](#records-of-your-api), for every Flow about it |
 | `getRecords()` | The Flows as plain JSON, for whoever keeps them or passes them on |
+| `clear()` | [Starts a new conversation](#a-new-conversation): every message and every Flow is gone, also from the `storage` |
 
 No method rejects. What went wrong is in `errors`, by `instanceId`, or under `''` when it belongs to no Flow. The
 user reads the message; the cause goes to `onError`, which is `console.error` when you give none.
@@ -354,11 +358,107 @@ export function ownAgent(callModel: CallModel): FlowAgent {
 Keep the key of a model on a server. `agUiAgent` of `@intentflow/react` asks an agent there, and
 [`@intentflow/server`](https://github.com/oojacoboo/intentflow/tree/main/packages/server) answers it.
 
+### Records of Your API
+
+Several Flows can show the same thing: the receipt of an order, its status, and the question whether to cancel it. When
+one of them changes the order, the others would go on showing it as it was. `about` says which record of your API a Flow is
+about, and `readers` how to ask for it. The client then keeps all Flows about it up to date, finished ones too.
+
+```ts
+import { defineFlow } from '@intentflow/core'
+import { createFlowClient, createRegistry, defineIntent } from '@intentflow/core/runtime'
+import { assign, setup } from 'xstate'
+import * as z from 'zod'
+
+const order = z.object({ id: z.string(), status: z.enum(['preparing', 'ready', 'cancelled']) })
+
+const trackFlow = defineFlow({
+  intentId: 'order.track',
+  meta: { title: 'Track Order', description: 'See how far an order is' },
+  entities: z.object({ order }),
+  schema: z.object({ order }),
+  internalEvents: { STATUS_CHANGED: z.object({ status: order.shape.status }) },
+  machine: setup({
+    types: {} as {
+      input: { order: z.infer<typeof order> }
+      context: { status: string }
+      events: { type: 'STATUS_CHANGED'; status: string }
+    },
+  }).createMachine({
+    context: ({ input }) => ({ status: input.order.status }),
+    initial: 'following',
+    states: {
+      following: {
+        always: { target: 'over', guard: ({ context }) => context.status === 'cancelled' },
+        on: { STATUS_CHANGED: { actions: assign({ status: ({ event }) => event.status }) } },
+      },
+      over: { type: 'final' },
+    },
+  }),
+  about: {
+    record: 'order',
+    id: ({ props }) => props.order.id,
+    event: ({ props }) => ({ type: 'STATUS_CHANGED', status: props.order.status }),
+  },
+})
+
+const client = createFlowClient({
+  registry: createRegistry({
+    name: 'coffee-shop',
+    version: '1.0.0',
+    flows: [{ flow: trackFlow, intent: defineIntent({ flow: trackFlow, examples: ['My order'] }) }],
+    readers: {
+      async order(id, { signal }) {
+        const response = await fetch(`/api/orders/${encodeURIComponent(id)}`, { signal })
+        if (response.status === 404) return undefined
+        if (!response.ok) throw new Error(`The order could not be read: ${response.status}`)
+        return response.json()
+      },
+    },
+  }),
+})
+
+// News from outside, such as a push message
+await client.refresh({ record: 'order', id: '1001' })
+```
+
+- **`record`** is the name of the prop that holds the record, in every Flow about it, and of its reader. `createRegistry`
+  throws when there is no such reader.
+- **`id`** gets `props` and `context`. While it answers `undefined`, the Flow is about nothing, such as an order that is not
+  placed yet. The snapshot of a Flow that has one says so in `about`, and a feed can
+  [collapse](https://github.com/oojacoboo/intentflow/tree/main/packages/react#collapsing-older-flows) an older Flow for a
+  newer one about the same record.
+- **`event`** is for a machine that holds a part of the record, as this one does. An open Flow hears it each time the record
+  was read, when its state takes that event, so an event that says the same twice must do no harm. Answer `undefined` when
+  there is nothing to hear. An error that the Flow shows goes when the event moves the machine to another state. A finished
+  Flow gets the new prop and no event.
+- **A reader** gets the id as it came, and in an MCP server that is from the view. So encode it, and let your API decide
+  whether this user may see the record. The MCP server hands the view all that the reader answers, also what no `schema` has a
+  place for: return nothing that the user must not see.
+
+The client asks once for each record, however many Flows are about it:
+
+- after a handler that is not `readOnly`, however it ended;
+- after a hydrator or a `readOnly` handler, when the Flows about the record do not hold the same;
+- after a reload, and when you call `refresh`.
+
+`send` and `invoke` do not wait for it, and `status` stays `idle`. When the answer is the same, nothing changes. When it cannot
+be read, the Flows stay as they are, the user reads no error, and `onError` hears of it with the operation `read`. The same goes
+for an answer that does not fit the `schema`. A reader that answers `undefined` says that there is no such record, and changes
+nothing.
+
+A change during a request ends that request through its `signal`, because its answer may be too old, and the record is asked for
+once more. News that comes faster than your API answers therefore shows only when it pauses: gather it before you call
+`refresh`.
+
+The client watches no clock and no connection. A Flow without `about` is never asked about.
+
 ### After a Reload
 
 With a `storage`, the conversation, its Flows and an open question are there again when the page or the app is
-loaded anew. It is one text under `storageKey`. Put the user's id in that key where several people share a device, and
-remove the text when they sign out: it holds what their Flows show. A Flow that was kept with another `version` than its
+loaded anew. It is one text under `storageKey`, and it holds what the Flows of the user show. Put the user's id in that key
+where several people share a device, and call [`clear`](#a-new-conversation) when they sign out. What a Flow is
+[about](#records-of-your-api) is asked for again, so a receipt from yesterday shows the order as it is now. A Flow that was kept with another `version` than its
 definition has now is left out, and `onError` hears of it, so change the `version` when you change the shape of the props.
 
 A handler that was at work when the page closed is not run again by itself. Its Flow stands as it did before
@@ -366,10 +466,38 @@ the event, with an error that says so. The same goes for one that had failed wit
 connection, which is how Firefox and Safari end the requests of a page they leave. When the user presses again, the handler gets the same `idempotencyKey`, so an
 API that knows the key does the work once. Pass the key on.
 
+### A New Conversation
+
+`clear()` leaves the conversation for a new one, for a button such as "New Chat" and for a user who signs out. The state is
+empty when the call returns, and the subscribers hear of it once. The promise resolves when the old text under `storageKey` is
+gone, and does not wait for what is written after it.
+
+```ts continue [shop-client.ts]
+export async function signOut(client: ReturnType<typeof createShopClient>) {
+  await client.clear()
+  await fetch('/session', { method: 'DELETE' })
+}
+```
+
+- **Nothing of the old conversation comes back.** An answer of your API or of the model that comes later changes nothing in the
+  state and writes nothing.
+- **What is being answered is stopped**, and a message that waits for its turn is not asked. The `signal` of a hydrator, of a
+  reader and of the agent ends. Flows of the `records` in the options do not come back either.
+- **A handler that is at work goes on to its end**, because your API may have done half of what it was asked. An order that is
+  being placed is placed, and the user hears nothing of it here. An event that waited for that handler is not sent. When the
+  handler breaks, `onError` gets the cause. When a Flow of the new conversation is [about](#records-of-your-api) the same record,
+  the record is asked for again.
+- **Nothing is undone.** What your API has done stays, and a hydrator finds it again.
+- The next message goes to the agent or the matcher without anything that was said or opened before. An agent of your own that
+  keeps something of a conversation sees by the number `conversation` in its turn that another one has started.
+- A `storage` that cannot remove the text is told to `onError` with the operation `save`, and the next change tries it again.
+
+The same client goes on, with its `session` and its `storageKey`. For another user, make another one.
+
 ### Without a Client
 
 `createFlowEngine` is what the client is built on. It opens Flows and runs their events in memory too, but it has no
-conversation, and it throws. The MCP server uses it. An app does not need it.
+conversation, asks for no record again, and it throws. The MCP server uses it. An app does not need it.
 
 ## Flows in an A2UI Host
 

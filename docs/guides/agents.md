@@ -468,7 +468,7 @@ for them does. The rule holds for an agent of your own as well.
 | Option of `createFlowClient`, in the page | Meaning |
 |---|---|
 | `consequentialEvents` | `'shown'` by default, see above |
-| `includeFlowData` | Whether the model sees the props, context and output of the Flows. `true` by default |
+| `includeFlowData` | Whether the model sees the props, context and output of the Flows. `true` by default. The props have the [record](../concepts/state-and-events.md#flows-about-the-same-record) that a Flow is about as the client last read it, also when the Flow is finished |
 | `agentTimeoutMs` | How long the whole answer to one message may take. 5 minutes by default |
 | `maximumToolCalls` | How many tools may be called for one message, yours and those for the Flows together. 50 by default |
 | `maximumPromptLength` | How many characters a message may have. 4000 by default |
@@ -585,8 +585,14 @@ page. The example has a bridge for Claude Code all the same, for the developer's
 [README](../../examples/coffee-shop/README.md#claude-code). The program gets the tools of the page through a small MCP
 server at the endpoint, and its first call of one ends the run, because only the page can carry it out.
 
-So the program starts anew each time it has called a tool of the page. A message that opens a Flow starts it twice: once to choose, and
-once more to say something about what opened. Each start takes a moment, and each reads the conversation again. It was
-tested with a stand-in for the program, never with a real sign-in.
+Each start takes a moment and reads the conversation again, so the bridge starts the program as rarely as it can. When the
+result of a call shows the user a Flow, because the call opened it or sent it an event that it took, the answer ends there
+and the Flow is the answer. A message that opens a Flow therefore starts the program once. After any other result, such as a
+call that was refused or has failed, or a Flow that was closed, the program starts anew and says what happened.
+
+That has a price. There is no closing sentence under the Flow, and a message that asks for two things gets the first one
+only, so the user has to ask again for the second. That holds for two changes of an open Flow too. The program is told so in
+its instructions, and is to say before the call what is left; no real model has shown yet whether it does. A model behind
+`aiSdkAgent` reads every result and has neither limit. The bridge was tested with a stand-in for the program, never with a real sign-in.
 
 An agent that somebody uses outside your page has no such problem. It connects to [your MCP server](mcp-integration.md).

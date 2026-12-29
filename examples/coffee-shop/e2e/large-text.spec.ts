@@ -49,7 +49,9 @@ for (const width of [320, 390, 1280]) {
       const order = (await (await route.fetch()).json()) as object
       await route.fulfill({ json: { ...order, status } })
     })
-    const tracking = await shop.track(await shop.order())
+    const order = await shop.order()
+    await shop.makeLatest(order)
+    const tracking = await shop.track(order)
     const names = { preparing: 'Preparing', ready: 'Ready', picked_up: 'Picked Up' } as const
     await check('tracker-received')
     for (const [next, name] of Object.entries(names)) {
@@ -63,8 +65,17 @@ for (const width of [320, 390, 1280]) {
     }
     status = 'cancelled'
     await shop.say('Where is my order?')
+    // The card from before says it too, when a read of its own is answered first
+    await expect
+      .poll(async () => (await shop.feed()).slice(-2))
+      .toEqual(['Where is my order?', '[Track Order]'])
     await expect(shop.flow('Track Order').getByRole('heading', { name: 'Cancelled' })).toBeVisible()
     await check('tracker-cancelled')
+    await shop.strip(/Was Cancelled/).click()
+    await shop.flow('Place Order').scrollIntoViewIfNeeded()
+    await check('order-cancelled')
+    // The page may still be reading the order, and what `route.fetch` got is gone once the test ends
+    await page.unrouteAll({ behavior: 'wait' })
   })
 }
 
@@ -114,6 +125,11 @@ for (const width of [320, 390, 1280]) {
     await shop.say('a chai with cinnamon')
     await expect(shop.conversation.getByRole('list', { name: 'Choices' })).toBeVisible()
     await check('8-question')
+    // However many lines the masthead takes
+    await expect(shop.newChat).toBeInViewport({ ratio: 1 })
+    await shop.newChat.click()
+    await shop.expectStartPage()
+    await check('6-new-chat')
   })
 }
 

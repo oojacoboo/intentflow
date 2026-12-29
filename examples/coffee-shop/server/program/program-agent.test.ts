@@ -6,7 +6,12 @@ import { fileURLToPath } from 'node:url'
 import { serve, type ServerType } from '@hono/node-server'
 import { toToolInputSchema, type JsonObjectSchema } from '@intentflow/core'
 import type { FlowDescription } from '@intentflow/core/runtime'
-import { agentInstructions, type StepMessage } from '@intentflow/server'
+import {
+  agentInstructions,
+  type ModelAgent,
+  type ModelStep,
+  type StepMessage,
+} from '@intentflow/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { placeOrderFlow } from '../../flows/order/place/definition.ts'
 import { installedVersionFile } from '../../setup/program-setup.ts'
@@ -53,12 +58,16 @@ async function openShop(
 ) {
   const runs = createProgramRuns()
   let toolsUrl = ''
+  let agent: ModelAgent | undefined
   const shop = openCoffeeShop({
     customerId,
     runs,
     // The address is known once the server listens
     model: (connect) => ({
-      run: (step) => programAgent({ connect, runs, toolsUrl, places, ...options }).run(step),
+      run: (step) => {
+        agent ??= programAgent({ connect, runs, toolsUrl, places, ...options })
+        return agent.run(step)
+      },
     }),
   })
   // The program is a process of its own, so its tools need a socket
@@ -91,8 +100,10 @@ interface Start {
   tools: { name: string; description: string; inputSchema: JsonObjectSchema }[]
 }
 
+const recordFile = 'record.jsonl'
+
 const readRecord = async () =>
-  (await readFile(join(places.home, 'record.jsonl'), 'utf8'))
+  (await readFile(join(places.home, recordFile), 'utf8'))
     .trim()
     .split('\n')
     .map((line) => JSON.parse(line) as Start | { hasGoneOn: true })
@@ -122,89 +133,337 @@ const isAlive = (pid: number) => {
   }
 }
 
-describe('a call of a tool of the page', () => {
-  test('ends the run, and the next start has it in its steps', async () => {
-    const { client, flow, shop, results, answerTo, send } = await openShop()
-    const said = await answerTo('order and place a large latte')
-    const order = flow('order.place')
-    expect(order).toMatchObject({ state: 'reviewing', context: { lines: [{ size: 'large' }] } })
+/** A message that makes the stub call these tools, one after the other, and then say that it has read the results */
+const calling = (...calls: { tool: string; input?: object }[]) => `do ${JSON.stringify(calls)}`
 
-    // One start that opens the Flow, one that tries to place it, and one that reads why it cannot
+/** The input of a tool of the page that the model is sure of */
+const sure = (input: object = {}) => ({ unmatched: [], ...input, confidence: 1 })
+
+const largeLatte = { lines: [{ item: 'latte', size: 'large' }] }
+const unsureOrder = {
+  tool: 'order_place',
+  input: { unmatched: [], ...largeLatte, confidence: 0.2 },
+}
+const wrongOrder = { tool: 'order_place', input: sure({ lines: [{ item: 'pizza' }] }) }
+
+describe('a call of a tool of the page', () => {
+  test('ends the run, and the next start has what came of it in its steps', async () => {
+    const { client, results, answerTo } = await openShop()
+    const message = calling({ tool: 'find_usual_order' }, unsureOrder, wrongOrder)
+    expect(await answerTo(message)).toBe('I have read the results.')
+
     const [first, second, third, ...more] = await readInputs()
     expect(more).toEqual([])
-    expect(first).toEqual({
-      earlier: [],
-      screens: [],
-      message: 'order and place a large latte',
-      steps: [],
-    })
-    const opened = {
-      tool: 'order_place',
-      input: { unmatched: [], lines: [{ item: 'latte', size: 'large' }], confidence: 1 },
-      result: results()[0],
-    }
-    expect(second).toMatchObject({
-      message: 'order and place a large latte',
-      steps: [{ said: 'One moment.' }, opened],
-    })
-    expect(third!.steps).toMatchObject([
-      { said: 'One moment.' },
-      opened,
-      { tool: 'send_event', result: { error: { code: 'PERMISSION_DENIED' } } },
-    ])
-    expect(results()[0]).toMatchObject({ flow: { instanceId: order.instanceId } })
+    expect(first).toEqual({ earlier: [], screens: [], message, steps: [] })
+    const [usual, unsure, wrong] = results()
+    const steps = [
+      { tool: 'find_usual_order', input: {}, result: usual },
+      { ...unsureOrder, result: unsure },
+      { ...wrongOrder, result: wrong },
+    ]
+    expect(second).toMatchObject({ message, steps: steps.slice(0, 2) })
+    expect(third).toMatchObject({ message, steps })
     expect(client.getState().toolCalls).toMatchObject([
-      { name: 'order_place', status: 'done' },
-      { name: 'send_event', status: 'failed' },
+      { status: 'done' },
+      { status: 'failed', result: { error: { code: 'NEEDS_CLARIFICATION' } } },
+      { status: 'failed', result: { error: { code: 'INVALID_ENTITIES' } } },
     ])
-    expect(said).toContain('Press Place Order on the screen')
-    expect(shop.findOrder('alex')).toBeUndefined()
-
-    // None of them has gone on after its call, and none is left
-    expect(await readRecord()).toHaveLength(3)
     for (const { pid } of await readStarts()) expect(isAlive(pid)).toBe(false)
+  })
+
+  test('starts the program once for a message that opens a Flow', async () => {
+    const { flow, answerTo } = await openShop()
+    expect(await answerTo('be stubborn')).toBe('')
+    expect(flow('menu.browse').state).toBe('browsing')
+    // It ignored that it was told to stop
+    const [start, ...more] = await readStarts()
+    expect(more).toEqual([])
+    expect(isAlive(start!.pid)).toBe(false)
+  }, 15_000)
+
+  test('that opens a Flow is the end of a message that asks for more', async () => {
+    const { client, flow, shop, said, answerTo, send } = await openShop()
+    await answerTo('order and place a large latte')
+    const order = flow('order.place')
+    expect(order).toMatchObject({ state: 'reviewing', context: { lines: [{ size: 'large' }] } })
+    expect(client.getState().toolCalls).toMatchObject([{ name: 'order_place', status: 'done' }])
+    expect(shop.findOrder('alex')).toBeUndefined()
+    // What it said before the call, and nothing after it
+    expect(said()).toEqual(['One moment.'])
+    expect(client.getState().messages.map(({ role }) => role)).toEqual([
+      'user',
+      'assistant',
+      'flow',
+    ])
+    // One start, which has not gone on after its call
+    expect(await readRecord()).toHaveLength(1)
 
     // The button on the page
     await send(order.instanceId, 'CONFIRM')
     expect(shop.findOrder('alex')).toMatchObject({ total: 525 })
   })
 
-  test('starts the program twice for a message that opens one Flow', async () => {
-    const { flow, answerTo, results } = await openShop()
-    expect(await answerTo('be stubborn')).toBe('Here is the menu.')
-    expect(flow('menu.browse').state).toBe('browsing')
-    const inputs = await readInputs()
-    expect(inputs).toHaveLength(2)
-    expect(inputs.map(({ steps }) => steps)).toEqual([
-      [],
-      [
-        {
-          tool: 'menu_browse',
-          input: { unmatched: [], confidence: 1 },
-          result: results()[0],
-        },
-      ],
-    ])
-    // The first one ignored that it was told to stop
-    const [first] = await readStarts()
-    expect(isAlive(first!.pid)).toBe(false)
-  }, 15_000)
-
-  test('drops another call that was made with it, and keeps the results of its own tool', async () => {
-    const { client, answerTo, results } = await openShop()
-    expect(await answerTo('my usual and the menu')).toBe('Both are open.')
-    expect(client.getState().toolCalls.map(({ name }) => name)).toEqual([
-      'find_usual_order',
-      'order_place',
+  test('that opens a Flow drops another call that was made with it', async () => {
+    const { client, answerTo } = await openShop()
+    expect(await answerTo('my usual and the menu')).toBe('')
+    expect(client.getState().toolCalls).toMatchObject([
+      { name: 'find_usual_order', status: 'done' },
+      { name: 'order_place', status: 'done' },
     ])
     expect(client.getState().flows).toMatchObject([{ intentId: 'order.place' }])
-    const [, second, ...more] = await readInputs()
-    expect(more).toEqual([])
-    expect(second!.steps).toMatchObject([
-      { tool: 'find_usual_order', result: results()[0] },
-      { tool: 'order_place' },
-    ])
+    expect(await readRecord()).toHaveLength(1)
   })
+})
+
+type OpenShop = Awaited<ReturnType<typeof openShop>>
+type Call = Parameters<typeof calling>[0]
+
+/** Opens an order as the customer does, and returns a call that sends an event to it */
+async function eventOfOrder({ open }: OpenShop, event: string, payload?: object): Promise<Call> {
+  const { instanceId } = await open('order.place', largeLatte)
+  return { tool: 'send_event', input: sure({ instanceId, event, ...(payload && { payload }) }) }
+}
+
+describe('the Flow is the answer, and the program is not started again, after', () => {
+  test.each<[string, (shop: OpenShop) => Call | Promise<Call>, object]>([
+    [
+      'a call that opened a Flow',
+      () => ({ tool: 'order_place', input: sure(largeLatte) }),
+      { flow: { status: 'open', state: 'reviewing' } },
+    ],
+    [
+      'a call that opened a Flow beside a finished one',
+      async ({ open, send }) => {
+        const { instanceId } = await open('order.place', largeLatte)
+        await send(instanceId, 'CONFIRM')
+        return { tool: 'order_place', input: sure({ ...largeLatte, replaces: instanceId }) }
+      },
+      { flow: { status: 'open' }, notice: expect.stringContaining('opened beside it') as unknown },
+    ],
+    [
+      'an event that the Flow took',
+      (shop) => eventOfOrder(shop, 'CHANGE_SIZE', { size: 'small' }),
+      { flow: { status: 'open', data: { context: { lines: [{ size: 'small' }] } } } },
+    ],
+    [
+      'an event that finished the Flow',
+      (shop) => eventOfOrder(shop, 'CONFIRM'),
+      { flow: { status: 'finished', state: 'confirmed' } },
+    ],
+    [
+      'an event that opened another Flow over it',
+      (shop) => eventOfOrder(shop, 'ADD_ITEM'),
+      { flow: { status: 'waiting' }, otherFlows: [{ tool: 'menu_browse', status: 'open' }] },
+    ],
+  ])('%s', async (_, prepare, result) => {
+    const shop = await openShop()
+    const call = await prepare(shop)
+    expect(await shop.answerTo(calling(call))).toBe('')
+    expect(shop.results()).toMatchObject([result])
+    expect(await readStarts()).toHaveLength(1)
+    // The answer is over in the page, without a fault and without an empty message
+    const { messages, errors, status, isAnswering } = shop.client.getState()
+    expect(messages.filter(({ role }) => role !== 'flow')).toMatchObject([{ role: 'user' }])
+    expect(messages.at(-1)).toMatchObject({ role: 'flow' })
+    expect({ errors, status, isAnswering }).toEqual({
+      errors: {},
+      status: 'idle',
+      isAnswering: false,
+    })
+    expect(shop.reported).toEqual([])
+    expect(console.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('the program is started again, to say what happened, after', () => {
+  test.each<[string, (shop: OpenShop) => Call | Promise<Call>, object]>([
+    [
+      'a call that it was not sure enough of',
+      () => unsureOrder,
+      { error: { code: 'NEEDS_CLARIFICATION' } },
+    ],
+    [
+      'a call that leaves something out',
+      () => ({ tool: 'order_place', input: { ...sure(largeLatte), unmatched: ['cinnamon'] } }),
+      { error: { code: 'NEEDS_CLARIFICATION' } },
+    ],
+    ['a call with wrong values', () => wrongOrder, { error: { code: 'INVALID_ENTITIES' } }],
+    [
+      'a Flow that could not open',
+      () => ({ tool: 'order_track', input: sure() }),
+      { error: { code: 'HYDRATION_FAILED' } },
+    ],
+    [
+      'an event that the Flow does not take',
+      (shop) => eventOfOrder(shop, 'RETRY'),
+      { flow: { status: 'open' }, error: { code: 'INVALID_TRANSITION' } },
+    ],
+    [
+      'an event that the customer has to confirm first',
+      async (shop) => {
+        const call = await eventOfOrder(shop, 'CONFIRM')
+        // The order changes after the message was sent
+        shop.network.current = async (request, send) => {
+          if (request.url === `${shopUrl}/agent`) {
+            shop.network.current = (_request, sendNext) => sendNext()
+            await shop.send(shop.flow().instanceId, { type: 'CHANGE_SIZE', size: 'small' })
+          }
+          return send()
+        }
+        return call
+      },
+      { flow: { status: 'open' }, error: { code: 'PERMISSION_DENIED' } },
+    ],
+    [
+      'an event that failed',
+      async (shop) => {
+        const call = await eventOfOrder(shop, 'CONFIRM')
+        shop.network.current = async (request, send) => {
+          if (request.url.includes('/api/orders')) throw new TypeError('The connection is lost')
+          return send()
+        }
+        return call
+      },
+      { flow: { status: 'open', state: 'reviewing' }, error: {} },
+    ],
+    [
+      'a Flow that was closed',
+      async ({ open }) => {
+        const { instanceId } = await open('order.place', largeLatte)
+        return { tool: 'dismiss_flow', input: { instanceId } }
+      },
+      { flow: { status: 'closed' } },
+    ],
+  ])('%s', async (_, prepare, result) => {
+    const shop = await openShop()
+    const call = await prepare(shop)
+    expect(await shop.answerTo(calling(call))).toContain('I have read the results.')
+    expect(shop.results()).toMatchObject([result])
+    const inputs = await readInputs()
+    expect(inputs.map(({ steps }) => steps)).toEqual([[], [{ ...call, result: shop.results()[0] }]])
+  })
+})
+
+const openFlow = { instanceId: 'flow_1', title: 'Menu', tool: 'menu_browse', status: 'open' }
+const opened = JSON.stringify({ flow: { ...openFlow, state: 'browsing' } })
+const refused = JSON.stringify({ error: { code: 'NEEDS_CLARIFICATION', message: 'Ask.' } })
+
+/** Asks the endpoint as a page does that brings the results of these calls, and returns the events of the answer */
+async function bringResults(
+  { fetch: ask }: OpenShop,
+  ...results: { content: string; tool?: string }[]
+) {
+  const response = await ask(`${shopUrl}/agent`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      threadId: 'thread',
+      runId: 'run',
+      state: {},
+      forwardedProps: {},
+      context: [],
+      tools: [
+        { name: 'menu_browse', description: 'Shows the menu', parameters: { type: 'object' } },
+      ],
+      messages: [
+        { id: 'said', role: 'user', content: 'hello' },
+        ...results.flatMap(({ content, tool = 'menu_browse' }, position) => [
+          {
+            id: `message-${position}`,
+            role: 'assistant',
+            content: '',
+            toolCalls: [
+              {
+                id: `call-${position}`,
+                type: 'function',
+                function: { name: tool, arguments: '{}' },
+              },
+            ],
+          },
+          { id: `result-${position}`, role: 'tool', toolCallId: `call-${position}`, content },
+        ]),
+      ],
+    }),
+  })
+  expect(response.status).toBe(200)
+  const events = (await response.text())
+    .split('\n')
+    .filter((line) => line.startsWith('data:'))
+    .map((line) => JSON.parse(line.slice('data:'.length)) as Record<string, unknown>)
+  return {
+    types: events.map(({ type }) => type),
+    text: events.map(({ delta = '' }) => delta).join(''),
+    error: events.find(({ type }) => type === 'RUN_ERROR')?.['code'],
+  }
+}
+
+const nothingWritten = ['RUN_STARTED', 'RUN_FINISHED']
+
+describe('of the results that a request brings', () => {
+  test.each([
+    ['that is no JSON', 'Something went wrong'],
+    ['that is empty', ''],
+    ['that is null', 'null'],
+    ['without anything in it', '{}'],
+    ['with a Flow that is none', '{"flow":"menu_browse"}'],
+    ['with a Flow without a status', '{"flow":{"instanceId":"flow_1"}}'],
+    ['with a status that nobody knows', '{"flow":{"status":"lost"}}'],
+    ['with only the other Flows', `{"otherFlows":[${JSON.stringify(openFlow)}]}`],
+    ['of a question to the customer', '{"endsTurn":true}'],
+  ])('one %s starts the program', async (_, content) => {
+    const { text } = await bringResults(await openShop(), { content })
+    expect(text).toBe('Hello.')
+    expect(await readStarts()).toHaveLength(1)
+  })
+
+  test("one of the shop's own tool starts the program, whatever it holds", async () => {
+    const shop = await openShop()
+    const { text } = await bringResults(shop, { content: opened, tool: 'find_usual_order' })
+    expect(text).toBe('Hello.')
+  })
+
+  test('only the last one counts', async () => {
+    const shop = await openShop()
+    const later = await bringResults(shop, { content: opened }, { content: refused })
+    expect(later.text).toBe('Hello.')
+    expect(await readStarts()).toHaveLength(1)
+    const earlier = await bringResults(shop, { content: refused }, { content: opened })
+    expect(earlier.types).toEqual(nothingWritten)
+    expect(await readStarts()).toHaveLength(1)
+  })
+})
+
+describe('an answer that ends with its Flow', () => {
+  test('does not ask whether the program is installed', async () => {
+    await rm(places.programs, { recursive: true })
+    const shop = await openShop()
+    expect(await bringResults(shop, { content: opened })).toMatchObject({ types: nothingWritten })
+    expect(await bringResults(shop, { content: refused })).toMatchObject({
+      error: 'SERVICE_UNAVAILABLE',
+    })
+  })
+
+  test('makes no folder', async () => {
+    const shop = await openShop()
+    // Whoever makes one fails
+    vi.stubEnv('TMPDIR', join(folder, 'nowhere'))
+    expect(await bringResults(shop, { content: opened })).toMatchObject({ types: nothingWritten })
+    expect(await bringResults(shop, { content: refused })).toMatchObject({
+      error: 'INTERNAL_ERROR',
+    })
+    expect(await readdir(places.home)).not.toContain(recordFile)
+  })
+
+  test('is given while as many programs run as may', async () => {
+    const shop = await openShop({ maximumPrograms: 1 })
+    const answer = shop.client.prompt('hang')
+    await vi.waitFor(readStarts, { timeout: 5000 })
+    expect(await bringResults(shop, { content: opened })).toMatchObject({ types: nothingWritten })
+    expect(await bringResults(shop, { content: refused })).toMatchObject({ error: 'RATE_LIMITED' })
+    void shop.client.stop()
+    await answer
+    expect(await readStarts()).toHaveLength(1)
+  }, 15_000)
 })
 
 test('its own tool answers for the customer who wrote, and the program goes on', async () => {
@@ -274,6 +533,28 @@ test('it knows what is on the screen, and what was said before', async () => {
   expect(screens).toMatchObject([{ tool: 'order_place', state: 'reviewing' }])
 })
 
+test('it is given nothing of a conversation that the customer has left for a new one', async () => {
+  const { client, answerTo } = await openShop()
+  await answerTo('order and place a large latte')
+  const hanging = client.prompt('hang on a moment')
+  await vi.waitFor(async () => expect(await readStarts()).toHaveLength(2), { timeout: 5000 })
+  await client.clear()
+  await hanging
+  expect(await answerTo('hello')).toBe('Hello.')
+  const starts = await readStarts()
+  expect(starts).toHaveLength(3)
+  expect((await readInputs()).at(-1)).toEqual({
+    earlier: [],
+    screens: [],
+    message: 'hello',
+    steps: [],
+  })
+  // Each start has a folder and a token of its own, and none goes on with a session of another
+  expect(new Set(starts.map(({ folder: own }) => own)).size).toBe(3)
+  expect(new Set(starts.map(({ headers }) => JSON.stringify(headers))).size).toBe(3)
+  expect(JSON.stringify(starts.at(-1)!.parameters)).not.toMatch(/resume|continue|session-id/)
+})
+
 test('it gets the message as data, an empty folder and no key of the developer', async () => {
   const { answerTo } = await openShop({ model: 'claude-haiku-5-5' })
   const text = 'hi"; $(touch /tmp/pwned) `id` @/etc/passwd --tools default \n/login'
@@ -299,7 +580,7 @@ test('it gets the message as data, an empty folder and no key of the developer',
 
 test('every start is confined to the tools of the page and of the shop', async () => {
   const { answerTo } = await openShop({ model: 'claude-haiku-5-5' })
-  await answerTo('be stubborn')
+  await answerTo(calling(unsureOrder))
   const starts = await readStarts()
   expect(starts).toHaveLength(2)
   for (const { parameters } of starts) {
@@ -328,7 +609,7 @@ test('every start is confined to the tools of the page and of the shop', async (
     ])
     expect(parameters).toContain('--print')
   }
-}, 15_000)
+})
 
 test('its instructions have the rules of the library and of the shop, and what its input means', () => {
   expect(programInstructions).toContain(agentInstructions)
@@ -336,6 +617,13 @@ test('its instructions have the rules of the library and of the shop, and what i
   expect(programInstructions).toContain(
     '"steps" holds what you have already done for this message, with the results. Go on from there, and do not do it again.',
   )
+  // Nothing else tells it that a second call does not come, and that what it has not said by then stays unsaid
+  expect(programInstructions).toContain(
+    'Your answer ends with the first call that opens a screen or changes one',
+  )
+  expect(programInstructions).toContain('say before the call, in a few words, what they can')
+  // An answer that was only a Flow leaves no words behind
+  expect(programInstructions).toContain('A message there without an answer is over too')
 })
 
 test('a program with anything besides is not confined', () => {
@@ -350,7 +638,7 @@ test('a program with anything besides is not confined', () => {
 
 test('its token is worth nothing once it has answered', async () => {
   const { answerTo, toolsUrl } = await openShop()
-  await answerTo('order and place a large latte')
+  await answerTo(calling(unsureOrder, wrongOrder))
   const starts = await readStarts()
   const tokens = starts.map(({ headers }) => headers['Authorization']!)
   // Each start has one of its own
@@ -430,7 +718,8 @@ test('two run at once, and a third is asked to wait', async () => {
     toolsUrl: '',
     places: missing,
   })
-  const outcomes = await Promise.allSettled([1, 2, 3].map(() => agent.run({} as never)))
+  const step = { messages: [{ role: 'user', content: 'hello' }], tools: [] } as unknown as ModelStep
+  const outcomes = await Promise.allSettled([1, 2, 3].map(() => agent.run(step)))
   expect(outcomes).toMatchObject([
     { reason: { code: 'SERVICE_UNAVAILABLE' } },
     { reason: { code: 'SERVICE_UNAVAILABLE' } },
@@ -442,7 +731,7 @@ test('two run at once, and a third is asked to wait', async () => {
     },
   ])
   // Those have ended, so there is room again
-  await expect(agent.run({} as never)).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+  await expect(agent.run(step)).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
 })
 
 test('a failure without a reason is named by its kind', () => {

@@ -80,7 +80,13 @@ function Menu() {
 }
 
 function Track() {
-  return <p>Your order is {useFlowProps<typeof trackFlow>().progress}</p>
+  const dispatch = useFlowDispatch<typeof trackFlow>()
+  return (
+    <>
+      <p>Your order is {useFlowProps<typeof trackFlow>().progress}</p>
+      <button onClick={() => void dispatch('REFRESH')}>Refresh</button>
+    </>
+  )
 }
 
 export const flows: FlowDefinition[] = [orderFlow, menuFlow, trackFlow]
@@ -140,7 +146,8 @@ export async function startConversation(options: Partial<McpServerOptions> = {})
       host,
       element,
       result,
-      instanceId: snapshotOf(result).instanceId,
+      /** Of the Flow that the call opened, if it did */
+      instanceId: snapshotOf(result)?.instanceId ?? '',
       ui: within(element),
       press: async (name: string) => (await within(element).findByRole('button', { name })).click(),
       /** The host takes the view off the page, for example because it is out of sight */

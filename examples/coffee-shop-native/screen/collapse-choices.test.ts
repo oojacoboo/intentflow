@@ -51,3 +51,27 @@ test('goes on after a choice that could not be written', async () => {
   keep('first', true)
   await vi.waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('{"first":true}'))
 })
+
+test('has nothing after clear', async () => {
+  const { keep, clear } = await openChoices(clientWith('first'))
+  keep('first', true)
+  await vi.waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('{"first":true}'))
+  clear()
+  await vi.waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('{}'))
+})
+
+test('has nothing after clear when a choice was still being written', async () => {
+  const { keep, clear } = await openChoices(clientWith('first', 'second'))
+  const { setItem } = AsyncStorage
+  let finishFirst: (() => void) | undefined
+  vi.spyOn(AsyncStorage, 'setItem').mockImplementationOnce(async (...given) => {
+    await new Promise<void>((resolve) => (finishFirst = resolve))
+    return setItem(...given)
+  })
+  keep('first', true)
+  await vi.waitFor(() => expect(finishFirst).toBeDefined())
+  keep('second', true)
+  clear()
+  finishFirst!()
+  await vi.waitFor(async () => expect(await AsyncStorage.getItem(key)).toBe('{}'))
+})

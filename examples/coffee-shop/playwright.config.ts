@@ -15,10 +15,20 @@ const modelServer = 'http://127.0.0.1:4151'
 const modelMode = 'http://127.0.0.1:4150/'
 const modelSpec = 'model.spec.ts'
 
+// A third one, answered by the stub in server/program/claude-stub.ts
+const programServer = 'http://127.0.0.1:4161'
+const programMode = 'http://127.0.0.1:4160/'
+const programSpec = 'program.spec.ts'
+
 const isCI = Boolean(process.env['CI'])
 
 const viewFolder = '--outDir ../../dist/e2e-view'
-const viewEnv = { BUILD_FROM_SOURCE: 'yes', MCP_VIEW_FILE: 'dist/e2e-view/index.html' }
+const viewEnv = {
+  BUILD_FROM_SOURCE: 'yes',
+  MCP_VIEW_FILE: 'dist/e2e-view/index.html',
+  // So that no server of a test run makes the file .env.mcp
+  MCP_SECRET: 'a secret for the browser tests only',
+}
 
 const engines = {
   chromium: { desktop: devices['Desktop Chrome'], phone: devices['Pixel 7'] },
@@ -65,7 +75,7 @@ export default defineConfig({
   projects: [
     {
       name: 'agent-server',
-      testIgnore: [mcpSpec, modelSpec],
+      testIgnore: [mcpSpec, modelSpec, programSpec],
       use: { ...desktop, baseURL: serverMode },
     },
     {
@@ -90,6 +100,11 @@ export default defineConfig({
       testMatch: modelSpec,
       grep: /@mobile/,
       use: { ...phone, baseURL: modelMode },
+    },
+    {
+      name: 'program',
+      testMatch: programSpec,
+      use: { ...desktop, baseURL: programMode },
     },
     {
       // The Flows inside an MCP host, which is the page in mcp-host/
@@ -121,7 +136,19 @@ export default defineConfig({
       url: `${modelServer}/health`,
       reuseExistingServer: false,
     },
+    {
+      command: `pnpm run build:view ${viewFolder}-program && node --conditions=@intentflow/source e2e/program-server.ts`,
+      env: {
+        ...viewEnv,
+        MCP_VIEW_FILE: 'dist/e2e-view-program/index.html',
+        PORT: new URL(programServer).port,
+        MCP_PORT: '4162',
+      },
+      url: `${programServer}/health`,
+      reuseExistingServer: false,
+    },
     app(modelMode, 'model', modelServer),
+    app(programMode, 'program', programServer),
     app(serverMode, 'agent-server', agentServer),
     {
       command: 'pnpm run dev:web --bypass-lock',

@@ -294,7 +294,7 @@ make start
 <ul>
 <li>A live model, in a matcher or in the agent; the tests use prepared answers</li>
 <li>Claude Code with a subscription behind the example’s web page; the tests use a stand-in</li>
-<li>A real MCP host, such as Claude or ChatGPT</li>
+<li>A real MCP host, such as Claude or ChatGPT, past one card in the Claude desktop app and a few orders in Claude Code</li>
 <li>The endpoint and the MCP server on a runtime other than Node, such as Bun or Deno</li>
 <li>Safari on a Mac or a phone; the tests use its engine on Linux</li>
 <li>React Native on a device</li>

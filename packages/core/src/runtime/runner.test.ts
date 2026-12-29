@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import * as z from 'zod'
 import { createMachine } from 'xstate'
 import { defineFlow } from '../index.ts'
@@ -11,6 +11,7 @@ import {
   type HandleRequest,
 } from '../runtime.ts'
 import { refusalOf } from './testing/engine.ts'
+import { createOrders } from './testing/orders.ts'
 import { createShop, createShopRegistry, customer, shopRegistrations } from './testing/registry.ts'
 
 const { signal } = new AbortController()
@@ -273,4 +274,48 @@ test('says which events have a handler, and which Flows only read', () => {
     registry: { ...registry, getRegistration: () => ({ ...track, isReadOnly: true }) },
   })
   expect(reading.isReadOnly('order.track')).toBe(true)
+})
+
+describe('read', () => {
+  test('asks the reader that the Flow names, with the id and the signal', async () => {
+    const { registry, orders } = createOrders()
+    orders.set('1001', { id: '1001', status: 'ready' })
+    const readers = { order: vi.fn<(id: string) => unknown>((id) => orders.get(id)) }
+    const runner = createRunner({ registry: { ...registry, readers } })
+    const request = { intentId: 'order.track', id: '1001' }
+    expect(await runner.read?.(request, signal)).toEqual({ id: '1001', status: 'ready' })
+    expect(readers.order).toHaveBeenCalledExactlyOnceWith('1001', { signal })
+    expect(await runner.read?.({ ...request, id: '7' }, signal)).toBeUndefined()
+  })
+
+  test('answers nothing for a Flow about no record, and refuses one that it does not know', async () => {
+    const { runner } = shopRunner()
+    expect(await runner.read?.({ intentId: 'order.track', id: '7' }, signal)).toBeUndefined()
+    const refused = await refusalOf(runner.read!({ intentId: 'order.steal', id: '7' }, signal))
+    expect(refused.code).toBe('FLOW_NOT_FOUND')
+  })
+
+  test('reads nothing for a user without the permission', async () => {
+    const flow = defineFlow({
+      intentId: 'invoice.show',
+      meta: { title: 'Invoice', description: 'Shows an invoice' },
+      schema: z.object({ invoice: z.string().optional() }),
+      machine: createMachine({ initial: 'open', states: { open: {} } }),
+      permissions: { roles: ['manager'] },
+      about: { record: 'invoice', id: () => '7' },
+    })
+    const invoice = vi.fn<() => string>(() => 'secret')
+    const registry = createRegistry({
+      name: 'test',
+      version: '1',
+      flows: [{ flow, intent: defineIntent({ flow, examples: ['Show the invoice'] }) }],
+      readers: { invoice },
+    })
+    const request = { intentId: 'invoice.show', id: '7' }
+    const forCustomer = createRunner({ registry, session: customer })
+    expect((await refusalOf(forCustomer.read!(request, signal))).code).toBe('PERMISSION_DENIED')
+    expect(invoice).not.toHaveBeenCalled()
+    const forManager = createRunner({ registry, session: { userId: 'm', roles: ['manager'] } })
+    expect(await forManager.read!(request, signal)).toBe('secret')
+  })
 })

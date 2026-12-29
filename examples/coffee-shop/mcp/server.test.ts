@@ -1,6 +1,15 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { readFile } from 'node:fs/promises'
 import type { AddressInfo } from 'node:net'
 import { serve, type ServerType } from '@hono/node-server'
-import type { Client, ElicitRequest, ElicitResult } from '@modelcontextprotocol/client'
+import {
+  StreamableHTTPClientTransport,
+  type CallToolResult,
+  type Client,
+  type ElicitRequest,
+  type ElicitResult,
+} from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import {
   getToolUiResourceUri,
@@ -54,6 +63,28 @@ const confirm = (client: Client, input: object, rest: object = {}) =>
 
 const linesOf = (context: Record<string, unknown>) => context['lines'] as DraftLine[]
 
+/** Presses Place Order in the card of a result, whose page can call another process than the one that made it */
+async function pressPlaceOrder(
+  client: Client,
+  opened: CallToolResult,
+  lines = linesOf(snapshotOf(opened).context),
+  tryNumber = 0,
+) {
+  const { instanceId, intentId, props, context } = snapshotOf(opened)
+  const { structuredContent } = await call(client, 'flow_ui_run', {
+    viewToken: cardOf(opened).token,
+    type: 'handle',
+    intentId,
+    instanceId,
+    event: { type: 'CONFIRM' },
+    props,
+    context: { ...context, lines },
+    state: 'processing',
+    idempotencyKey: `${instanceId}:CONFIRM:${tryNumber}`,
+  })
+  return structuredContent
+}
+
 /** Sends a request by hand, with headers that the client would not send */
 const ask = (headers: Record<string, string>) =>
   openMcpServer().mcpApp.request('http://localhost:4102/mcp', {
@@ -94,12 +125,16 @@ describe('what a host lists', () => {
     ])
   })
 
-  // Claude Code cuts both at 4,096 characters, and before 2.1.296 at 2,048
+  // Claude Code cuts both at 4,096 characters, and before 2.1.296 at 2,048. The instructions fit in either
   test('texts that no host cuts short, with the menu near the start', async () => {
     const client = await openMcpServer().connect()
     const instructions = client.getInstructions() ?? ''
     expect(instructions).toMatch(/^The tools of coffee-shop open Flows: /)
-    expect(instructions.length).toBeLessThan(4096)
+    // The last word is the shop's own
+    expect(instructions).toMatch(
+      /\n\nFriendly Face is the example shop of IntentFlow\. .* Its orders are for pickup\.$/,
+    )
+    expect(instructions.length).toBeLessThan(2048)
 
     const { tools } = await client.listTools()
     const { description = '' } = tools.find(({ name }) => name === 'order_place')!
@@ -126,7 +161,9 @@ describe('opening a Flow', () => {
       state: 'browsing',
       context: { category: 'tea' },
     })
-    expect(textOf(opened)).toContain('Shows one item with its size, extras, quantity and price')
+    expect(textOf(opened)).toContain(
+      'The menu is open at Tea: Earl Grey (Black tea with bergamot);',
+    )
 
     const taken = await callSurely(client, 'flow_send_event', {
       tool: 'menu_browse',
@@ -140,7 +177,7 @@ describe('opening a Flow', () => {
     })
     expect(snapshotOf(taken)).toMatchObject({ status: 'done', state: 'selected' })
     expect(textOf(taken)).toContain(
-      'The user could go on with "Order This": `order_place` with `{"lines":[{"item":"cappuccino","quantity":2,"size":"large","extras":["oat-milk"]}]}`',
+      'Chosen from the menu, and not ordered: 2 × Cappuccino, large, with oat milk.',
     )
     expect(questions).toEqual([])
     expect(requests).toEqual([])
@@ -163,8 +200,8 @@ describe('opening a Flow', () => {
         ],
       },
     ])
-    expect(textOf(opened)).toContain(`instanceId: \`${instanceId}\``)
-    expect(textOf(opened)).toContain('"id": "extra-shot"')
+    expect(textOf(opened)).toContain(`instanceId \`${instanceId}\``)
+    expect(textOf(opened)).toContain('1 × Cappuccino, medium, with honey and extra shot.')
     // Opening it orders nothing
     expect(shop.findOrder('alex')).toBeUndefined()
   })
@@ -194,7 +231,7 @@ describe('opening a Flow', () => {
     expect(cardOf(first)).not.toHaveProperty('replaces')
     const { instanceId: replaces } = snapshotOf(first)
 
-    const input = { ...latte, paymentMethodId: 'gift-card', replaces }
+    const input = { ...latte, paymentMethod: 'gift card', replaces }
     const second = await callSurely(client, 'order_place', input)
     expect(snapshotOf(second).instanceId).not.toBe(replaces)
     expect(snapshotOf(second).context).toMatchObject({ paymentMethodId: 'gift-card' })
@@ -203,6 +240,193 @@ describe('opening a Flow', () => {
     const { instanceId } = snapshotOf(second)
     const placed = await confirm(client, latte, { replaces: instanceId })
     expect(cardOf(placed)).toMatchObject({ replaces: instanceId })
+  })
+})
+
+describe('what a model reads of the shop', () => {
+  const restOfMessage =
+    'Anything else they asked for in the same message is yours to do or answer as usual.'
+  const oneLine =
+    'Under the card, your whole text is one short line, twelve words at most, that tells the user what to do next there, or what came of it when nothing is left to do. It repeats nothing that is shown, asks nothing and offers nothing.'
+  const userTerms =
+    'Whatever you write to the user about it, write as to a customer: to them it is what they asked for, such as their order or their booking, and it stands above your text. They do not know it as a card, a Flow or a tool, so never use those words.'
+  const userTermsForNews =
+    'Whatever you write to the user about it, write as to a customer: to them it is what they asked for, such as their order or their booking, and it stands above your text. Never call it a card, a Flow or a tool.'
+  const theirsIsOnTheCard = `Your part of this is done, and theirs is on the card. ${restOfMessage} ${oneLine} ${userTerms}`
+  const notAsAsked = (words: string) =>
+    `One thing is not as the user asked, and they are to hear it from you. The application says to them: "${words}"\n\n${restOfMessage} About the card, your whole text is that one thing, in one sentence. The card has the rest. ${userTermsForNews}`
+
+  /** "A medium cappuccino with honey" */
+  const cappuccino = { lines: [{ item: 'cappuccino', size: 'medium', extras: ['honey'] }] }
+
+  test('before it calls, beside a card and without one', async () => {
+    const { connect } = openMcpServer()
+    const describedIn = async (options: HostOptions) => {
+      const { tools } = await (await connect(options)).listTools()
+      const find = (tool: string) => tools.find(({ name }) => name === tool)?.description ?? ''
+      return { order: find('order_place'), sending: find('flow_send_event') }
+    }
+    const { order, sending } = await describedIn({})
+    const lines = order.split('\n')
+    expect(lines[0]).toBe('Place Order: Order drinks and pastries for pickup, and pay for them')
+    expect(lines[1]).toBe(
+      `The user gets this as a card in the chat, which shows them everything. They change it there, and they take the last step there, which cannot be taken from the chat. Your part is done when the card is there. ${oneLine} ${userTerms} When a result names something for the user to hear, your text is that, in one sentence.`,
+    )
+    expect(sending.split('\n')).toEqual([
+      expect.stringContaining('only the user can take it, with the button on the card'),
+      lines[1],
+    ])
+    const blind = await describedIn({ showsViews: false })
+    expect(blind.order).toBe([lines[0], ...lines.slice(2)].join('\n'))
+    expect(blind.sending).not.toMatch(/one short line|customer/)
+  })
+
+  test('beside the card of a medium cappuccino with honey', async () => {
+    const client = await openMcpServer().connect()
+    const opened = await callSurely(client, 'order_place', cappuccino)
+    const text = textOf(opened)
+    expect(text)
+      .toBe(`The card "Place Order" is open on the user's screen. It shows them all of this, and they go on there. The last step is theirs alone, with a button on the card: from the chat it cannot be taken.
+
+What it holds, for when they write again:
+
+The order: 1 × Cappuccino, medium, with honey. Total $4.50, to be paid with Visa ending 4242. Pickup at Friendly Face, 12 Market Street. Ways to pay: \`visa-4242\` (Visa ending 4242), \`gift-card\` (Gift Card), \`mastercard-0002\` (Mastercard ending 0002).
+
+- instanceId \`${snapshotOf(opened).instanceId}\`, open, in the state \`reviewing\`. What they do on it you learn only from what it reports, so it can be further along than this.
+- For a change, call \`order_place\` with the whole input as it should be then, and this instanceId in "replaces".
+- For a change which that input has no field for, \`flow_send_event\` takes: \`CHANGE_SIZE(size, item?, index?)\`, \`CHANGE_QUANTITY(quantity, item?, index?)\`, \`REMOVE_ITEM(item, index?)\`, \`ADD_TO_ORDER(lines)\`, \`ADD_EXTRA(extra, item?, index?)\`, \`REMOVE_EXTRA(extra, item?, index?)\`, \`SELECT_PAYMENT(id)\`.
+
+${theirsIsOnTheCard}`)
+    // Raise this on purpose only. It was 5,677 when the model wrote a page under the card
+    expect(text.length).toBeLessThanOrEqual(1700)
+    // Some hosts give their model what is there too
+    expect(opened).not.toHaveProperty('structuredContent')
+  })
+
+  // The menu, a tracker and a cancellation have nothing to tell either, and nor does a size that nobody named
+  test.each<[string, string, object]>([
+    [
+      'a cappuccino without a size',
+      'order_place',
+      { lines: [{ item: 'cappuccino', extras: ['honey'] }] },
+    ],
+    ['the menu', 'menu_browse', {}],
+    ['the tracker', 'order_track', {}],
+    ['a cancellation', 'order_cancel', {}],
+  ])('has nothing to tell of %s', async (_, tool, input) => {
+    const { client } = await openShop()
+    await confirm(client, latte)
+    const text = textOf(await callSurely(client, tool, { ...input }))
+    expect(text.endsWith(`\n\n${theirsIsOnTheCard}`)).toBe(true)
+    expect(text).not.toContain('not as the user asked')
+  })
+
+  test.each<[string, object, string]>([
+    [
+      'twelve of a kind',
+      { lines: [{ item: 'latte', quantity: 12 }] },
+      'We make at most 10 of one item at a time, so we stopped at 10.',
+    ],
+    [
+      'a way to pay that the customer does not have',
+      { ...latte, paymentMethod: 'PayPal' },
+      'We could not find that way to pay, so we chose your first one.',
+    ],
+  ])(
+    'says in one sentence what the card shows otherwise than asked: %s',
+    async (_, input, news) => {
+      const client = await openMcpServer().connect()
+      const text = textOf(await callSurely(client, 'order_place', { ...input }))
+      expect(text.endsWith(`\n\n${notAsAsked(news)}`)).toBe(true)
+    },
+  )
+
+  test.each<[string, object[]]>([
+    ['another way to pay', [{ event: 'SELECT_PAYMENT', payload: { id: 'gift-card' } }]],
+    ['another size', [{ event: 'CHANGE_SIZE', payload: { size: 'large' } }]],
+    ['the order placed', [{ event: 'CONFIRM' }]],
+  ])('says it also when the same call had %s', async (_, events) => {
+    const { client } = await openShop()
+    const input = { lines: [{ item: 'latte', quantity: 12 }] }
+    const text = textOf(
+      await callSurely(client, 'flow_send_event', { tool: 'order_place', input, events }),
+    )
+    expect(text).toContain('10 × Latte')
+    expect(
+      text.endsWith(
+        `\n\n${notAsAsked('We make at most 10 of one item at a time, so we stopped at 10.')}`,
+      ),
+    ).toBe(true)
+  })
+
+  test('says that a payment was declined, after the user had said yes', async () => {
+    const { client, shop, questions } = await openShop()
+    const declined = await confirm(client, { ...latte, paymentMethod: 'mastercard-0002' })
+    expect(questions).toHaveLength(1)
+    expect(snapshotOf(declined)).toMatchObject({ state: 'failed', status: 'active' })
+    expect(
+      textOf(declined).endsWith(
+        `\n\n${notAsAsked('Mastercard ending 0002 was declined, and nothing was charged. Choose another way to pay and try again.')}`,
+      ),
+    ).toBe(true)
+    expect(shop.findOrder('alex')).toBeUndefined()
+  })
+
+  test('has nothing in it that only the card needs', async () => {
+    const client = await openMcpServer().connect()
+    const opened = await callSurely(client, 'order_place', cappuccino)
+    const drawn = JSON.stringify(snapshotOf(opened).props)
+    for (const [inProps, inWords] of [
+      ['always declined', 'always declined'],
+      // The other sizes
+      ['400', '$4.00'],
+      ['500', '$5.00'],
+    ] as const) {
+      expect(drawn).toContain(inProps)
+      expect(textOf(opened)).not.toContain(inWords)
+    }
+  })
+
+  test('is everything, where the words of the model are all that the user has', async () => {
+    const client = await openMcpServer().connect({ showsViews: false })
+    const opened = await callSurely(client, 'order_place', cappuccino)
+    const text = textOf(opened)
+    expect(text).toContain('Not placed: 1 × Cappuccino, medium, with honey. Total $4.50')
+    // The other sizes with their prices, and how to send each event
+    expect(text).toMatch(/"size": "large",\s+"price": 500/)
+    expect(text).toContain('always declined')
+    expect(text).toMatch(/- `SELECT_PAYMENT` with the payload `\{.*"id".*\}`/)
+    expect(text.endsWith('and send what they choose with `flow_send_event`.')).toBe(true)
+  })
+
+  test('says what was done, and what was not', async () => {
+    const { client, shop } = await openShop()
+    const placed = textOf(await confirm(client, cappuccino))
+    expect(placed).toMatch(
+      /^The card "Place Order" is on the user's screen and shows them what came/,
+    )
+    expect(placed).toContain(', finished, in the state `confirmed`.')
+    expect(placed).toContain('Your part of this is done. ')
+    expect(placed).toContain('Order 1001 was placed: 1 × Cappuccino, medium, with honey.')
+    const cancelling = await callSurely(client, 'order_cancel')
+    expect(textOf(cancelling)).toContain('Order 1001: 1 × Cappuccino')
+    expect(shop.findOrder('alex')?.status).toBe('received')
+    const events = [{ event: 'CONFIRM' }]
+    const cancelled = await callSurely(client, 'flow_send_event', {
+      tool: 'order_cancel',
+      input: {},
+      events,
+    })
+    expect(textOf(cancelled)).toContain(
+      'Order 1001 is cancelled. $4.50 goes back to Visa ending 4242.',
+    )
+    expect(textOf(cancelled)).not.toContain('eceived')
+  })
+
+  test('is the same from the server and from the card', async () => {
+    const page = await readFile(new URL('./view/main.tsx', import.meta.url), 'utf8')
+    expect(page).toContain("import { describeForModel } from '../../flows/shared/for-model.ts'")
+    expect(page).toMatch(/mountFlowView\(\{[^]*\n  describeForModel,\n[^]*\}\)/)
   })
 })
 
@@ -254,7 +478,7 @@ describe('who places an order', () => {
       lines: [{ itemId: 'latte', size: 'large', extras: ['oat-milk'] }],
     })
     expect(questions).toEqual([
-      'Do "Confirm" in Place Order? 1 × Latte, large, with oat milk. Total $6.00, paid with Gift Card.',
+      'Place this order? 1 × Latte, large, with oat milk. Total $6.00, paid with Gift Card.',
     ])
   })
 
@@ -264,7 +488,7 @@ describe('who places an order', () => {
       lines: [{ item: 'espresso', size: 'large', extras: ['honey', 'oat-milk'] }],
     })
     expect(questions).toEqual([
-      'Do "Confirm" in Place Order? 1 × Espresso, large, with honey and oat milk. Total $4.50, paid with Visa ending 4242.',
+      'Place this order? 1 × Espresso, large, with honey and oat milk. Total $4.50, paid with Visa ending 4242.',
     ])
   })
 
@@ -290,7 +514,7 @@ describe('who places an order', () => {
     expect(errorOf(await confirm(client, latte))).toMatchObject({
       code: 'PERMISSION_DENIED',
       message:
-        'The user did not confirm "Confirm", so nothing changed. Do not send it again unless they ask for it.',
+        'The user did not confirm this, so nothing changed. Do not send it again unless they ask for it.',
     })
     expect(shop.findOrder('alex')).toBeUndefined()
   })
@@ -299,12 +523,16 @@ describe('who places an order', () => {
     const { connect, shop } = openMcpServer()
     const left = await confirm(await connect(), latte)
     expect(snapshotOf(left)).toMatchObject({ state: 'reviewing', status: 'active' })
-    expect(textOf(left)).toContain('Only the user can do this last step.')
+    expect(textOf(left)).toContain(
+      "The last step that you sent is the user's alone, with the button on the card, so it was not taken",
+    )
     expect(shop.findOrder('alex')).toBeUndefined()
 
     const blind = await connect({ showsViews: false })
-    expect(errorOf(await confirm(blind, latte)).message).toBe(
-      'Only the user can do this, and this host cannot ask them to confirm it. Tell them to do it in the application itself.',
+    const refused = await confirm(blind, latte)
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain(
+      '**Only the user can do this, and this host cannot ask them to confirm it. Tell them to do it in the application itself.** (PERMISSION_DENIED)',
     )
     expect(shop.findOrder('alex')).toBeUndefined()
   })
@@ -333,7 +561,9 @@ describe('who places an order', () => {
     const cancelled = snapshotOf(await callSurely(client, 'flow_send_event', cancelling))
     expect(cancelled).toMatchObject({ state: 'cancelled' })
     expect(shop.findOrder('alex')).toMatchObject({ status: 'cancelled' })
-    expect(questions).toHaveLength(1)
+    expect(questions).toEqual([
+      'Cancel this order? Order 1001 (Received): 1 × Latte, large. $5.25 goes back to Visa ending 4242.',
+    ])
   })
 })
 
@@ -366,20 +596,10 @@ describe('an order with an old price', () => {
   test('goes back to a card that is open since yesterday', async () => {
     const { client, shop, questions } = await openShop()
     const opened = await callSurely(client, 'order_place', latte)
-    const { instanceId, intentId, props, context } = snapshotOf(opened)
-    const press = async (lines: readonly DraftLine[], tryNumber: number) => {
-      const { structuredContent } = await call(client, 'flow_ui_run', {
-        viewToken: cardOf(opened).token,
-        type: 'handle',
-        intentId,
-        instanceId,
-        event: { type: 'CONFIRM' },
-        props,
-        context: { ...context, lines },
-        state: 'processing',
-        idempotencyKey: `${instanceId}:CONFIRM:${tryNumber}`,
-      })
-      return (structuredContent as { result: { event: { lines: DraftLine[] } } }).result.event
+    const { context } = snapshotOf(opened)
+    const press = async (lines: DraftLine[], tryNumber: number) => {
+      const answer = await pressPlaceOrder(client, opened, lines, tryNumber)
+      return (answer as { result: { event: { lines: DraftLine[] } } }).result.event
     }
     const cheaper = linesOf(context).map((line) => ({
       ...line,
@@ -423,6 +643,25 @@ test('two callers of one server have their own customer', async () => {
     (await call(client, 'flow_ui_run', { viewToken: token, ...hydrating })).structuredContent
   expect(await run(sam)).toMatchObject({ error: { code: 'PERMISSION_DENIED' } })
   expect(await run(alex)).toMatchObject({ result: { props: { lines: [{ itemId: 'latte' }] } } })
+})
+
+/** Asks for order 1001 as a card about it does */
+async function readOrder(client: Client) {
+  const { token } = cardOf(await callSurely(client, 'menu_browse'))
+  const reading = { viewToken: token, type: 'read', intentId: 'order.place', id: '1001' }
+  return (await call(client, 'flow_ui_run', reading)).structuredContent
+}
+
+test("a card gets an order as the shop has it now, and another customer's not at all", async () => {
+  const { connect, shop } = openMcpServer()
+  const alex = await connect({ answer: accept })
+  await confirm(alex, latte)
+  expect(await readOrder(alex)).toMatchObject({
+    result: { value: { id: '1001', status: 'received' } },
+  })
+  shop.cancelOrder('alex', '1001')
+  expect(await readOrder(alex)).toMatchObject({ result: { value: { status: 'cancelled' } } })
+  expect(await readOrder(await connect({ customer: 'sam' }))).toEqual({ result: {} })
 })
 
 describe('a shop that is not there', () => {
@@ -489,6 +728,10 @@ describe('over HTTP', () => {
 })
 
 describe('over stdio', { timeout: 60_000 }, () => {
+  const cwd = new URL('..', import.meta.url).pathname
+  const secret = 'shared by the processes of this test'
+  // Any page will do, as nobody looks at it here. The secret keeps a test from making the file .env.mcp
+  const ownEnv = { MCP_VIEW_FILE: 'mcp/view/index.html', MCP_SECRET: secret }
   const closing: (() => Promise<unknown>)[] = []
   afterEach(async () => {
     await Promise.all(closing.splice(0).map((close) => close()))
@@ -501,13 +744,36 @@ describe('over stdio', { timeout: 60_000 }, () => {
       new StdioClientTransport({
         command: process.execPath,
         args: ['--conditions=@intentflow/source', ...nodeOptions, 'mcp/stdio.ts'],
-        cwd: new URL('..', import.meta.url).pathname,
-        // Any page will do, as nobody looks at it here
-        env: { MCP_VIEW_FILE: 'mcp/view/index.html', ...env },
+        cwd,
+        env: { ...ownEnv, ...env },
         stderr: 'ignore',
       }),
     )
     return client
+  }
+
+  /** Starts the shop as `make start` does: its API and its MCP server over HTTP, in a process of their own */
+  async function startShop() {
+    const free = await Promise.all([listen(openServer()), listen(openServer())])
+    await Promise.all(free.map(({ close }) => close()))
+    const [url, mcpUrl] = free.map((place) => place.url) as [string, string]
+    const shop = spawn(process.execPath, ['--conditions=@intentflow/source', 'server/index.ts'], {
+      cwd,
+      env: {
+        ...ownEnv,
+        INTENTFLOW_AGENT: 'keywords',
+        PORT: new URL(url).port,
+        MCP_PORT: new URL(mcpUrl).port,
+      },
+      stdio: 'ignore',
+    })
+    const ended = once(shop, 'exit')
+    closing.push(() => {
+      shop.kill()
+      return ended
+    })
+    await vi.waitFor(() => Promise.all([fetch(`${url}/health`), fetch(`${mcpUrl}/health`)]), 30_000)
+    return { url, mcpUrl }
   }
 
   test('orders in the shop that runs at SHOP_URL, under the name of the server at /mcp', async () => {
@@ -522,6 +788,38 @@ describe('over stdio', { timeout: 60_000 }, () => {
     const placed = await confirm(client, latte)
     expect(snapshotOf(placed)).toMatchObject({ state: 'confirmed' })
     expect(server.shop.findOrder('alex')).toMatchObject({ id: '1001', total: 525 })
+  })
+
+  // As the Claude desktop app does, which starts the command twice
+  test('a press in a card is taken by another process with the same secret, and by none with another', async () => {
+    const server = openServer()
+    const { url, close } = await listen(server)
+    closing.push(close)
+    const [maker, other, stranger] = await Promise.all([
+      startStdio({ SHOP_URL: url }),
+      startStdio({ SHOP_URL: url }),
+      startStdio({ SHOP_URL: url, MCP_SECRET: `not ${secret}` }),
+    ])
+    const opened = await callSurely(maker, 'order_place', latte)
+    expect(await pressPlaceOrder(stranger, opened)).toMatchObject({
+      error: { code: 'PERMISSION_DENIED' },
+    })
+    expect(server.shop.findOrder('alex')).toBeUndefined()
+    expect(await pressPlaceOrder(other, opened)).toMatchObject({
+      result: { event: { type: 'SUCCESS' } },
+    })
+    expect(server.shop.findOrder('alex')).toMatchObject({ id: '1001', total: 525 })
+  })
+
+  test('a press in a card is taken by the server at /mcp too', async () => {
+    const { url, mcpUrl } = await startShop()
+    const opened = await callSurely(await startStdio({ SHOP_URL: url }), 'order_place', latte)
+    const overHttp = createHost()
+    closing.push(() => overHttp.close())
+    await overHttp.connect(new StreamableHTTPClientTransport(new URL('/mcp', mcpUrl)))
+    expect(await pressPlaceOrder(overHttp, opened)).toMatchObject({
+      result: { event: { type: 'SUCCESS' } },
+    })
   })
 
   test('says that the shop is not running', async () => {

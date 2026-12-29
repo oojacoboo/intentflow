@@ -16,7 +16,7 @@ What these pages specify is the little that has a fixed form:
 |---|---|---|
 | The client and your API | Your own requests, such as `POST /api/orders` | You. [Your API](../guides/your-api.md) has what it must do |
 | The client and the [endpoint](../guides/agents.md) for a model | The conversation, the tools, and the open Flows as a text for the model | [Transport](transport.md) |
-| An MCP host and your MCP server | Tool calls. A result has the snapshot as `structuredContent` | MCP, and [MCP Integration](../guides/mcp-integration.md) |
+| An MCP host and your MCP server | Tool calls. A result has the snapshot in its `_meta`, and a text for the model | MCP, and [MCP Integration](../guides/mcp-integration.md) |
 | The client and its component | The snapshot, taken apart by the hooks | This page |
 
 The snapshots that go to a model or an MCP host are for reading. Nobody sends one back, and nothing that is sent back would be
@@ -101,6 +101,7 @@ Everything that is needed to show one open Flow, always complete and never a cha
   "output": { "orderId": "1001" },
   "displayMode": "inline",
   "dismissable": true,
+  "about": { "record": "order", "id": "1001" },
   "followUp": {
     "intentId": "order.track",
     "label": "Track Order",
@@ -109,6 +110,8 @@ Everything that is needed to show one open Flow, always complete and never a cha
   "updatedAt": "2026-12-26T10:44:08.835Z"
 }
 ```
+
+A moment later there is a next revision. The client has then asked for order 1001, and `props.order` holds it.
 
 | Field | Type | Present | Meaning |
 |---|---|---|---|
@@ -128,6 +131,7 @@ Everything that is needed to show one open Flow, always complete and never a cha
 | `displayMode` | string | always | `inline`, `modal`, `sheet` or `fullscreen` |
 | `dismissable` | boolean | always | Whether the user may close it before it is finished |
 | `collapseOn` | string | when it is not `same-flow` | What collapses it to a line: `any-flow` or `never`. See [When a Flow Collapses](../concepts/flows.md#when-a-flow-collapses) |
+| `about` | object | when the Flow is about a record, once there is one | The `record`, which is the name of the prop that holds it, and its `id`. See [Flows About the Same Record](../concepts/state-and-events.md#flows-about-the-same-record) |
 | `parentInstanceId` | string | for a child Flow | The Flow that waits for this one |
 | `followUp` | object | when finished, if it has one | A Flow to offer next: `intentId`, and maybe `label` and `entities` |
 | `dismissReason` | string | when `dismissed` | Why it ended. See below |
@@ -177,7 +181,7 @@ component for it.
     },
     {
       "label": "Cancel Order",
-      "description": "Cancel an order that is not ready yet, after asking for confirmation",
+      "description": "Cancel an order that is not ready yet. The screen asks to confirm it",
       "intentId": "order.cancel"
     }
   ]

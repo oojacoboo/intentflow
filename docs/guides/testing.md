@@ -429,6 +429,10 @@ test('keeping the order closes the question', async () => {
 - **`client.raise({ type: 'CANCELLED' })`** raises an internal event, as the end of a child Flow or the answer of a handler
   does.
 - A Flow whose `permissions` ask for a user refuses every event unless the test gives a `session`.
+- **`createTestClient` reads no record**, as it has no registry. For a Flow that is
+  [about](../concepts/state-and-events.md#flows-about-the-same-record) one, give the props as they are to be, such as an `order`
+  that is cancelled. That one Flow hears of what another did is a test with the real client, as in
+  [Hydration and Handlers](#hydration-and-handlers).
 - When the test does not need the client, give `flow`, `props`, `handlers` and `session` to `FlowTestProvider`
   itself.
 - Handlers are checked as in your app: one that raises an event the machine does not take fails the event.
