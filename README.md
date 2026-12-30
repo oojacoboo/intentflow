@@ -200,9 +200,8 @@ projects change every month.
 This is v0.1.0. The API can still change, and the packages are not on npm yet; [Getting
 Started](docs/getting-started.md#1-install-the-packages) shows how to install them from this repo.
 
-The website, <https://intentflow.ing>, will have a home page and this documentation, and is not online yet. Until it is,
-`make build-site` and then `make preview-site` serve it on <http://localhost:4103>. The coffee shop is not part of the
-website: it runs on your own computer, as [above](#try-it-here).
+The website, <https://intentflow.ing>, has a home page and [this documentation](https://intentflow.ing/docs/). The
+coffee shop is not part of the website: it runs on your own computer, as [above](#try-it-here).
 
 What was left out of this version on purpose is in [Deferred](docs/reference/deferred.md).
 
