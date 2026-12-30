@@ -114,7 +114,8 @@ my order" the tracker comes to the end of the feed once the question has closed,
 
 The design is the one of the web page, [printed and written over by hand](../coffee-shop/README.md#the-design). Its colors
 and the strokes of its marks are copies, which a test compares with those of the web page. The fonts come from npm and are
-part of the bundle.
+part of the bundle. The shop's logo stands at the top of the screen and beside the title of each card in the feed. A sheet or
+a modal has Close in that place, and no logo.
 
 The modal and the sheet, `OverlayHost`, `ThemeProvider`, the links under the greeting and what stands in for a Flow that
 cannot be shown come from `@intentflow/ui`. The rest is React Native's own `View`, `Text` and `Pressable`, because the shop's

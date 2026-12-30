@@ -1,7 +1,14 @@
 import type { FrameLocator, Page } from '@playwright/test'
 import type { CallToolResult } from '@modelcontextprotocol/client'
 import type { FlowSnapshot } from '@intentflow/core'
-import { base, expect, picture, watchForProblems } from './coffee-shop.ts'
+import {
+  base,
+  expect,
+  expectMarkAtEndOfTitle,
+  linesOf,
+  picture,
+  watchForProblems,
+} from './coffee-shop.ts'
 
 interface HostSettings {
   theme?: 'light' | 'dark'
@@ -84,14 +91,19 @@ class Conversation {
     return this.card(position).getByRole('article', { name: title })
   }
 
-  /** Holds once the host's frame around a card is as tall as what the card shows */
-  async expectFrameToFit(position = 0) {
+  /**
+   * Holds once the host's frame around a card is as tall as what the card shows
+   *
+   * A card tells its height in a frame of the page's clock. Where a test has stopped that clock, `passTime` moves it on.
+   */
+  async expectFrameToFit(position = 0, passTime?: () => Promise<void>) {
     const frame = this.page.locator('#cards > section').nth(position).locator('iframe')
     const content = this.card(position).locator('body')
     // Safari's engine lets a page measure itself only while its frame is in sight
     await frame.scrollIntoViewIfNeeded()
     await expect
       .poll(async () => {
+        await passTime?.()
         const [outside, inside] = [await frame.boundingBox(), await content.boundingBox()]
         return Math.abs(outside!.height - inside!.height)
       })
@@ -102,6 +114,12 @@ class Conversation {
   async calls(): Promise<{ name: string; arguments: Record<string, unknown> }[]> {
     const list = this.page.getByRole('list', { name: 'Calls From the View' })
     return (await list.getByRole('listitem').allTextContents()).map((call) => JSON.parse(call))
+  }
+
+  /** Makes the frame of every card this wide. The page of the host makes none wider than 560 pixels */
+  async resizeFrames(width: number) {
+    await this.page.setViewportSize({ width: width + 28, height: 900 })
+    await expect(this.page.locator('iframe').first()).toHaveJSProperty('offsetWidth', width)
   }
 
   async take(state: string) {
@@ -174,6 +192,169 @@ test('the user places the order that the model opened', async ({ chat }) => {
   await expect(report).toContainText('was placed: 1 × Latte, large, with honey. Total $5.25')
   await expect(report).toContainText('so it is no news to them')
   await expect(report).not.toContainText('"props"')
+})
+
+test('a card alone in a chat says whose it is: with the mark, and with the name where there is room', async ({
+  chat,
+  page,
+}) => {
+  await chat.open({ origin: 'shared' })
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order')
+  const mark = order.locator('.card .shop-mark')
+  const name = order.locator('.shop-sign-name')
+  await expect(mark).toHaveCount(1)
+  await expect(mark).toBeVisible()
+  await expect(name).toBeVisible()
+  await expectMarkAtEndOfTitle(order.locator('.card'))
+  // The page says the name to a screen reader, and the card does not
+  await expect(chat.card().getByRole('main')).toHaveCount(1)
+  await expect(chat.card().getByRole('main', { name: 'Friendly Face', exact: true })).toBeVisible()
+  expect(await order.locator('.card-head').ariaSnapshot()).toBe('- heading "Your Order" [level=2]')
+  // Nor does a copy of it
+  const copy = await order.locator('.card-head').evaluate((head) => {
+    getSelection()!.selectAllChildren(head)
+    return String(getSelection())
+  })
+  expect(copy.trim()).toBe('Your Order')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(name).toBeHidden()
+  await expect(mark).toBeVisible()
+
+  await order.getByRole('button', { name: /^Place Order/ }).click()
+  await expect(order.getByRole('heading', { name: isPlaced })).toBeVisible()
+  await chat.callTool('order_place', mocha)
+  const strip = chat.card().getByRole('button', { name: /^Order \d+ Was Placed/ })
+  await expect(strip).toHaveAttribute('aria-expanded', 'false')
+  await expect(strip.locator('.shop-mark')).toBeVisible()
+  await expect(strip.locator('.shop-mark-smile')).toHaveCSS('stroke', 'rgb(21, 22, 26)')
+  await expect(mark).toBeHidden()
+  // The card below an open strip has it
+  await strip.click()
+  await expect(mark).toBeVisible()
+  await expect(chat.card().locator('.flow-strip .shop-mark')).toBeHidden()
+})
+
+/** Of a frame, in pixels. A card is as wide in the last one as in any wider one */
+const frameWidths = [320, 360, 440, 560]
+
+test('no title takes a line more for the mark and the name beside it', async ({ chat }) => {
+  await chat.open()
+  const { tracking, question, cancel } = await trackOrder(chat)
+  await chat.callTool('order_place', latte)
+  const order = chat.flow('Place Order', 2)
+  await order.getByRole('button', { name: /^Place Order/ }).click()
+  const receipt = order.getByRole('heading', { name: isPlaced })
+  const [orderId] = /\d+/.exec((await receipt.textContent())!)!
+  await chat.callTool('order_cancel', { orderId })
+  const asked = chat.flow('Cancel Order', 3)
+  await chat.callTool('order_place', latte)
+  const draft = chat.flow('Place Order', 4)
+
+  /** How many lines the title has at each width */
+  const measure = async (card: typeof tracking) => {
+    const counts: number[] = []
+    for (const width of frameWidths) {
+      // oxlint-disable no-await-in-loop -- one after the other
+      await chat.resizeFrames(width)
+      await expectMarkAtEndOfTitle(card.locator('.card'))
+      counts.push((await linesOf(card.locator('.card-title'))).length)
+      // oxlint-enable no-await-in-loop
+    }
+    return counts
+  }
+  await expect(draft).toBeVisible()
+  expect(await measure(tracking)).toEqual([1, 1, 1, 1])
+  expect(await measure(order)).toEqual([2, 2, 2, 2])
+  expect(await measure(draft)).toEqual([1, 1, 1, 1])
+  await expect(asked).toBeVisible()
+  expect(await measure(asked)).toEqual([2, 2, 1, 1])
+
+  await cancel.click()
+  await expect(question).toBeVisible()
+  expect(await measure(question)).toEqual([2, 2, 2, 2])
+  // The number does not stand alone
+  expect(await linesOf(question.locator('.card-title'))).toEqual([
+    'Cancel',
+    expect.stringMatching(/^Order \d+\?$/),
+  ])
+
+  await draft.getByRole('button', { name: 'Add Item' }).click()
+  const menu = chat.flow('Menu', 4)
+  await expect(menu).toBeVisible()
+  // Close leaves too little for one line in the narrowest
+  expect(await measure(menu)).toEqual([2, 1, 1, 1])
+
+  // With text at twice the size, no word breaks beside the mark and Close
+  await chat.resizeFrames(320)
+  await question.evaluate(({ ownerDocument }) => {
+    ownerDocument.documentElement.style.fontSize = '200%'
+  })
+  expect((await linesOf(question.locator('.card-title'))).join(' ')).toMatch(/^Cancel Order \d+\?$/)
+})
+
+test('a strip keeps its lines beside the mark, and its sign stays in place as it opens', async ({
+  chat,
+}) => {
+  await chat.open({ origin: 'shared' })
+  const { tracking, question, cancel } = await trackOrder(chat)
+  const strip = chat.card().locator('.flow-strip button')
+  const titleLines = async () => (await linesOf(strip.locator('.flow-strip-title'))).length
+  const place = () =>
+    strip.evaluate((button) =>
+      JSON.stringify([
+        button.getBoundingClientRect(),
+        button.querySelector('.plus-minus')!.getBoundingClientRect(),
+      ]),
+    )
+  await expect(strip).toHaveAttribute('aria-expanded', 'false')
+  for (const width of frameWidths) {
+    // oxlint-disable no-await-in-loop -- one after the other
+    await chat.resizeFrames(width)
+    expect(await titleLines(), `${width}`).toBe(1)
+    // oxlint-enable no-await-in-loop
+  }
+
+  await cancel.click()
+  await question.getByRole('button', { name: 'Cancel Order' }).click()
+  await expect(tracking.getByRole('button', { name: 'Order Again' })).toBeVisible()
+  await expect(strip).toHaveAccessibleName(/Was Cancelled \$5\.25 goes back to/)
+  for (const width of [360, 390, 440, 560]) {
+    // oxlint-disable no-await-in-loop -- one after the other
+    await chat.resizeFrames(width)
+    expect(await titleLines(), `${width}`).toBe(1)
+    expect(await linesOf(strip.locator('.flow-strip-line')), `${width}`).toHaveLength(1)
+    // oxlint-enable no-await-in-loop
+  }
+  await chat.resizeFrames(320)
+  const before = await place()
+  await strip.click()
+  await expect(strip).toHaveAttribute('aria-expanded', 'true')
+  expect(await place()).toBe(before)
+})
+
+test('the mark of a strip has the color of the text in the colors of the system', async ({
+  chat,
+  page,
+  browserName,
+}) => {
+  test.skip(browserName === 'webkit', 'Safari has no forced colors')
+  await page.emulateMedia({ forcedColors: 'active', colorScheme: 'dark' })
+  await chat.open({ origin: 'shared', theme: 'dark' })
+  await trackOrder(chat)
+  const strip = chat.card().locator('.flow-strip button')
+  await expect(strip.locator('.shop-mark')).toBeVisible()
+  const [text, cups, smile] = await strip.evaluate((button) => {
+    const styleOf = (part: string) => getComputedStyle(button.querySelector(part)!)
+    return [
+      styleOf('.flow-strip-title').color,
+      styleOf('.shop-mark-cups').fill,
+      styleOf('.shop-mark-smile').stroke,
+    ]
+  })
+  expect(cups).toBe(text)
+  expect(smile).toBe(text)
 })
 
 test('the menu takes the place of the order until something is chosen', async ({ chat }) => {
@@ -346,6 +527,8 @@ test.describe('a double press does not go on into what takes the place of the ca
     await question.getByRole('button', { name: 'Keep Order' }).click()
     await expect(cancel).toBeFocused()
     await page.clock.runFor(1000)
+    // Told only while the button is held, the tracker's height would move the button away from under the pointer
+    await chat.expectFrameToFit(1, () => page.clock.runFor(50))
     await cancel.hover()
     await page.mouse.down()
     await page.clock.runFor(600)
@@ -395,7 +578,7 @@ test('the keyboard stays in the question, and goes back to the tracker with it',
   await page.keyboard.press('Enter')
   await page.keyboard.press('Enter')
   await expect(question).toBeFocused()
-  // The mark that closes it stands beside the title, in a wide card too
+  // Close stands beside the title, in a wide card too, and beside the mark and the name of the shop
   const isTitleClear = await question.evaluate((article) => {
     const text = document.createRange()
     text.selectNodeContents(article.querySelector('.card-title')!)
@@ -405,6 +588,9 @@ test('the keyboard stays in the question, and goes back to the tracker with it',
     )
   })
   expect(isTitleClear).toBe(true)
+  const signBox = (await question.locator('.shop-sign').boundingBox())!
+  const closeBox = (await question.getByRole('button', { name: 'Close' }).boundingBox())!
+  expect(signBox.x + signBox.width).toBeLessThanOrEqual(closeBox.x)
   for (const name of ['Close', 'Keep Order', 'Cancel Order']) {
     await page.keyboard.press('Tab')
     await expect(question.getByRole('button', { name })).toBeFocused()
@@ -425,6 +611,14 @@ test('the question stays until the tracker can say that the order is cancelled',
   const { tracking, question, cancel } = await trackOrder(chat)
   await cancel.click()
   await expect(question).toBeVisible()
+  // In the card itself, as the host's page scrolls
+  const places = () =>
+    question.evaluate((article) =>
+      ['.card', '.shop-sign', '.card-title'].map((part) =>
+        JSON.stringify(article.querySelector(part)!.getBoundingClientRect()),
+      ),
+    )
+  const before = await places()
   const seenStatuses = await chat.watchStatus(1)
   const letGo = await chat.holdCalls('order.track')
   await question.getByRole('button', { name: 'Cancel Order' }).click()
@@ -432,6 +626,8 @@ test('the question stays until the tracker can say that the order is cancelled',
   await expect(question.getByRole('button', { name: 'Cancelling' })).toBeVisible()
   await expect(question.getByRole('heading', { name: /^Cancel Order \d+\?$/ })).toBeVisible()
   await expect(question.getByRole('button', { name: 'Close' })).toHaveCount(0)
+  // Nothing moves into the place of Close
+  expect(await places()).toEqual(before)
   await expect(tracking).toBeHidden()
   await chat.expectFrameToFit(1)
 

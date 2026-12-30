@@ -162,8 +162,12 @@ test.describe('in the colors of the system', () => {
       const order = shop.flow('Place Order')
       await expect(order).toBeVisible()
       const text = await colorOf(page, '.card-title', 'color')
-      expect(await colorOf(page, '.shop-mark-cups', 'fill')).toBe(text)
-      expect(await colorOf(page, '.shop-mark-smile', 'stroke')).toBe(text)
+      for (const place of ['.masthead', '.card']) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        expect(await colorOf(page, `${place} .shop-mark-cups`, 'fill')).toBe(text)
+        // oxlint-disable-next-line no-await-in-loop
+        expect(await colorOf(page, `${place} .shop-mark-smile`, 'stroke')).toBe(text)
+      }
       expect(await colorOf(page, '.option .ring path', 'stroke')).toBe(text)
       expect(await colorOf(page, '.double-underline path', 'stroke')).toBe(text)
       expect(await colorOf(page, '.total-amount .handwriting', 'color')).toBe(text)

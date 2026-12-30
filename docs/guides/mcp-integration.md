@@ -733,9 +733,9 @@ question before it is placed.
 Claude Code opened and changed orders of the shop with a real model, [for the measurement](#what-the-model-says). The command in the
 entry for Claude Desktop was run by hand, and answered with its tools. On December 29, 2026, in the Claude desktop app, connected by
 that command, an order was placed in its card, the tracker opened from it, **Cancel Order** showed the question in the tracker's
-place, and the tracker came back as cancelled. A card also heard of what another card did. Not seen there yet: whether the app can
-ask its user a question, a payment that is declined, and that the question stays until the tracker has heard of the answer, which
-is newer. If you try an agent, tell us what happened in [an issue](https://github.com/oojacoboo/intentflow/issues).
+place, and the tracker came back as cancelled. A card also heard of what another card did. Later that day, the question stayed
+there until the tracker had heard of the answer. Not seen there yet: whether the app can ask its user a question, and a payment
+that is declined. If you try an agent, tell us what happened in [an issue](https://github.com/oojacoboo/intentflow/issues).
 
 All options, and the details of the view, are in the
 [README of the package](../../packages/mcp/README.md).

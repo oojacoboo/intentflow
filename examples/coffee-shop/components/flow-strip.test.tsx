@@ -57,8 +57,19 @@ test('only what is done has a check mark', () => {
   expect(container.querySelector('.check-mark')).not.toBeNull()
 })
 
+test("has the shop's mark before its sign, and a screen reader hears nothing of it", () => {
+  openStrip({ line: undefined })
+  const button = screen.getByRole('button', { name: 'Your Order' })
+  const [, mark, sign] = button.children
+  expect(mark!.matches('.shop-mark[aria-hidden=true]')).toBe(true)
+  expect(sign!.matches('.plus-minus')).toBe(true)
+})
+
 test('what is left of a closed card is read out, and is no button', () => {
-  render(<FlowEnd title="Order 1001 Is Cancelled" line="$5.25 goes back." isDone />)
+  const { container } = render(
+    <FlowEnd title="Order 1001 Is Cancelled" line="$5.25 goes back." isDone />,
+  )
   expect(screen.getByRole('status').textContent).toBe('Order 1001 Is Cancelled $5.25 goes back.')
   expect(screen.queryByRole('button')).toBeNull()
+  expect(container.querySelectorAll('.shop-mark[aria-hidden=true]')).toHaveLength(1)
 })

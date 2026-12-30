@@ -253,6 +253,53 @@ export function watchForProblems(page: Page): string[] {
   return problems
 }
 
+/** The text of an element, line by line as it breaks */
+export const linesOf = (locator: Locator): Promise<string[]> =>
+  locator.evaluate((element) => {
+    const lines: { top: number; text: string }[] = []
+    const texts = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    while (texts.nextNode()) {
+      const node = texts.currentNode as Text
+      for (let position = 0; position < node.length; position += 1) {
+        range.setStart(node, position)
+        range.setEnd(node, position + 1)
+        const rect = [...range.getClientRects()].at(-1)
+        if (!rect) continue
+        const line = lines.at(-1)
+        if (line && Math.abs(rect.top - line.top) < rect.height / 2)
+          line.text += node.data[position]
+        else lines.push({ top: rect.top, text: node.data[position]! })
+      }
+    }
+    return lines.map(({ text }) => text.trim()).filter((text) => text !== '')
+  })
+
+/** The title begins at the left edge of the card's print, and the shop's mark ends its first line, clear of it */
+export async function expectMarkAtEndOfTitle(card: Locator) {
+  const { start, end, line, isClear } = await card.evaluate((element) => {
+    const block = element.querySelector('.printed-block')!
+    const { paddingLeft, paddingRight } = getComputedStyle(block)
+    const { left, right } = block.getBoundingClientRect()
+    const sign = element.querySelector('.shop-sign')!.getBoundingClientRect()
+    const closeRoom = parseFloat(getComputedStyle(element).getPropertyValue('--close-room')) || 0
+    const text = document.createRange()
+    text.selectNodeContents(element.querySelector('.card-title')!)
+    const lines = [...text.getClientRects()]
+    return {
+      start: lines[0]!.left - left - parseFloat(paddingLeft),
+      end: right - parseFloat(paddingRight) - closeRoom - sign.right,
+      line: (sign.top + sign.bottom) / 2 - (lines[0]!.top + lines[0]!.bottom) / 2,
+      isClear: lines.every((rect) => rect.right <= sign.left || rect.top >= sign.bottom - 4),
+    }
+  })
+  expect(Math.abs(start)).toBeLessThanOrEqual(1)
+  // The drawing ends a little before its own edge
+  expect(Math.abs(end)).toBeLessThanOrEqual(3)
+  expect(Math.abs(line)).toBeLessThanOrEqual(4)
+  expect(isClear).toBe(true)
+}
+
 const describe = async (message: ConsoleMessage) => {
   const values = message
     .args()

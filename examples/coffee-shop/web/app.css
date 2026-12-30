@@ -224,6 +224,14 @@ main {
   scroll-margin-block: 5rem 1rem;
 }
 
+/* On the smallest phones the mark is what "Order 4000" leaves of its line, in the middle of it */
+@container (max-width: 19.25rem) {
+  .inline-flow .shop-sign {
+    margin-top: 0.355em;
+    font-size: 0.62em;
+  }
+}
+
 /* The card joins its strip */
 .inline-flow > [aria-live] + div:not([hidden]) {
   margin-top: 8px;

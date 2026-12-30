@@ -111,10 +111,10 @@ function StretchedMark({
 }
 
 /** The shop's logo: two printed cups for the eyes, and a smile drawn by hand */
-export function ShopMark() {
+export function ShopMark({ size = 40, style }: { size?: number; style?: ViewStyle }) {
   return (
-    <Drawing>
-      <Svg width={40} height={40} viewBox="0 0 48 48">
+    <Drawing style={style}>
+      <Svg width={size} height={size} viewBox="0 0 48 48">
         <Path d={shopMarkCups} fill={colors.cupWhite} />
         <Stroke d={shopMarkSmile} stroke={colors.cupWhite} strokeWidth={3.8} />
       </Svg>

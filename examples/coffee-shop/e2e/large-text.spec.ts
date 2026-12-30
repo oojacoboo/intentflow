@@ -1,5 +1,5 @@
 import type { OrderStatus } from '../shop/order.ts'
-import { expect, picture, test, type CoffeeShop } from './coffee-shop.ts'
+import { expect, linesOf, picture, test, type CoffeeShop } from './coffee-shop.ts'
 
 /** What a visitor sets as the font sizes of the browser, twice the usual ones */
 const sizes = { standard: 32, fixed: 26 }
@@ -117,6 +117,9 @@ for (const width of [320, 390, 1280]) {
     await tracking.getByRole('button', { name: 'Cancel Order' }).click()
     await expect(shop.overlay('Cancel Order')).toBeVisible()
     await check('6-cancel')
+    // No word breaks, however little the mark and Close leave of the line
+    const title = shop.overlay('Cancel Order').getByRole('heading')
+    expect((await linesOf(title)).join(' ')).toMatch(/^Cancel Order \d+\?$/)
     await page.keyboard.press('Escape')
     await shop.say('Order a mocha')
     await expect(shop.strip(/Was Placed/)).toBeVisible()

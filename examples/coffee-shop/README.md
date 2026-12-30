@@ -524,8 +524,8 @@ of the clients with MCP Apps.
 
 Two agents with a real model are known to have used the shop. On December 29, 2026, in the Claude desktop app, connected by the
 command, an order was placed in its card, the tracker opened from it, **Cancel Order** showed the question in the tracker's
-place, and the tracker came back as cancelled. That the question stays there until the tracker has heard of the answer is newer,
-and was not seen in the app yet. On December 28, 2026, Claude Code opened and changed orders, to
+place, and the tracker came back as cancelled. Later that day, the question stayed there until the tracker had heard of the
+answer. On December 28, 2026, Claude Code opened and changed orders, to
 [measure how much it writes](../../docs/guides/mcp-integration.md#what-the-model-says). What was tried besides is the official MCP SDK as a client,
 over HTTP and stdio, and the cards in a small host page in `e2e/mcp-host/`.
 
@@ -707,7 +707,10 @@ Escape key. The shop gives it `CloseButton` in `web/app.tsx`, and `overlay.css` 
 [its README](../../packages/ui/README.md#your-own-look) documents. Nothing of the kit's own look is left to see.
 
 To give the shop another look, start with `tokens.css`. The shop's logo is `ShopMark` in `marks.tsx`, and
-`web/icon.svg` is its simpler face for the tab of a browser.
+`web/icon.svg` is its simpler face for the tab of a browser. The logo stands in the masthead of the web page and, in white, at
+the end of the title of every card. In an MCP host, where nothing around a card says whose it is, a wide card has the shop's
+name beside it, and a strip without its card below it has the logo too. That name is in `ShopSign` in `card.tsx`, and
+`mcp/view/index.html` has it for a screen reader.
 
 ## Adding a Flow
 

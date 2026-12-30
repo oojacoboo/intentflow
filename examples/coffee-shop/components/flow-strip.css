@@ -40,6 +40,22 @@
   width: 28px;
 }
 
+/* Shown where a strip stands alone. On paper the cups are printed in blue, and the hand draws the smile */
+.flow-strip .shop-mark {
+  display: none;
+  width: 28px;
+  height: 28px;
+}
+
+.flow-strip .shop-mark-smile {
+  stroke: var(--marker-black);
+}
+
+/* The card below an open strip has it. Its room stays, so that nothing moves under the finger that opens the strip */
+.flow-strip [aria-expanded='true'] .shop-mark {
+  visibility: hidden;
+}
+
 .flow-strip-text {
   flex: 1;
   min-width: 0;
@@ -66,4 +82,10 @@
 /* There is no card to read the rest in */
 .flow-strip output .flow-strip-line {
   display: block;
+}
+
+@media (forced-colors: active) {
+  .flow-strip .shop-mark-smile {
+    stroke: currentColor;
+  }
 }

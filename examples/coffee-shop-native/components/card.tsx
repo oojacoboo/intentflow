@@ -2,6 +2,7 @@ import { Children, type ReactNode, type Ref } from 'react'
 import { View, type HostInstance, type ViewStyle } from 'react-native'
 import { colors, corner } from './design.ts'
 import { useLayout } from './layout.ts'
+import { ShopMark } from './marks.tsx'
 import { OnBlueContext, Print } from './print.tsx'
 
 export interface CardProps {
@@ -16,13 +17,12 @@ export interface CardProps {
   children?: ReactNode
 }
 
-/** A solid printed block with the title, and white paper under it */
+/** A solid printed block with the title and, in the conversation, the shop's mark, and white paper under it */
 export function Card({ titleRef, title, printed, printedGap = 20, children }: CardProps) {
-  const { place, isNarrow, isTight, isStacked } = useLayout()
+  const { place, isNarrow } = useLayout()
   const paddingHorizontal = isNarrow ? 16 : 24
   const isInline = place === 'inline'
   const isSheet = place === 'sheet'
-  const isSmall = isSheet || (place === 'modal' && isTight)
   return (
     // Blue all the way down: it is the edge under the paper, whose own corners stay straight
     <View
@@ -41,18 +41,7 @@ export function Card({ titleRef, title, printed, printedGap = 20, children }: Ca
             paddingHorizontal,
           }}
         >
-          <Print
-            ref={titleRef}
-            accessibilityRole="header"
-            size={isStacked ? 30 : isSmall ? 32 : 40}
-            weight={900}
-            leading={1.05}
-            tracking={-0.03}
-            // Beside the Close button of an overlay
-            style={{ paddingRight: isInline ? 0 : 44 }}
-          >
-            {title}
-          </Print>
+          <Head ref={titleRef} title={title} />
           {printed}
         </View>
       </OnBlueContext>
@@ -74,6 +63,48 @@ export function Card({ titleRef, title, printed, printedGap = 20, children }: Ca
     </View>
   )
 }
+
+/**
+ * The title, with the shop's mark at its right end
+ *
+ * An overlay has Close there, and the shop's sign behind it. Nothing floats in React Native, so that the mark would take
+ * its room from every line. Two words are all that fits beside it on a phone, and the rest goes below both.
+ */
+function Head({ ref, title }: { ref?: Ref<HostInstance> | undefined; title: string }) {
+  const { place, scale, isTight, isStacked } = useLayout()
+  const isSmall = place === 'sheet' || (place === 'modal' && isTight)
+  const size = isStacked ? 30 : isSmall ? 32 : 40
+  const print = { size, weight: 900, leading, tracking: -0.03 } as const
+  if (place !== 'inline') {
+    return (
+      <Print ref={ref} accessibilityRole="header" {...print} style={{ paddingRight: 44 }}>
+        {title}
+      </Print>
+    )
+  }
+  // As high as the capitals. Smaller with larger text, and on a small phone, where "Order 4000" leaves no more of its line
+  const markSize = isTight ? 22 : size * 0.9
+  const [beside = title] = /^\S+ \S+/.exec(title) ?? []
+  const below = title.slice(beside.length).trim()
+  return (
+    <View ref={ref} accessible accessibilityRole="header" accessibilityLabel={title}>
+      <View style={{ flexDirection: 'row', gap: 4 }}>
+        <Print {...print} style={{ flex: 1 }}>
+          {beside}
+        </Print>
+        <ShopMark
+          size={markSize * scale}
+          // In the middle of the line. The drawing ends a little before its own edge
+          style={{ marginTop: ((size * leading - markSize) / 2) * scale, marginRight: -1 }}
+        />
+      </View>
+      {below !== '' && <Print {...print}>{below}</Print>}
+    </View>
+  )
+}
+
+/** Of the title */
+const leading = 1.05
 
 export interface WhiteBoxProps {
   style?: ViewStyle

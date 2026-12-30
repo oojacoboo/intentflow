@@ -12,6 +12,57 @@ body {
   padding: 0.25rem;
 }
 
+/* Nothing around a card or a strip here says whose it is */
+#root .flow-strip .shop-mark {
+  display: block;
+}
+
+/* A phone has no room to spare. The mark takes its own from what is around the text, which keeps its lines */
+@media (max-width: 26rem) {
+  #root .flow-strip button,
+  #root .flow-strip output:not(.visually-hidden) {
+    gap: 6px;
+    padding-inline: 12px;
+  }
+
+  #root .flow-strip .check-mark {
+    width: 24px;
+  }
+
+  #root .flow-strip .shop-mark {
+    width: 24px;
+    height: 24px;
+    /* The text seldom reaches it, and the plus is always there */
+    margin-inline: -5px -1px;
+  }
+}
+
+/* Where "Cancel Order 4327?" would fit on one line without the mark, it has to fit beside it and the name too */
+@container (min-width: 23rem) {
+  #root article:not(.child) .card-with-long-title .card-head {
+    font-size: 1.875rem;
+  }
+}
+
+@container (min-width: 27rem) {
+  #root .shop-sign-name {
+    display: block;
+  }
+
+  /*
+   * Beside a Close button, "Add an Item" just fits on one line. "Cancel Order" just does not, and the number would stand
+   * alone below it
+   */
+  #root .shop-sign {
+    margin-left: 0.45em;
+  }
+
+  /* Balanced beside the name, "Order 4327 Was Placed" would break after "Order" */
+  #root .card-title {
+    text-wrap: wrap;
+  }
+}
+
 /* The card joins its strip */
 .flow-strip + div:not([hidden]) {
   margin-top: 8px;
@@ -46,12 +97,14 @@ article:focus {
 
 /* As wide as the card whose place it takes */
 .child {
+  /* Also while a child that is about to close has no Close button, so that the mark and the title do not move */
+  --close-room: 40px;
   container-type: inline-size;
   position: relative;
   max-width: 28rem;
 }
 
-/* On the line of the title, with its mark at the edge of what is below */
+/* On the line of the title, with its cross at the edge of what is below */
 .child .close-button {
   position: absolute;
   z-index: 1;
@@ -59,14 +112,16 @@ article:focus {
   right: 12px;
 }
 
-/* Also while a child that is about to close has no such button, so that the title does not move */
-.child .card-title {
-  padding-right: 44px;
-}
-
 @container (max-width: 24rem) {
   .child .close-button {
     top: 18px;
     right: 4px;
+  }
+}
+
+/* As in an overlay: with large text the title starts below the mark, so that its first word does not break */
+@container (max-width: 10.4rem) {
+  .child .card-title {
+    clear: right;
   }
 }

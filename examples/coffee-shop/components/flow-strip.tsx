@@ -1,5 +1,5 @@
 import type { Ref } from 'react'
-import { CheckMark, PlusMinus } from './marks.tsx'
+import { CheckMark, PlusMinus, ShopMark } from './marks.tsx'
 import { isSecondPress } from './second-press.ts'
 
 export interface FlowStripProps {
@@ -38,6 +38,7 @@ export function FlowStrip({
         }}
       >
         <StripText title={title} line={line} isDone={isDone} />
+        <ShopMark />
         <PlusMinus isMinus={!isCollapsed} />
       </button>
       {/* The card that would read the problem out is hidden while it is collapsed */}
@@ -52,6 +53,7 @@ export function FlowEnd(text: StripTextProps) {
     <div className="flow-strip">
       <output>
         <StripText {...text} />
+        <ShopMark />
       </output>
     </div>
   )

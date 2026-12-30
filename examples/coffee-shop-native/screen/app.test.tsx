@@ -12,6 +12,7 @@ import {
   type ViewStyle,
 } from 'react-native'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { shopMarkSmile } from '../components/mark-paths.ts'
 import { components } from '../flows/index.ts'
 import type * as connection from './connection.ts'
 import { Root } from './root.tsx'
@@ -94,15 +95,17 @@ const openOrder = async (...items: string[]) =>
 const labelOf = ({ props }: Element) => String(props['accessibilityLabel'] ?? '')
 const isHidden = ({ props }: Element) => (props['style'] as ViewStyle).display === 'none'
 
-const textOf = (node: Element | string): string =>
-  typeof node === 'string' ? node : node.children.map(textOf).join('')
+/** The words that are drawn, with a space between two texts */
+const drawnText = (node: Element | string): string =>
+  typeof node === 'string' ? node : node.children.map(drawnText).filter(Boolean).join(' ')
 
 /** The card of a Flow in the feed, collapsed or not */
 const isCard = ({ props }: Element) => props['testID'] !== undefined
+const cards = () => screen.container.queryAll(isCard)
 
 function titleOf(card: Element): string {
   if (!isHidden(card)) {
-    return `[${textOf(card.queryAll(({ props }) => props['accessibilityRole'] === 'header')[0]!)}]`
+    return `[${drawnText(card.queryAll(({ props }) => props['accessibilityRole'] === 'header')[0]!)}]`
   }
   const [strip] = card.parent!.children as Element[]
   return `(${labelOf(strip!)})`
@@ -128,6 +131,10 @@ const kept = async (key: string, text: string) =>
 
 /** Whether the hand has checked it. The other drawing in a strip is its plus or minus */
 const isChecked = (element: Element) => element.queryAll(({ type }) => type === 'Svg').length === 2
+
+/** The drawings of the shop's logo in it */
+const marksIn = (element: Element) =>
+  element.queryAll(({ props }) => props['d'] === shopMarkSmile).length
 
 const strip = async (name: string | RegExp) =>
   screen.findByRole('button', { name, expanded: false })
@@ -857,6 +864,37 @@ describe('the feed', () => {
     expect(screen.queryByRole('button', { name: 'Go On Without It' })).toBeNull()
     expect(placeholder()).toBe('Two small cappuccinos, please')
     expect(announced).not.toContain('Go On Without It')
+  })
+
+  test("each card has the shop's mark beside its title, and no strip or overlay has one", async () => {
+    openShop()
+    await render(<Root />)
+    await ask('show me the menu')
+    await heading('Menu')
+    await track()
+    expect(cards().map(titleOf)).toEqual([
+      '[Menu]',
+      '(Order 1001 Was Placed. 1 × Latte, large. $5.25.)',
+      '[Order 1001]',
+    ])
+    expect(cards().map(marksIn)).toEqual([1, 1, 1])
+    // Those and the one in the masthead
+    expect(marksIn(screen.container)).toBe(4)
+    expect(marksIn(await strip(/^Order 1001 Was Placed/))).toBe(0)
+    // Two texts beside and below the mark, read out as one
+    expect(screen.getAllByRole('header', { name: /^Order 1001/ }).map(labelOf)).toEqual([
+      'Order 1001',
+    ])
+
+    await pressButton('Cancel Order')
+    await screen.findByRole('header', { name: 'Cancel Order 1001?' })
+    expect(marksIn(overlays()[0]!)).toBe(0)
+    await pressButton('Close')
+    await waitFor(() => expect(overlays()).toHaveLength(0))
+    await openOrder('mocha')
+    await pressButton('Add Item')
+    await heading('Add an Item')
+    expect(marksIn(overlays()[0]!)).toBe(0)
   })
 
   test('Track Order collapses the order', async () => {

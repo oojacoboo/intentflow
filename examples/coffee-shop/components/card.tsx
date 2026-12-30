@@ -1,8 +1,11 @@
 import { Children, type ReactNode, type Ref } from 'react'
+import { ShopMark } from './marks.tsx'
 
 export interface CardProps {
   ref?: Ref<HTMLDivElement>
   title: string
+  /** For a whole question. Alone in an MCP host it is printed smaller, to share its line with the mark and the name */
+  hasLongTitle?: boolean
   /** For one that changes behind something that says the same, so that it is not read out twice */
   isSilent?: boolean
   /** What the shop printed under the title, on the blue */
@@ -11,15 +14,43 @@ export interface CardProps {
   children?: ReactNode
 }
 
-/** A solid printed block with the title, and white paper under it */
-export function Card({ ref, title, isSilent = false, printed, children }: CardProps) {
+/** A solid printed block with the title and the shop's mark, and white paper under it */
+export function Card({
+  ref,
+  title,
+  hasLongTitle = false,
+  isSilent = false,
+  printed,
+  children,
+}: CardProps) {
   return (
-    <div ref={ref} className="card" aria-live={isSilent ? 'off' : undefined}>
+    <div
+      ref={ref}
+      className={hasLongTitle ? 'card card-with-long-title' : 'card'}
+      aria-live={isSilent ? 'off' : undefined}
+    >
       <PrintedBlock>
-        <h2 className="card-title">{title}</h2>
+        <div className="card-head">
+          <ShopSign />
+          <h2 className="card-title">{title}</h2>
+        </div>
         {printed}
       </PrintedBlock>
       {Children.toArray(children).length > 0 && <div className="card-paper">{children}</div>}
+    </div>
+  )
+}
+
+/** The mark, and the name where nothing around the card says whose it is. A screen reader has that from the page */
+function ShopSign() {
+  return (
+    <div className="shop-sign" aria-hidden="true">
+      <ShopMark />
+      <span className="shop-sign-name">
+        Friendly
+        <br />
+        Face
+      </span>
     </div>
   )
 }

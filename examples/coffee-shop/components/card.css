@@ -29,11 +29,43 @@
   border-radius: var(--corner) var(--corner) 0 0;
 }
 
+.card-head {
+  font-size: 2.5rem;
+  line-height: 1;
+}
+
+/* As high as the capitals of the title, which flows around it and so gives it room on its first line only */
+.shop-sign {
+  float: right;
+  display: flex;
+  align-items: center;
+  gap: 0.2em;
+  /* The drawing ends a little before its own edge. A Close button beside it takes its room from this line too */
+  margin: 0.05em calc(var(--close-room, 0px) - 0.05em) 0 0.3em;
+  /* A copy of the card begins with its title */
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.shop-sign .shop-mark {
+  width: 0.9em;
+  height: 0.9em;
+}
+
+/* The page of an MCP host shows it, where there is room */
+.shop-sign-name {
+  display: none;
+  margin-right: 0.133em;
+  font-size: 0.375em;
+  font-weight: 800;
+  line-height: 1.07;
+  letter-spacing: -0.02em;
+}
+
 .card-title {
   margin: 0;
-  font-size: 2.5rem;
+  font-size: inherit;
   font-weight: 900;
-  line-height: 1;
   letter-spacing: -0.03em;
   overflow-wrap: break-word;
   text-wrap: balance;
@@ -97,7 +129,7 @@
 
 /* Large text on a small screen */
 @container (max-width: 16rem) {
-  .card-title {
+  .card-head {
     font-size: 1.875rem;
   }
 }

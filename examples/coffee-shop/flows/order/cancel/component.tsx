@@ -43,6 +43,7 @@ export function CancelOrder() {
   return (
     <FlowFrame
       title={title}
+      hasLongTitle
       printed={
         <>
           <NamePanel

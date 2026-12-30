@@ -58,9 +58,9 @@
   margin: 22px 12px -66px 0;
 }
 
-/* Also while an overlay that is about to close has no Close, so that the title does not move */
-.if-dialog .card-title {
-  padding-right: 44px;
+/* Also while an overlay that is about to close has no Close, so that the mark and the title do not move */
+.if-dialog .card {
+  --close-room: 40px;
 }
 
 .if-dialog-modal .printed-block {
@@ -78,8 +78,15 @@
   padding-top: 18px;
 }
 
-.if-dialog-sheet .card-title {
+.if-dialog-sheet .card-head {
   font-size: 2rem;
+}
+
+@container (min-width: 30rem) {
+  /* Leaves just enough for "Cancel Order 4000?" on one line of a modal */
+  .if-dialog .shop-sign {
+    margin-left: 0.2em;
+  }
 }
 
 @container (max-width: 24rem) {
@@ -89,11 +96,18 @@
 }
 
 @container (max-width: 20rem) {
-  .if-dialog-modal .card-title {
+  .if-dialog-modal .card-head {
     font-size: 2rem;
   }
 
   .if-dialog-modal .if-dialog-close:has(~ .card) {
     margin-block: 18px -62px;
+  }
+}
+
+/* Large text on a small phone. "Cancel" has no room beside the mark and Close, and would break */
+@container (max-width: 10.9rem) {
+  .if-dialog .card-title {
+    clear: right;
   }
 }

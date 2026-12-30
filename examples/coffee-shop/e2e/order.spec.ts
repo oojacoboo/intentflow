@@ -1,5 +1,12 @@
 import type { Locator } from '@playwright/test'
-import { doublePress, expect, picture, test } from './coffee-shop.ts'
+import {
+  doublePress,
+  expect,
+  expectMarkAtEndOfTitle,
+  linesOf,
+  picture,
+  test,
+} from './coffee-shop.ts'
 
 test(
   'orders in words, adds an item, pays, tracks and cancels',
@@ -124,11 +131,6 @@ test('a reload before the tracker has heard of the yes loses nothing of it', asy
   await asked
   // The browser ends the request that the tracker waits for
   await page.reload()
-  // Safari and Firefox let the page say so too before it is gone. In Firefox, what it logged can be gone with the page
-  // before the test has read it
-  await shop.expectProblem(
-    /orders\/\d+: (net::ERR_ABORTED|NS_BINDING_ABORTED|Load request cancelled)$|^"?IntentFlow \w+ failed.*( The shop cannot be reached| JSHandle@object Error$)/,
-  )
   await expect(question.getByRole('button', { name: 'Cancelling' })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 
@@ -136,6 +138,12 @@ test('a reload before the tracker has heard of the yes loses nothing of it', asy
   await expect(question).toBeHidden()
   await expect(tracking.getByText('Cancelled', { exact: true })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
+  // Safari and Firefox let the page say so too before it is gone. In Firefox, what it logged can be gone with the page
+  // before the test has read it. The page that comes back can ask for the order twice at once and give up its first
+  // request, which Safari reports only once that request is let go
+  await shop.expectProblem(
+    /orders\/\d+: (net::ERR_ABORTED|NS_BINDING_ABORTED|Load request cancelled)$|^"?IntentFlow \w+ failed.*( The shop cannot be reached| JSHandle@object Error$)/,
+  )
 })
 
 test('Enter that is held on an answer does nothing to the tracker after it', async ({
@@ -299,6 +307,60 @@ test('the card of an overlay fills it, with Close on the line of its title', asy
   expect(card).toEqual(dialog)
   expect(close.y).toBeLessThan(title.y)
   expect(close.y + close.height).toBeGreaterThan(title.y + 40)
+})
+
+test("each card has the shop's mark at the end of its title, and only the masthead has the name", async ({
+  shop,
+  page,
+}) => {
+  await shop.say('Show me the menu')
+  await expect(shop.flow('Menu')).toBeVisible()
+  const tracking = await shop.track(await shop.order())
+  for (const card of [shop.flow('Menu').locator('.card'), tracking.locator('.card')]) {
+    // oxlint-disable no-await-in-loop -- one after the other
+    await expect(card.locator('.shop-mark')).toHaveCount(1)
+    await expect(card.locator('.shop-mark')).toBeVisible()
+    await expect(card.locator('.shop-sign-name')).toBeHidden()
+    await expectMarkAtEndOfTitle(card)
+    // oxlint-enable no-await-in-loop
+  }
+  const strip = shop.strip(/^Order \d+ Was Placed/)
+  await expect(strip).toBeVisible()
+  await expect(strip.locator('.shop-mark')).toBeHidden()
+  await expect(page.getByRole('banner').locator('.shop-mark')).toBeVisible()
+
+  // Close stays at the edge, with the mark inside of it
+  await tracking.getByRole('button', { name: 'Cancel Order' }).click()
+  const question = shop.overlay('Cancel Order')
+  const [mark, close] = await Promise.all([
+    boxOf(question.locator('.shop-mark')),
+    boxOf(question.getByRole('button', { name: 'Close' })),
+  ])
+  expect(mark.x + mark.width).toBeLessThanOrEqual(close.x)
+  expect(mark.y).toBeGreaterThan(close.y)
+  expect(mark.y + mark.height).toBeLessThan(close.y + close.height)
+  await expectMarkAtEndOfTitle(question.locator('.card'))
+  // A modal is just as wide as the widest number takes
+  const title = question.locator('.card-title')
+  await title.evaluate((heading) => (heading.firstChild!.textContent = 'Cancel Order 4000?'))
+  expect(await linesOf(title)).toEqual(['Cancel Order 4000?'])
+})
+
+test('the number of an order stays beside the mark on the smallest phones', async ({
+  shop,
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 640 })
+  // Opened as wide as before, it has "Under the Hood" in the place of the conversation
+  await page.reload()
+  const card = (await shop.track(await shop.order())).locator('.card')
+  for (const width of [320, 326, 332, 340]) {
+    // oxlint-disable no-await-in-loop -- one after the other
+    await page.setViewportSize({ width, height: 640 })
+    expect(await linesOf(card.locator('.card-title')), `${width}`).toHaveLength(1)
+    await expectMarkAtEndOfTitle(card)
+    // oxlint-enable no-await-in-loop
+  }
 })
 
 test.describe('an order cancelled in words', () => {
