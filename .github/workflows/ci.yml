@@ -15,6 +15,8 @@ concurrency:
 permissions:
   contents: read
 
+# The jobs run side by side, each on a machine of its own, so each builds the image and installs the
+# dependencies. CI is set on the runner and passed to the container, where pnpm then refuses an outdated lockfile
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -25,7 +27,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # CI is set on the runner and passed to the container, where pnpm then refuses an outdated lockfile
       - name: Build the image and install dependencies
         run: make init
 
@@ -41,38 +42,84 @@ jobs:
       - name: Test the packages as they are published
         run: make test-packages
 
-      - name: Build the website and the documentation
-        run: make build-site
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      # One engine's failure says nothing about the other two
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Test the website in a browser
-        run: make test-site
+      - name: Build the image and install dependencies
+        run: make init
 
-      - name: End-to-end tests in Chromium, Firefox and WebKit
-        run: make test-e2e browser=all
+      # A step that runs out of time fails, and the traces are kept. A job that runs out is cancelled, and they
+      # are not. So the step's limit leaves 15 minutes of the job's for the steps before it and for the upload
+      - name: End-to-end tests
+        run: make test-e2e browser=${{ matrix.browser }}
+        timeout-minutes: 35
 
       - name: Keep the Playwright traces
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-results
-          path: |
-            examples/coffee-shop/test-results
-            site/test-results
+          name: playwright-results-${{ matrix.browser }}
+          path: examples/coffee-shop/test-results
           if-no-files-found: ignore
 
-      # What the tests above passed on is what the deploy job publishes
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      # Its own name for each attempt: a run that is started again uploads the site once more, and the deploy
+      # refuses a name that two artifacts of the run have
+      pages-artifact: github-pages-${{ github.run_attempt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the image and install dependencies
+        run: make init
+
+      - name: Build the website and the documentation
+        run: make build-site
+
+      - name: Test the website in a browser
+        run: make test-site
+        timeout-minutes: 10
+
+      - name: Keep the Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results-site
+          path: site/test-results
+          if-no-files-found: ignore
+
+      # What was tested here is what the deploy job publishes, once the other jobs have passed too
       - name: Upload the site
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && !github.event.repository.fork
         uses: actions/upload-pages-artifact@v5
         with:
+          name: github-pages-${{ github.run_attempt }}
           path: site/dist
           include-hidden-files: true
 
   deploy:
-    if: github.ref == 'refs/heads/main'
-    needs: check
+    # Not from a fork, whose main is not the one the website is made from
+    if: github.ref == 'refs/heads/main' && !github.event.repository.fork
+    needs: [check, e2e, site]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Longer than the 10 minutes after which the action gives up by itself
+    timeout-minutes: 15
     permissions:
       pages: write
       id-token: write
@@ -83,3 +130,5 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+        with:
+          artifact_name: ${{ needs.site.outputs.pages-artifact }}
