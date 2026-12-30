@@ -1,7 +1,6 @@
-# Deferred and Untested
+# Deferred
 
-What version 0.1 leaves out, why, and what nobody has tried yet. The original design described most of the first
-list, so you may be looking for it.
+What version 0.1 leaves out, and why. The original design described most of it, so you may be looking for it.
 
 ## Not Built
 
@@ -27,33 +26,9 @@ list, so you may be looking for it.
 | Tools that ask for approval (`needsApproval`) in `aiSdkAgent` | A Flow is what asks the user here | Make a Flow of what needs a yes |
 | XState 6 | It was still in beta when this was written | XState 5, from 5.33 |
 | Clients in Swift and Kotlin | One would need the state machines of the Flows, and not only a screen for each state. XState runs in JavaScript | [React Native, or a web view](../guides/react-native-and-native-apps.md) |
+| Code for Siri and for Gemini on Android: App Intents and AppFunctions | They are Swift and Kotlin in your own app, compiled in, and both systems still change | Write the intent or the function yourself, and open the Flow with `invoke`: [Siri and App Intents](../targets/siri-and-app-intents.md), [Android](../targets/android.md) |
 
 Timers and actors inside a Flow's machine (`after`, `invoke`) are not on this list, because they are refused on
 purpose: no machine runs between two events. Work belongs in an event handler.
 
-## Built, and Never Tried
-
-| What | What was done instead |
-|---|---|
-| Matching with a live model (`llmMatcher`) | Mock models and prepared provider responses. No request has gone to a provider |
-| The agent loop with a live model (`aiSdkAgent`) | Mock models, and a scripted one in the example's browser tests. How well a real model works with the tools and the instructions is not known |
-| The example with an Anthropic or OpenAI key | The key goes to a local server that stands in for the provider |
-| Claude Code with a real sign-in, answering in the example's web page | A stand-in program that prints the output Anthropic documents. The real one was asked for its version and its `--help`; nobody has signed in, and it has answered nothing |
-| Claude Code and Codex as MCP hosts of the example | Claude Code 2.1.358 and Codex 0.180.0 accept the commands that `make start` prints, an address for the first and a stdio command for the second. On December 28, 2026, Claude Code opened and changed orders of the shop with a real model, and nobody has placed one through it. The authors have not seen Codex use the shop with a real model |
-| Claude Desktop as an MCP host of the example | The command of the entry that `make start` prints was run by hand, with only `HOME` and the `PATH` of the entry, and answered with its tools. On December 27, 2026, the app showed an order as a card, and its buttons worked. On December 28, 2026, a press on **Place Order** was refused there: the app had started the command twice, and the press went to the other process than the one that made the card, which signed with a secret of its own. All MCP processes of the example now share one. On December 29, 2026, the press was taken there, although the app had started the command twice again. The tracker opened from the placed order, **Cancel Order** showed the question in the tracker's place, the tracker came back as cancelled, and a card heard of what another card did. Later that day, the question [stayed until the tracker had heard](../concepts/state-and-events.md#child-flows) of the answer. Not seen there yet: whether the app can ask its user a question, and a payment that is declined |
-| The ChatGPT desktop app, Cursor, Visual Studio Code, Antigravity, Gemini CLI, Windsurf (Devin Desktop), Zed, Cline and goose as MCP hosts of the example | Nothing. [What to type or paste](../../examples/coffee-shop/README.md#connect-your-agent) follows the documentation of each, read on December 27, 2026 |
-| MCP Apps in a real host, such as Claude or ChatGPT, past the order that was placed, tracked and cancelled in Claude Desktop | The official MCP SDK as the client, and the view in Chromium, Firefox and WebKit inside a small host page of our own |
-| [Older cards](../guides/mcp-integration.md#older-cards) that close or collapse, in a real host | The views in one browser, in a small host page of our own. No host promises that its cards hear each other |
-| [How much a model writes](../guides/mcp-integration.md#what-the-model-says) beside a card in the Claude desktop app, or in any host that draws the cards | Tests of the text it gets, and a measurement on December 28, 2026, with Claude Code as the host and a switch that made the server treat it as one with cards: 8 to 12 words under an open Flow. The Claude desktop app was tried the same day with earlier words and kept to one line. Later that day, with the words of today, the model wrote one line to the customer there: "Check the size and payment, then place your order above." More than these few lines was not seen |
-| [A card that is drawn again](../guides/mcp-integration.md#when-a-host-draws-a-card-again), and the view state of a real host | The same small host page |
-| Safari on a Mac or a phone, and Firefox on a phone | The browser tests run in Chromium, Firefox and WebKit, Safari's engine, on Linux, also in the size of a phone |
-| React Native on a device, and on Android | The [app](../../examples/coffee-shop-native/README.md) ran in the iPhone simulator on December 26, 2026, with keywords. It also runs in Node, on React Native's own JavaScript and against the shop's real API, and Metro bundles it. [React Native and Native Apps](../guides/react-native-and-native-apps.md#what-was-tested) has the details |
-| The runtime, the keyword matcher and the texts of IntentFlow on Hermes, past that one run | In the simulator an order was opened, changed and placed in words, and a question was answered. The rest runs in Node and in browsers, and the source is checked for functions that Hermes lacks |
-| A screen reader | The roles, names, focus and live regions, in tests. Nobody has listened to a Flow |
-| An AG-UI agent that is not ours, behind `agUiAgent` | Our own endpoint, and scripted streams |
-| Runtimes other than Node, for the endpoint and the MCP server | They use nothing from Node, but Bun, Deno, edge workers and Next.js were not run |
-
 The packages are not on npm yet.
-
-If you try one of these, an [issue](https://github.com/oojacoboo/intentflow/issues) with what you found is
-welcome, whether it worked or not.

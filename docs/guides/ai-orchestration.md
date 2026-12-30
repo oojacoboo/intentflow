@@ -3,7 +3,7 @@
 A **matcher** decides what a message asks for: usually an intent. It gets the text and the Flows the user may
 open. It can name the intent of one of them, choose an event for an open Flow, close the active one, ask a
 question, or answer in words. The client checks its choice before anything happens. A model can pick a
-screen and pass on what the user said. It cannot write a screen, fill in its data, or do something the user
+Flow and pass on what the user said. It cannot write a screen, fill in its data, or do something the user
 could not do by clicking.
 
 A matcher makes one choice for each message. For a model that talks, looks things up and takes several steps, see
@@ -26,9 +26,8 @@ export const client = createFlowClient({ registry, matcher: keywordMatcher() })
 
 A model comes in for the hard messages, [behind a route of yours](#a-model-behind-a-route).
 
-**No model has been run live yet.** `llmMatcher` was tested with the AI SDK's mock models
-and prepared provider responses. The example app matches by keywords, and with a model it runs an agent and no
-matcher, so it does not show `llmMatcher` at work.
+The example app matches by keywords, and with a model it runs an agent and no matcher, so it does not show `llmMatcher`
+at work.
 
 ## From a Prompt to a Flow
 

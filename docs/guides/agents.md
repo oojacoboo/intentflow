@@ -75,8 +75,7 @@ the environment of the server.
 **One message takes a new request each time the model has called a tool of the page**, and any process can answer it. That
 is the price of an endpoint that holds nothing: such a call takes a round trip more.
 
-**The agent has not been run against a live model yet.** Its tests use the AI SDK's mock models, in the example's
-browser tests too. To try it with a model of your own, run `make init` in the repo and choose one; see the
+To try the agent with a model of your own, run `make init` in the repo and choose one; see the
 [coffee shop](../../examples/coffee-shop/README.md).
 
 ## An Agent or a Matcher
@@ -94,7 +93,7 @@ agent goes on until the request is answered. A client has one or the other, and 
 | The answer in words | Arrives whole | Arrives as it is written |
 | Works without a model, and without a server | Yes, by keywords | No |
 
-Take a matcher when a message should open the right screen and little else. It is cheaper, faster and easier to
+Take a matcher when a message should open the right Flow and little else. It is cheaper, faster and easier to
 predict. Take an agent when people ask questions, change their mind, or want things that need a look at your data
 first. The Flows, hydrators, handlers and components are the same for both, so you can begin with one and move
 to the other.
@@ -387,8 +386,6 @@ that change something, and those would run without a question. The connection is
 may read has to be fit for all of them. For a connection with a user's own credentials, write a `run` around the agent
 that opens it, passes its tools to an `aiSdkAgent` and closes it when the answer is done.
 
-This was tried with a mock model and a small MCP server over HTTP, not with a real service.
-
 ## What the User Sees
 
 The page shows the answer as it is made: text a few words at a time, the call of each tool with its input and its
@@ -484,7 +481,7 @@ limit the requests of each user there; see [Deployment](deployment.md#the-endpoi
 
 **Which model.** The agent has to plan and to read results, so start with a capable one. The example offers
 `claude-opus-5-6`, `claude-sonnet-5-6` and `claude-haiku-5-5` from Anthropic, from the dearest to the cheapest, and
-`gpt-6.2-sol` with three others from OpenAI. Which of them do well with your Flows is for you to try; this project has not.
+`gpt-6.2-sol` with three others from OpenAI. Which of them do well with your Flows is for you to try.
 The agent sets no sampling or reasoning options, because some current models refuse them. What a model costs, and how
 to limit it, is in [Deployment](deployment.md#the-endpoint).
 
@@ -570,13 +567,11 @@ To end the answer with a sentence of your own, throw a `FlowError`; the user rea
 
 **In the client**, `agent` is any object with a `run` function that answers a whole message, with tools that it calls
 itself. `agUiAgent` is one. Write another for a model that runs on the device, or for a connection of your own to your
-server. The [README of the core package](../../packages/core/README.md#your-own-agent) has a complete one, and a test runs
-it.
+server. The [README of the core package](../../packages/core/README.md#your-own-agent) has a complete one.
 
 An agent framework that speaks AG-UI already needs neither: `agUiAgent({ url })` asks any AG-UI agent that leaves the
 calls of the page's tools to the page. Every message and every call needs an id of its own there: one that an earlier step
-had ends the answer with an error. This was tested with scripted streams, not with another framework. What travels is
-in [Transport](../protocol/transport.md).
+had ends the answer with an error. What travels is in [Transport](../protocol/transport.md).
 
 ### A Program as the Agent
 
@@ -592,7 +587,7 @@ call that was refused or has failed, or a Flow that was closed, the program star
 
 That has a price. There is no closing sentence under the Flow, and a message that asks for two things gets the first one
 only, so the user has to ask again for the second. That holds for two changes of an open Flow too. The program is told so in
-its instructions, and is to say before the call what is left; no real model has shown yet whether it does. A model behind
-`aiSdkAgent` reads every result and has neither limit. The bridge was tested with a stand-in for the program, never with a real sign-in.
+its instructions, and is to say before the call what is left. A model behind `aiSdkAgent` reads every result and has
+neither limit.
 
 An agent that somebody uses outside your page has no such problem. It connects to [your MCP server](mcp-integration.md).

@@ -36,6 +36,12 @@ catalogs:
     '@fontsource-variable/libre-franklin':
       specifier: ^5.3.1
       version: 5.3.1
+    '@fontsource-variable/schibsted-grotesk':
+      specifier: ^6.0.1
+      version: 6.0.1
+    '@fontsource-variable/spline-sans-mono':
+      specifier: ^6.0.1
+      version: 6.0.1
     '@fontsource/covered-by-your-grace':
       specifier: ^5.3.1
       version: 5.3.1
@@ -610,6 +616,12 @@ importers:
       '@ai-sdk/openai':
         specifier: 'catalog:'
         version: 4.0.144(zod@4.6.7)
+      '@fontsource-variable/schibsted-grotesk':
+        specifier: 'catalog:'
+        version: 6.0.1
+      '@fontsource-variable/spline-sans-mono':
+        specifier: 'catalog:'
+        version: 6.0.1
       '@hono/node-server':
         specifier: 'catalog:'
         version: 2.2.0(hono@5.0.5)
@@ -1597,6 +1609,12 @@ packages:
 
   '@fontsource-variable/libre-franklin@5.3.1':
     resolution: {integrity: sha512-pjWTrc/QID+z7QxHO8mwSiOnRJyu1fPNm85fOQjbtOQjPRl5keeoHryOqu5zeeUx8pf45FfaImVsBzJNgvAQJg==}
+
+  '@fontsource-variable/schibsted-grotesk@6.0.1':
+    resolution: {integrity: sha512-zFRV+tYg8CNX9I22UvAG/RGOj+oeobfH2DeyVcyoDWvsiXXjpPx/hs0glx5LDWc3kAB99RvncrB5gG2yJfv+pw==}
+
+  '@fontsource-variable/spline-sans-mono@6.0.1':
+    resolution: {integrity: sha512-UJbWEMOmrYJa3h0aYTyJhmkBd2FVuESf14aGi2XDtECVjuJNKmPADD/UmlWdKrzi7Wbi6GTzOuZIkTPDUPqgJA==}
 
   '@fontsource/covered-by-your-grace@5.3.1':
     resolution: {integrity: sha512-4Mp9Dzd6MQVZhyI02KBf58O6uoI4M1VjS+79lSGsxZJpGQXR62cYEYGuHmY2DwdT3bJx5ZqGYQmedOyXf9KTEw==}
@@ -6263,6 +6281,10 @@ snapshots:
       js-yaml: 4.3.3
 
   '@fontsource-variable/libre-franklin@5.3.1': {}
+
+  '@fontsource-variable/schibsted-grotesk@6.0.1': {}
+
+  '@fontsource-variable/spline-sans-mono@6.0.1': {}
 
   '@fontsource/covered-by-your-grace@5.3.1': {}
 

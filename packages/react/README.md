@@ -178,8 +178,7 @@ their data out of it.
 
 The endpoint can be any AG-UI agent that leaves the calls of the client's tools to the client. Its own tools run where
 it is, and the page shows the calls. A tool that neither side has ends the answer with an error, and so does an id that
-an earlier step had, because every message and every call needs one of its own. This was tested with
-`createAgentHandler` and with scripted streams, not with another agent framework.
+an earlier step had, because every message and every call needs one of its own.
 
 `toolCalls` has an entry for each call, for a line that says what goes on. Each has an `id`, the tool's `name`
 (`order_place` for the Flow `order.place`), its `input`, a `status`, and the `result` once there is one. `messageId` is
@@ -391,8 +390,7 @@ The client also needs `crypto.getRandomValues` to make its ids, with or without 
 it. Install it before anything else is imported: with the package `react-native-get-random-values`, or in an Expo app
 with a
 [file that takes it from `expo-crypto`](https://github.com/oojacoboo/intentflow/blob/main/examples/coffee-shop-native/random-values.ts).
-The stream is read with `TextDecoder`, which React Native 0.88 has, and not every version before it. This setup has
-not been tried on a device yet:
+The stream is read with `TextDecoder`, which React Native 0.88 has, and not every version before it. This is the setup:
 
 ```tsx ignore
 import './random-values'

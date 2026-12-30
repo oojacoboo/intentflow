@@ -19,6 +19,13 @@ which Git ignores.
 ## Where Things Are
 
 - `index.md` is the home page; its styles are in `.vitepress/theme/home.css`.
+- The colors and the type of the whole site are in `.vitepress/theme/style.css`, for light and dark mode. The colors
+  of code are in `.vitepress/code-theme.ts`. The fonts come from npm packages, so no page asks another host for them.
+- The mark is in `public/`: `mark-on-lime.svg` stands in the navigation in light mode and `mark-on-ink.svg` in dark mode.
+  `icon.svg`, the icon of the browser's tab, is a lime tile with the mark without its button, which would be too small
+  to see there.
+- `public/promo.mp4` is the film on the home page and `public/promo-poster.webp` the picture that stands there until
+  someone plays it. Both are made outside this repo, so a new cut replaces the two files.
 - The documentation is the Markdown in `docs/` at the root of the repo. `docs/README.md` becomes
   `/docs/`, and `docs/concepts/flows.md` becomes `/docs/concepts/flows`.
 - A page's description, for search engines and link previews, is the start of its first paragraph. To write

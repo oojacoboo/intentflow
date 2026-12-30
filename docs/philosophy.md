@@ -67,7 +67,7 @@ This is not a limitation to work around. It is what lets you put a payment behin
 
 ### The Client Holds the Flow, the API Decides
 
-A Flow is a screen, and a screen belongs to the client. Its state machine and its data live where the user looks at it:
+A Flow is something a person goes through, step by step, and it belongs where they are: in the client. Its state machine and its data live where the user looks at it:
 in the page, in the app, or in the card inside a chat. Choosing a size asks nobody.
 
 Your API is the contract. A Flow calls it like any other client of yours: to read what it shows, and to do what the
@@ -100,6 +100,7 @@ an MCP host shows. A model in an MCP host reads the same Flow as text, made from
 This does not mean one component for every platform at any price. A component that needs to know where it is
 can ask, and a client can register another component for the same Flow. [Rendering](concepts/rendering.md)
 and [React Native and Native Apps](guides/react-native-and-native-apps.md) say what works where today.
+[Where Your Flows Can Run](targets/README.md) says what it takes to ship to each place.
 
 ## What IntentFlow Is Not
 

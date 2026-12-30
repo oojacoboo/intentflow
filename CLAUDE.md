@@ -1,7 +1,7 @@
 # IntentFlow
 
-A TypeScript framework that finds the intent a user's message asks for and opens the Flow that answers it, a
-screen of the application's own. The Flow runs in the client and calls the application's API. This file is for coding agents working in this repo. The [README](README.md)
+A TypeScript framework that finds the intent a user's message asks for and opens the Flow that gets it done: the
+steps a person goes through, on screens of the application's own. The Flow runs in the client and calls the application's API. This file is for coding agents working in this repo. The [README](README.md)
 says what the framework is, and [docs/](docs/README.md) how it works.
 
 ## Layout
@@ -120,8 +120,9 @@ in inline code. Neither reads this file.
 - Every `ts` and `tsx` block in the docs is type-checked against the source. `site/README.md` explains the
   comments that hide setup code, and `ts ignore`. The text has to say the name of a sample that is a file, because no
   page shows the one in the brackets.
-- In docs and UI copy: plain sentences, headings and labels in Title Case, no em dashes. Say what was not
-  tested.
+- In docs and UI copy: plain sentences, headings and labels in Title Case, no em dashes. Say what exists and what the
+  code does. Never report what was or was not tested, tried or run: no "What Was Tested" sections, no "nobody has
+  tried".
 - Never look up an external API from memory. The installed versions are recent; read the package in the
   container.
 

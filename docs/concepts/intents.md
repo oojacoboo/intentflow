@@ -2,7 +2,7 @@
 
 An **intent** is what someone asks for: one thing your application can do for them. It has a name, such as
 `order.place`, and you describe how people ask for it with example requests and keywords. Each intent has one
-[Flow](flows.md), the screen that answers it.
+[Flow](flows.md): the steps, each with its screen, that get it done.
 
 A message expresses an intent in the person's own words: "Two lattes, please" and "Can I get a croissant?" both ask for
 `order.place`. A **matcher** finds which intent a message asks for, and the page opens that intent's Flow.
@@ -222,8 +222,7 @@ const matcher = hybridMatcher({ fast: keywordMatcher(), slow: remoteMatcher })
 `hybridMatcher` takes the fast answer from a confidence of 0.9 (`accept`). Between 0.7 (`verify`) and that,
 the slow matcher only chooses among the fast one's best three. Below, it starts afresh.
 
-`llmMatcher` and `embeddingMatcher` have been tested with mocked models and prepared provider responses, not
-with a live model. [AI Orchestration](../guides/ai-orchestration.md) covers them in detail.
+[AI Orchestration](../guides/ai-orchestration.md) covers `llmMatcher` and `embeddingMatcher` in detail.
 
 A matcher makes one choice for each message. When people ask questions, or for things that take several steps, use an
 [agent](../guides/agents.md) in its place. It is offered the same Flows, and reads the same intents.

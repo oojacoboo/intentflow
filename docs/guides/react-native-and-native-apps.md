@@ -10,8 +10,11 @@ does, and the definitions, the matching and the handlers are the same. What diff
 | [A web view](#a-web-view) | Nothing new for the Flows | Screens that are web pages, and a bridge for all that is native |
 
 The repo has an app that takes the first route: the [coffee shop in React
-Native](../../examples/coffee-shop-native/README.md), for Expo Go. That app has run in the iPhone simulator and on no device, and
-nobody has tried the other two routes. [What Was Tested](#what-was-tested) says how far each one got.
+Native](../../examples/coffee-shop-native/README.md), for Expo Go.
+
+**To have a phone's assistant open a Flow** in such an app, you write an App Intent in Swift or an AppFunction in Kotlin.
+[Siri and App Intents](../targets/siri-and-app-intents.md) and [Android](../targets/android.md) say how, and where
+IntentFlow takes over.
 
 **There is no way in Swift or Kotlin alone.** A client runs the state machines of the Flows and calls your API, so one in
 another language would need the machines, not only a screen for each state. There is no protocol to follow for that. An app
@@ -149,7 +152,7 @@ function Flows() {
 }
 ```
 
-These two samples are not compiled with the others. The app has the same in files that are:
+The app has the same in its own files:
 [`random-values.ts`](../../examples/coffee-shop-native/random-values.ts),
 [`index.ts`](../../examples/coffee-shop-native/index.ts), which imports it first,
 [`connection.ts`](../../examples/coffee-shop-native/screen/connection.ts),
@@ -228,8 +231,7 @@ It takes half a megabyte off the coffee shop's bundle for iOS. The app's own
 ### The Primitives
 
 `@intentflow/ui` has a second build for React Native, with the same names, props and types. Metro picks it by the
-`react-native` export condition, which is on by default since React Native 0.79. **It is experimental**: it was
-tested without a device.
+`react-native` export condition, which is on by default since React Native 0.79. **It is experimental.**
 
 These differ from the web:
 
@@ -262,7 +264,7 @@ Inside that screen, everything above applies unchanged.
 
 What you take on is the JavaScript runtime and its size, React Native's upgrades, and a bridge between the two
 halves: the app gives the React side the credential for your API, and the React side tells the app when a Flow asks for
-something native. IntentFlow has no code for this, and nobody has tried it with IntentFlow.
+something native. IntentFlow has no code for this.
 
 ## A Web View
 
@@ -274,21 +276,9 @@ Load your web app, or a page of it that holds only the conversation and the Flow
   [platform actions](../reference/deferred.md).
 - **It looks and scrolls like a web page.** The keyboard, the back gesture and offline screens need care.
 
-The web client was tested in Chromium and in WebKit, the engine that `WKWebView` uses, both on Linux and also in the
-size of a phone. It was not tried in Safari itself, nor in a web view of either system. Try this one on a device first.
+Try this route on a device first.
 
-## What Was Tested
-
-| What | How far |
-|---|---|
-| `@intentflow/react` | Its source is checked for browser globals and `react-dom`. Its own tests run in jsdom. The tests of the [app](../../examples/coffee-shop-native/README.md#what-is-tested) run it on React Native's JavaScript in Node, against the shop's real API |
-| The runtime, the keyword matcher and the texts of IntentFlow on Hermes | In the iPhone simulator, with the app in Expo Go: an order was opened, changed and placed in words, a question was answered, and an order was tracked and cancelled, and the conversation was [started over](../concepts/state-and-events.md#starting-over). Their source is also checked for functions that Hermes lacks |
-| The setup under [Connecting](#connecting) | In the app's tests, in Node, with stand-ins for `expo/fetch`, `expo-crypto`, the safe area, the storage and the drawings. `index.ts`, which imports `random-values.ts` first, ran in the iPhone simulator with keywords, so without a model. That `expo/fetch` streams and returns a redirect was read in its source for iOS and Android, not run |
-| The bundle | Metro bundles the app for iOS and Android with Expo SDK 58: from the packages as they are published, and from their source. Neither has `react-dom` or a module of Node in it |
-| The React Native build of `@intentflow/ui` | Type-checked, and unit-tested with React Native 0.88's own JavaScript in Node, where the native side is replaced |
-| Layout, gestures, keyboard and screen readers on iOS and Android | The app's screens were seen and pressed in the iPhone simulator. The keyboard on the screen, screen readers, a device and all of Android: never |
-| React Native inside a native app | Never |
-| The web client in a web view | Never |
+## Run the Native Tests
 
 Run the native tests with `make test package=ui` and `make test package=coffee-shop-native`, and Metro with
 `make build`, which builds the packages first. The tests are in [`packages/ui/src/native`](../../packages/ui/src/native/) and

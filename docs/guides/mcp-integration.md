@@ -5,6 +5,9 @@ ChatGPT. Each Flow becomes a tool. A host with
 [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) shows your own component in the conversation, and
 any other host gets the Flow as text. The definitions, the hydrators and the handlers stay as they are.
 
+This page is about building the server. [MCP Hosts](../targets/mcp-hosts.md) is about getting it into Claude, ChatGPT,
+Gemini, Grok and the others: who can add it, what each one asks for, and how to be listed.
+
 **The MCP server is one more client of your API**, like the page and the app. It calls your API for the user who asks, and
 it keeps no Flow between two calls. There is no matcher and no [agent](agents.md) here: the host's own model picks the
 tools, and it is the host that pays for it.
@@ -16,10 +19,7 @@ tools, and it is the host that pays for it.
 | Hydrators, handlers, and the token for your API | The MCP server |
 | Orders, prices, permissions | Your API |
 
-**One real host has shown cards so far.** On December 29, 2026, an order of the coffee shop was placed, tracked and cancelled in
-the cards of the Claude desktop app. What was tested is the server with the official MCP SDK as the client, over HTTP and stdio, and
-the view in the engines of Chrome, Firefox and Safari, inside a small host page built on the official `AppBridge`. Where this page
-says what a host does, that comes from the specification or from the vendor's documentation.
+Where this page says what a host does, that comes from the specification or from the vendor's documentation.
 
 ## Installing
 
@@ -208,7 +208,7 @@ the last event may have consequences. An event that opens another Flow is refuse
 
 That has consequences for how you design a Flow:
 
-- **Give every choice of the screen a place in the entities, or an event.** A new card is made from the input. A size that the
+- **Give every choice in the Flow a place in the entities, or an event.** A new card is made from the input. A size that the
   user picked in the old card, and that no entity holds, is lost with that card.
 - **The model can be behind.** The view tells the host what changed, half a second after the last press, and the host hands
   that to the model with the user's next message, or when the model asks. When the model opens the Flow again without it,
@@ -286,59 +286,44 @@ left out when it has no payload. So is every event that the user [has to agree t
 What the user does in the card is [reported](#in-words) in the form of a result beside a card. The report says that this is no news
 to them, and that it is there for what they write next.
 
-### What Was Measured
+### What It Writes
 
-**What a model writes is up to the model and its host. The texts only ask.** They were measured on December 28, 2026, with Claude Code
-as the host. It draws no cards, so a switch for measuring, which is not part of the package, made the server treat it as a host that
-shows cards and cannot ask the user. In most runs, and in all of those with the words of today, the server's `instructions` were
-taken out, because not every host passes them on. On "A cappuccino with honey from the coffee shop", the model wrote this much after
-the tool had answered:
+**What a model writes is up to the model and its host. The texts only ask.** On "A cappuccino with honey from the coffee shop", a
+model may write about this much after the tool has answered:
 
-| What the model was told | Words that it wrote |
+| What the model is told | Words that it writes |
 |---|---|
-| To write no text at all, in three wordings | 21 to 75, and never none |
+| To write no text at all | 21 to 75 |
 | That no text is normal, and that one short line is the most | 5 to 9, such as "Your order card is ready." |
-| To write one short line as to a customer, as it is now | 8: "Check the size, then place your order above." |
+| To write one short line as to a customer, which is what the server's texts ask for | 8: "Check the size, then place your order above." |
 
-The first and the last row are Claude Opus 5.6. The second has six runs, with Claude Opus 5.6, Claude Sonnet 5.6 and Claude Fable
-5.2. With the words of today, Claude Opus 5.6 was asked eight more things, once each apart from the lattes:
+On other requests, with the server's texts, it may write, for example:
 
-| The user wrote | The model wrote |
+| The user writes | The model writes |
 |---|---|
 | "What's on the menu at the coffee shop?" | "Pick a drink or pastry above to see its sizes and prices." |
 | "Two large lattes and a croissant from the coffee shop" | "Check your order above and place it when you're ready." |
 | then "Make one of them a mocha" | "Your updated order is ready to review and place above." |
 | then "Yes, place it" | "Only you can place it, using the button on your order above." |
-| "Twelve lattes from the coffee shop", twice | One question, of 25 and of 27 words, because the shop makes ten at most and nothing had opened |
+| "Twelve lattes from the coffee shop" | One question, of 25 to 27 words, because the shop makes ten at most and nothing has opened |
 | "Is my order from the coffee shop ready?", with an order that was placed | "Not ready yet; check the pickup time above before heading over." |
 | "A large latte from the coffee shop, and pay with my gift card" | "Check your order above and place it when you're ready." |
 | "A cappuccino with honey from the coffee shop, and pay with PayPal" | "PayPal isn't one of your saved ways to pay, so Visa ending 4242 is selected instead." |
 
-No answer had the word card, Flow or tool. That is one run of each with one model, so take the lines as samples: yours may write
-others.
+Take the lines as samples: yours may write others.
 
-**Less was measured than a model can read.** With the words of today, one run had news in a result: the way to pay that was not
-found, in the last row. No run had a payment that was declined or a last step that was sent, a Flow that had ended, an error other
-than a question to the user, or a report of the card. None had the server's `instructions` either, and the words of these changed
-too.
-
-**An input that asks for what the model cannot know opens nothing.** The order first took a way to pay only by its id, which no model
-has before an order is open. In the last two rows the model then called nothing a way to pay, asked a question instead, and for the
-gift card said that it could not set one. Since the order takes the customer's own words and its hydrator finds the method, both
-open at once.
-
-**In the Claude desktop app**, one of the authors tried the words of the second row on December 28, 2026. It kept to one line, and
-called the order a card. Later that day, with the words of today, it wrote one line to the customer: "Check the size and payment,
-then place your order above." No other host that draws the cards has been tried.
+**An input that asks for what the model cannot know opens nothing.** If the order took a way to pay only by its id, which no model
+has before an order is open, the model would ask a question instead in the last two rows. The order takes the customer's own words
+and its hydrator finds the method, so both open at once.
 
 ### What You Can Tune
 
 - **The rule is the framework's**: one line, twelve words at most, as to a customer. There is no option for it.
 - **What the line can be about is yours**, through [what you say the Flow holds](#your-own-words) and what you name as news.
-- **There is no example of a line in the framework's texts.** When one was put there, the model wrote it word for word, and
-  it would have been the same for every Flow.
-- **A line that you propose may be passed over.** The shop's own words had "Follow the steps above to complete your order." as a
-  fitting line, in one run, and the model wrote its own instead.
+- **There is no example of a line in the framework's texts.** A model may write such an example word for word, and it would be the
+  same for every Flow.
+- **A line that you propose may be passed over.** When the shop's own words propose "Follow the steps above to complete your
+  order." as a fitting line, the model may write its own instead.
 
 So try your own application in the hosts that matter to you, and change your words where the answers do not fit.
 
@@ -390,9 +375,9 @@ so has one that is too long for a card. A function that does not need it can lea
 
 To have a model write less beside a card:
 
-- **Say what the Flow holds, and not what is still to do.** With "Not placed" in the text, Claude went on to
+- **Say what the Flow holds, and not what is still to do.** With "Not placed" in the text, a model may go on to
   offer to place the order, which the button on the card is for. Without a card "Not placed" is right, because nobody else says it.
-- **Leave out remarks about your application**, such as that a shop is a demo. Claude passed that on. Where there is no
+- **Leave out remarks about your application**, such as that a shop is a demo. A model may pass that on. Where there is no
   card, keep them.
 - **Show on the card what `text` names.** The model is told that the user sees all of it there, so it does not repeat what the
   card leaves out, such as where to pick the order up.
@@ -560,11 +545,11 @@ with its `instanceId` as the id, and keeps what was typed in it.
 IntentFlow does not remember what is collapsed. In a host the feed belongs to the host, and **no host promises that its cards
 hear each other**:
 
-| Host | What its documentation says | Tried |
-|---|---|---|
-| Claude | The cards of one connector in a conversation share an origin, and it names a `BroadcastChannel` as the way for an older one to step back | No |
-| ChatGPT | The origin comes from the address of the MCP server, so conversations share it. It names the conversation in `_meta["openai/session"]`, and cards of another one do not count then | No |
-| Any other | The specification of MCP Apps asks a web host for a sandbox where this can work | No |
+| Host | What its documentation says |
+|---|---|
+| Claude | The cards of one connector in a conversation share an origin, and it names a `BroadcastChannel` as the way for an older one to step back |
+| ChatGPT | The origin comes from the address of the MCP server, so conversations share it. It names the conversation in `_meta["openai/session"]`, and cards of another one do not count then |
+| Any other | The specification of MCP Apps asks a web host for a sandbox where this can work |
 
 Where it does not work, nothing closes or collapses. An older card then keeps its button, and a press on it is the user's
 own, on a card that says what it orders.
@@ -720,6 +705,7 @@ with a sign-in, and add it as a
 [custom connector in Claude](https://claude.com/docs/connectors/custom/add-unlisted) or as a
 [custom MCP server in ChatGPT](https://developers.openai.com/plugins/deploy/connect-chatgpt). The coffee shop is not made for
 that: nobody signs in to it, so it refuses requests from outside. IntentFlow ships no tunnel.
+[MCP Hosts](../targets/mcp-hosts.md#what-every-host-asks-for) has what such a server needs, and the steps for each host.
 
 Over the address, an agent can ask you to confirm an order only with MCP 2026-07-28. Claude Code has it from version
 2.1.323 on, and Codex 0.180.0 has it switched off, so with the address Codex could open an order and never place it. Both
@@ -728,14 +714,6 @@ ways reach the same shop, the one that `make start` runs, so an order from there
 Then ask for "a large latte from the coffee shop". Claude Code
 [does not draw cards](https://claude.com/docs/connectors/building/mcp-apps/quickstart), so expect the order as text, and a
 question before it is placed.
-
-**How far this was tried:** Claude Code 2.1.358 and Codex 0.180.0 accept the command above that is theirs. On December 28, 2026,
-Claude Code opened and changed orders of the shop with a real model, [for the measurement](#what-the-model-says). The command in the
-entry for Claude Desktop was run by hand, and answered with its tools. On December 29, 2026, in the Claude desktop app, connected by
-that command, an order was placed in its card, the tracker opened from it, **Cancel Order** showed the question in the tracker's
-place, and the tracker came back as cancelled. A card also heard of what another card did. Later that day, the question stayed
-there until the tracker had heard of the answer. Not seen there yet: whether the app can ask its user a question, and a payment
-that is declined. If you try an agent, tell us what happened in [an issue](https://github.com/oojacoboo/intentflow/issues).
 
 All options, and the details of the view, are in the
 [README of the package](../../packages/mcp/README.md).

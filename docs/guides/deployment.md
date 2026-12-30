@@ -11,6 +11,9 @@ to share, nothing to clean up, and no process that a user has to come back to.
 | [The endpoint](#the-endpoint) | One route that asks a model | When a model answers on your page |
 | [The MCP server](#the-mcp-server) | One more client of your API | When people use the Flows in Claude, ChatGPT or another host |
 
+What the vendor in front of a host or a phone asks for is in [Where Your Flows Can Run](../targets/README.md), with a
+page for each target.
+
 ## The Page
 
 Build it as you build any page, and serve the files from anywhere. A few things to know:
@@ -26,8 +29,8 @@ Build it as you build any page, and serve the files from anywhere. A few things 
   error tracking, because no server sees it. A refusal, such as an event that is not possible now, does not go there. A
   component that failed goes to `onCaughtError` of React's `createRoot`.
 
-The runtime costs size. A page with a Flow, a component, `FlowHost` and `agUiAgent` came to about 200 kB with gzip in the
-test of this repo, React, XState, Zod and the AG-UI client included.
+The runtime costs size. A page with a Flow, a component, `FlowHost` and `agUiAgent` comes to about 200 kB with gzip,
+React, XState, Zod and the AG-UI client included.
 
 ## Your API
 
@@ -110,8 +113,8 @@ import { endpoint } from './endpoint.ts'
 export default { fetch: endpoint }
 ```
 
-`@intentflow/server` uses nothing from Node, so all of these should load it. Only Node has been run, which is what the
-example's server uses.
+`@intentflow/server` uses nothing from Node, so it is meant for any runtime that has `Request` and `Response`. The
+example's server runs on Node.
 
 Whatever you use has to:
 
@@ -233,6 +236,6 @@ It is a client of your API that runs on your side, and it keeps no Flow between 
 
 ## How the Website Is Deployed
 
-<https://intentflow.ing> will have the home page and these pages, as static files on GitHub Pages. The coffee shop is not on
+<https://intentflow.ing> has the home page and these pages, as static files on GitHub Pages. The coffee shop is not on
 it: that needs its API, and runs on your own computer with `make start`. `make build-site` builds the website, and
 [the README of the site](../../site/README.md#deploying) has the workflow, the DNS records and the settings.

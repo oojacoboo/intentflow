@@ -1,13 +1,13 @@
 # IntentFlow Documentation
 
 IntentFlow opens your application's own screens when someone asks for them in words. An **intent** is one thing
-people can ask for, such as `order.place`, and its **Flow** is the screen that answers it. A matcher or an agent finds
-the intent that a message asks for. The page, or whatever client the user has, opens its Flow, asks your API for the
+people can ask for, such as `order.place`, and its **Flow** is the way to get it done: the steps a person goes through,
+each with its screen, until the end. A matcher or an agent finds the intent that a message asks for. The page, or whatever client the user has, opens its Flow, asks your API for the
 data and runs its state machine, and your React component renders it. Your API decides what is allowed.
 
 To see it work, run the [coffee shop example](../examples/coffee-shop/README.md) on your computer. There is also a
-[React Native app](../examples/coffee-shop-native/README.md) of it, which has run in the iPhone simulator and not on a device. To build with
-IntentFlow, start with [Getting Started](getting-started.md), which goes from an empty folder to a Flow in your own app.
+[React Native app](../examples/coffee-shop-native/README.md) of it. To build with IntentFlow, start with
+[Getting Started](getting-started.md), which goes from an empty folder to a Flow in your own app.
 
 ## From a Message to a Screen
 
@@ -64,6 +64,16 @@ somebody already has, such as Claude Code, can use the same Flows [through MCP](
 - [React Native and Native Apps](guides/react-native-and-native-apps.md): what works outside a browser
 - [Deployment](guides/deployment.md): the page, your API, the endpoint for the model, and what it costs
 
+## Targets
+
+Where a Flow can open, and what it takes to ship there:
+
+- [Where Your Flows Can Run](targets/README.md): the targets side by side, and what is the same in all of them
+- [Web Apps](targets/web-apps.md): your own page, with keywords, a model or only a button
+- [MCP Hosts](targets/mcp-hosts.md): Claude, ChatGPT, Gemini, Grok and others, and how to be listed in them
+- [Siri and App Intents](targets/siri-and-app-intents.md): a phrase that opens your iPhone app on a Flow
+- [Android](targets/android.md): Gemini and AppFunctions, and a link into your app
+
 ## Protocol
 
 For writing an endpoint of your own, or for reading what goes over the wire:
@@ -83,7 +93,8 @@ For writing an endpoint of your own, or for reading what goes over the wire:
 | Word | Meaning |
 | --- | --- |
 | **Intent** | One thing people can ask for, described by example requests and keywords |
-| **Flow** | The screen that answers an intent: its input, its data, its states and its component |
+| **Flow** | What a person goes through to get an intent done: its input, its data, its steps as the states of a machine, and the component that draws them |
+| **Step** | A state of a Flow in which the user has something to do, such as choosing an item or confirming. The framework knows states: a step has no title and no number of its own |
 | **intentId** | The name of an intent, and so of its Flow, such as `order.place` |
 | **Matcher** | What makes one choice for each message, by keywords or a model: an intent, something to do in an open Flow, a question or a reply |
 | **Agent** | What takes a matcher's place to answer in several steps, with a language model and tools |
@@ -101,9 +112,4 @@ For writing an endpoint of your own, or for reading what goes over the wire:
 
 ## Status
 
-This documentation describes v0.1.0, which is built and tested but not on npm yet, and whose API can still
-change. Not tried so far: a matcher or an agent with a live model, Claude Code with a real sign-in in the shop's web
-page, a real MCP host such as Claude or ChatGPT (past an order that was placed, tracked and cancelled in
-the Claude desktop app, and a few that Claude Code opened and changed), Safari itself, a screen reader, React Native on a device, and runtimes other than Node for the
-endpoint and the MCP server. [Deferred and Untested](reference/deferred.md#built-and-never-tried) says what was done
-instead.
+This documentation describes v0.1.0, which is not on npm yet, and whose API can still change.

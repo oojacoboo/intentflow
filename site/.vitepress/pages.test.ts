@@ -10,6 +10,7 @@ const github = 'https://github.com/oojacoboo/intentflow'
 test.each([
   ['./intents.md', '/docs/concepts/intents.md'],
   ['../README.md#status', '/docs/#status'],
+  ['../targets/README.md', '/docs/targets/'],
   ['../guides/building-flows.md#step-1', '/docs/guides/building-flows.md#step-1'],
   ['../../packages/core/README.md', `${github}/blob/main/packages/core/README.md`],
   ['../../LICENSE', `${github}/blob/main/LICENSE`],
@@ -34,6 +35,9 @@ test('the sidebar has the known pages in their order, then the others by title',
       'concepts/apple.md': '# Another New Page',
       'how-to/first.md': 'No heading',
       'guides/building-flows.md': '# Building Flows',
+      'targets/android.md': '# Android',
+      'targets/web-apps.md': '# Web Apps',
+      'targets/README.md': '# Where Your Flows Can Run',
     }
     for (const [path, text] of Object.entries(pages)) {
       await mkdir(join(docs, path, '..'), { recursive: true })
@@ -61,6 +65,14 @@ test('the sidebar has the known pages in their order, then the others by title',
       {
         text: 'Guides',
         items: [{ text: 'Building Flows', link: '/docs/guides/building-flows' }],
+      },
+      {
+        text: 'Targets',
+        items: [
+          { text: 'Where Your Flows Can Run', link: '/docs/targets/' },
+          { text: 'Web Apps', link: '/docs/targets/web-apps' },
+          { text: 'Android', link: '/docs/targets/android' },
+        ],
       },
       { text: 'How To', items: [{ text: 'first', link: '/docs/how-to/first' }] },
     ])

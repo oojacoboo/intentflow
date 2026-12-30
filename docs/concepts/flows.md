@@ -1,18 +1,42 @@
 # Flows
 
-A **Flow** is the screen that answers an [intent](intents.md), one thing someone can ask your application for, such
-as placing an order, tracking it or cancelling it. Each intent has one. Unlike a page, a Flow has no URL. It opens
-when someone asks for it.
+A **Flow** is what a person goes through to get one [intent](intents.md) done, one thing someone can ask your
+application for, such as placing an order, tracking it or cancelling it. It is the steps on the way, each with its
+screen, and not a single screen: cancelling an order is a question, then the request to your API, then either the news
+that it is cancelled or the reason why it was too late. Each intent has one Flow. Unlike a page, a Flow has no URL. It
+opens when someone asks for it.
 
 A Flow brings three things together:
 
 - **What goes in**: a schema for what can be read from the request (the *entities*), and one for what the
   component shows (the *props*).
-- **What can happen**: a state machine, with the events that a user may send in each state.
-- **What it looks like**: a React component.
+- **What can happen**: a state machine, with a state for each step and the events that a user may send in it.
+- **What it looks like**: a React component, which draws the screen of each step.
 
 The first two are the definition. A **registration** adds how people ask for the intent, where the data comes from and
 what the events do. That is as much as it takes to run a Flow, with or without a component.
+
+## Steps
+
+A step is a state of the machine in which the user has something to do. An event that the state takes moves the Flow
+to the next one, and in a final state it has reached its end. Some Flows have one step, such as a tracker that shows an
+order. Most have several, and the end is reached only through them.
+
+- **A step can call your API.** An event may have a [handler](state-and-events.md#handlers), and its answer moves the
+  Flow on: to the next step, back to the one before with a message, or to an end.
+- **A step can refuse to be left.** The schema of an event checks what was entered, and a guard on its transition says
+  whether the Flow may go on: `CONFIRM` of `order.place` is not taken while the order has no item or no way to pay.
+  This decides what the Flow offers, to a click, a matcher and a model alike. What is allowed is still the answer of
+  your API.
+- **A step can be a Flow of its own.** A state can hand over to a [child Flow](state-and-events.md#child-flows), wait
+  for it and go on with its result, as the order does with the menu.
+- **One component draws every step.** It asks which state the Flow is in and shows the screen for it; see
+  [Rendering](rendering.md).
+- **The Flow keeps its place.** When a handler fails, the Flow is back at the step before, with what was entered there.
+  With a [`storage`](state-and-events.md#after-a-reload), it is at the same step after a reload.
+
+The framework knows states, and a step is what you make of one. A state has no title of its own, nothing counts the
+steps as in "2 of 4", and a way back is an event that you write, such as `BACK_TO_MENU` in the menu.
 
 ## Where a Flow Lives
 
@@ -222,7 +246,7 @@ const machine = setup({
 })
 ```
 
-It decides what is possible on the screen, and nothing else. The client keeps it as JSON between two events and no actor
+It decides what is possible at each step, and nothing else. The client keeps it as JSON between two events and no actor
 runs, so there is no `invoke`, no `after` and no spawned actor. Work belongs in a
 [handler](state-and-events.md#handlers), which answers with an event. Of the actions, `assign`
 has an effect, and so do `raise` without a delay and an `enqueueActions` made of these two. A delayed `raise`
@@ -279,10 +303,13 @@ The framework knows one kind. In practice they follow a few patterns:
 
 | Pattern | States | In the coffee shop |
 | --- | --- | --- |
-| **Display**: shows something | one state, and events that refresh or filter | `order.track` |
-| **Action**: collects input and does something | `reviewing` → `processing` → `confirmed` or `failed` | `order.place` |
-| **Confirmation**: asks yes or no | `confirming` → `cancelling` → `cancelled`, or `kept` | `order.cancel` |
-| **Wizard**: several steps, perhaps with branches | a state for each step, then as an action | `menu.browse`: the list, then the size and quantity of one item |
+| **Display**: shows something | one state that stays open, with events that refresh or filter, and perhaps a final one for when there is nothing left to follow | `order.track`: `following`, then `finished`. In between, `cancelling` hands over to `order.cancel` |
+| **Action**: collects input and does something | `reviewing` → `processing` → `confirmed` or `failed` | `order.place`, where `choosingItem` also hands over to the menu |
+| **Confirmation**: asks yes or no | `confirming` → `cancelling` → `cancelled` or `refused`, or `kept` | `order.cancel` |
+| **Wizard**: several steps of input, perhaps with branches | a state for each step, with a way back, then as an action | `menu.browse`: the list, then the size, extras and quantity of one item |
+
+The coffee shop has no long Flow. Its longest way is the order, which hands over to the menu and back, and then goes
+through the payment to the receipt.
 
 An action needs a state between the button and the result. The screen changes as soon as the machine has
 accepted the event, before the handler has its answer, and with `CONFIRM: 'confirmed'` the user would be told that the

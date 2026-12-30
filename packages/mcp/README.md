@@ -5,9 +5,7 @@ Serves the Flows of an [IntentFlow](https://github.com/oojacoboo/intentflow) app
 Flow. In a host with [MCP Apps](https://github.com/modelcontextprotocol/ext-apps), the user sees and uses the
 same components as in your own application. In any other host, the model gets each Flow as text.
 
-It was tested with the official MCP SDK as the client, and with the bridge that hosts are built with. **One real host has shown
-cards so far:** on December 29, 2026, an order of the coffee shop was placed, tracked and cancelled in the cards of the Claude
-desktop app. Where this page says what a host does, that comes from the specification or from the vendor's documentation.
+Where this page says what a host does, that comes from the specification or from the vendor's documentation.
 
 - `@intentflow/mcp` makes the MCP server from your registry. It uses nothing from Node.
 - `@intentflow/mcp/view` shows the Flows inside the host, and runs them there. You bundle it with your definitions and
@@ -382,9 +380,8 @@ mountFlowView({ flows: [], registry: createClientRegistry({}), strip: Strip })
 - The strip is there from the first time the Flow collapses, inside the `container`. The Flow stays mounted below it, in an
   element with its `instanceId` as the id that is `hidden` while it is collapsed.
 - **No host promises that cards hear each other.** The specification asks a web host to let them, and Claude's documentation
-  names this way. We tried it in neither Claude nor ChatGPT. Where it does not work, nothing closes or collapses, and a card
-  shows its record as it was until the host draws it again. An older card then keeps its button, and a press on it is the
-  user's own.
+  names this way. Where it does not work, nothing closes or collapses, and a card shows its record as it was until the host
+  draws it again. An older card then keeps its button, and a press on it is the user's own.
 - ChatGPT names the conversation in `_meta["openai/session"]`, and cards of another one do not count then. Where one origin
   serves several conversations and nothing names them, a card can collapse because of another conversation. A press on its
   strip opens it. `replaces` closes nothing by mistake, because an `instanceId` is unique.
@@ -473,10 +470,9 @@ export function describeForModel(
 server's own instructions. Not every host passes them on, so what matters most belongs in the descriptions of your intents or in
 `describeForModel` too.
 
-**What a model writes beside a card is up to the model and its host.** On December 28, 2026, with Claude Code as the host and a switch
-for measuring, Claude Opus 5.6 wrote 8 to 12 words under an open Flow, such as "Check your order above and place it when you're
-ready." One run had news in its result, and the model passed it on in one sentence. In the Claude desktop app, later that day,
-the model wrote "Check the size and payment, then place your order above." beside a card. [The guide](https://github.com/oojacoboo/intentflow/blob/main/docs/guides/mcp-integration.md#what-the-model-says) has the numbers.
+**What a model writes beside a card is up to the model and its host.** Under an open Flow it can be a line of 8 to 12 words, such
+as "Check your order above and place it when you're ready."
+[The guide](https://github.com/oojacoboo/intentflow/blob/main/docs/guides/mcp-integration.md#what-the-model-says) has more samples.
 
 ### Changing a Flow That Is Open
 

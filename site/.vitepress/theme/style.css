@@ -1,63 +1,854 @@
-/* Blue on a calm, slightly warm ground */
+/* The design language of IntentFlow: lime, ink and green. The names that start with --vp are those of
+   VitePress, which colors its own theme by them */
 
 :root {
   --vp-font-family-base:
-    system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif;
+    'Schibsted Grotesk Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+    'Noto Sans', Arial, sans-serif;
+  --vp-font-family-mono:
+    'Spline Sans Mono Variable', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --vp-c-brand-1: #1d4f7c;
-  --vp-c-brand-2: #2a6499;
-  --vp-c-brand-3: #1d4f7c;
-  --vp-c-brand-soft: rgb(29 79 124 / 0.1);
+  --lime: #c8f438;
+  --ink: #13220f;
+  --green: #3f6b00;
+  --leaf: #76a81c;
+  --pale: #eff8e0;
 
-  --vp-c-bg: #fffdf9;
-  --vp-c-bg-alt: #f7f3ec;
-  --vp-c-bg-elv: #fffdf9;
-  --vp-c-bg-soft: #f7f3ec;
+  /* The ink around the ground: darker for code, lighter for what stands out, lines and borders */
+  --ink-deep: #0c1709;
+  --ink-light: #2a3d1f;
+  --ink-raised: #1c2f17;
+  --ink-soft: #2a4120;
+  --ink-line: #2b3f24;
+  --ink-border: #6f8263;
 
-  --vp-c-text-1: #25231f;
-  --vp-c-text-2: #5d584f;
-  --vp-c-text-3: #756f64;
+  /* Quieter text on ink */
+  --pale-2: #bdcab0;
+  --pale-3: #9aa98d;
 
-  --vp-c-border: #cdc5b7;
-  --vp-c-divider: #e7e0d4;
-  --vp-c-gutter: #e7e0d4;
-  --vp-c-gray-soft: rgb(120 105 80 / 0.12);
+  --vp-c-brand-1: var(--green);
+  --vp-c-brand-2: #2f5000;
+  --vp-c-brand-3: var(--lime);
+  --vp-c-brand-soft: var(--pale);
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #f5f7f2;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: var(--vp-c-bg-alt);
+
+  --vp-c-text-1: var(--ink);
+  --vp-c-text-2: #475343;
+  --vp-c-text-3: #5f6a5a;
+
+  --vp-c-border: #7f8b79;
+  --vp-c-divider: #dce3d9;
+  --vp-c-gutter: var(--vp-c-divider);
+
+  --vp-c-gray-1: #cfd8c9;
+  --vp-c-gray-2: var(--vp-c-divider);
+  --vp-c-gray-3: #ebefe6;
+  --vp-c-gray-soft: var(--vp-c-gray-3);
+
+  --vp-shadow-1: none;
+  --vp-shadow-2: none;
+  --vp-shadow-3: none;
+  --vp-shadow-4: none;
+  --vp-shadow-5: none;
+  --vp-backdrop-bg-color: rgb(12 23 9 / 0.6);
+
+  --vp-button-brand-bg: var(--lime);
+  --vp-button-brand-text: var(--ink);
+  --vp-button-brand-border: var(--ink);
+  --vp-button-brand-hover-bg: var(--ink);
+  --vp-button-brand-hover-text: var(--lime);
+  --vp-button-brand-hover-border: var(--ink);
+  --vp-button-brand-active-bg: var(--ink-light);
+  --vp-button-brand-active-text: var(--lime);
+  --vp-button-brand-active-border: var(--ink-light);
+
+  --vp-code-color: var(--vp-c-text-1);
+  --vp-code-block-color: var(--vp-c-text-1);
+  --vp-code-copy-code-border-color: var(--vp-c-border);
+  --vp-code-copy-code-hover-border-color: var(--vp-c-text-1);
+  --vp-code-tab-bg: #e4eadc;
+  --vp-code-tab-divider: transparent;
+  --vp-code-tab-active-text-color: var(--ink);
+
+  /* Every kind of block has the ground of a tip; they differ in the bar above it */
+  --vp-custom-block-font-size: 15px;
+  --vp-custom-block-tip-bg: #f0f3eb;
+  --vp-custom-block-tip-code-bg: #ffffff;
+  --block-tip: var(--green);
+  --block-info: #00665a;
+  --block-important: var(--ink);
+  --block-warning: #b36b00;
+  --block-danger: #b3261e;
+  --block-details: var(--vp-c-border);
+
+  --vp-nav-logo-height: 28px;
+  --vp-nav-bg-color: var(--field-bg);
+  --vp-nav-screen-bg-color: var(--field-bg);
+  --vp-sidebar-bg-color: var(--vp-c-bg);
+  --sidebar-current-bg: var(--lime);
+  --sidebar-current-text: var(--ink);
+
+  --vp-local-search-bg: var(--vp-c-bg-elv);
+  --vp-local-search-highlight-bg: var(--lime);
+  --vp-local-search-highlight-text: var(--ink);
+
+  /* The field: the navigation, and what stands on lime in a page. In dark mode it is the ground */
+  --field-bg: var(--lime);
+  --field-text-1: var(--ink);
+  --field-text-2: var(--ink-light);
+  --field-rule: #7d9f1c;
+  --field-edge: transparent;
+  --field-button-bg: var(--ink);
+  --field-button-text: var(--lime);
+
+  /* A part of the page with a ground of its own sets these again */
+  --focus-ring: var(--green);
+  --selection-bg: var(--lime);
+  --selection-text: var(--ink);
 }
 
 .dark {
-  --vp-c-brand-1: #93c0e8;
-  --vp-c-brand-2: #b3d3ef;
-  --vp-c-brand-3: #2f6aa0;
-  --vp-c-brand-soft: rgb(110 170 225 / 0.16);
+  --vp-c-brand-1: var(--lime);
+  --vp-c-brand-2: #dcf98a;
+  --vp-c-brand-soft: var(--ink-soft);
 
-  --vp-c-bg: #15181b;
-  --vp-c-bg-alt: #1b1f23;
-  --vp-c-bg-elv: #1f2428;
-  --vp-c-bg-soft: #1f2428;
+  --vp-c-bg: var(--ink);
+  --vp-c-bg-alt: var(--ink-deep);
+  --vp-c-bg-elv: var(--ink-raised);
+  --vp-c-bg-soft: var(--ink-raised);
 
-  --vp-c-text-1: #e9e6df;
-  --vp-c-text-2: #aeaaa1;
-  --vp-c-text-3: #8d8980;
+  --vp-c-text-1: var(--pale);
+  --vp-c-text-2: var(--pale-2);
+  --vp-c-text-3: var(--pale-3);
 
-  --vp-c-border: #454b51;
-  --vp-c-divider: #2c3237;
-  --vp-c-gutter: #2c3237;
-  --vp-c-gray-soft: rgb(170 180 190 / 0.12);
+  --vp-c-border: var(--ink-border);
+  --vp-c-divider: var(--ink-line);
 
-  --vp-button-brand-hover-bg: #3a7ab5;
-  --vp-button-brand-active-bg: #2f6aa0;
+  --vp-c-gray-1: #33502a;
+  --vp-c-gray-2: var(--ink-soft);
+  --vp-c-gray-3: #263b1f;
+
+  --vp-button-brand-border: var(--lime);
+  --vp-button-brand-hover-bg: var(--vp-c-brand-2);
+  --vp-button-brand-hover-text: var(--ink);
+  --vp-button-brand-hover-border: var(--vp-c-brand-2);
+  --vp-button-brand-active-bg: #b4de2c;
+  --vp-button-brand-active-text: var(--ink);
+  --vp-button-brand-active-border: var(--vp-button-brand-active-bg);
+
+  --vp-code-tab-bg: var(--ink-soft);
+
+  --vp-custom-block-tip-bg: var(--ink-raised);
+  --vp-custom-block-tip-code-bg: var(--ink);
+  --block-tip: var(--leaf);
+  --block-info: #5fb8a2;
+  --block-important: var(--pale);
+  --block-warning: #e0a440;
+  --block-danger: #f08a7d;
+
+  --sidebar-current-bg: var(--ink-soft);
+  --sidebar-current-text: var(--lime);
+
+  --field-bg: var(--ink);
+  --field-text-1: var(--pale);
+  --field-text-2: var(--pale-2);
+  --field-rule: #3a5230;
+  --field-edge: var(--vp-c-divider);
+  --field-button-bg: var(--lime);
+  --field-button-text: var(--ink);
+
+  --focus-ring: var(--lime);
 }
 
-/* The mark is dark blue, which a dark page would swallow */
-.dark .VPNavBarTitle .logo {
-  filter: brightness(1.7) saturate(0.85);
+/* VitePress gives the focus of its buttons and of the search button a style of their own */
+:focus-visible,
+button:focus-visible,
+.DocSearch-Button:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+::selection {
+  color: var(--selection-text);
+  background: var(--selection-bg);
+}
+
+/* The first stop of the keyboard, over the navigation */
+.Layout .VPSkipLink {
+  --focus-ring: var(--field-button-bg);
+  color: var(--field-button-text);
+  background: var(--field-button-bg);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The navigation. On the field VitePress's names get the colors of the field */
+
+.VPNav {
+  --vp-c-text-1: var(--field-text-1);
+  --vp-c-text-2: var(--field-text-2);
+  --vp-c-brand-1: var(--field-text-1);
+  --vp-c-divider: transparent;
+  --vp-c-gutter: transparent;
+  --vp-input-border-color: var(--field-text-2);
+  --vp-input-switch-bg-color: transparent;
+  --focus-ring: var(--field-button-bg);
+  --selection-bg: var(--field-button-bg);
+  --selection-text: var(--field-button-text);
+  background: var(--field-bg);
+}
+
+.VPNavBar::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  height: 1px;
+  background: var(--field-edge);
+  content: '';
+}
+
+/* The two links are lower than the bar, so that the ring of a focused one stays inside it */
+.VPNavBarTitle {
+  display: flex;
+  align-items: center;
+  height: var(--vp-nav-height);
+}
+
+.VPNavBarTitle .title {
+  width: auto;
+  height: 44px;
+  border-radius: 8px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+
+.VPNavBarTitle .logo {
+  margin-right: 10px;
+}
+
+.VPNavBar .VPNavBarMenuLink {
+  border-radius: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 44px;
+}
+
+.VPNavBarMenuLink:is(:hover, .active) span {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 7px;
+}
+
+.VPNav .VPSocialLink {
+  color: var(--field-text-1);
+  border-radius: 8px;
+}
+
+.VPNavBar .DocSearch-Button {
+  --vp-c-text-1: currentcolor;
+  --vp-c-text-2: currentcolor;
+  width: 44px;
+  height: 44px;
+  color: var(--field-text-1);
+  border-radius: 8px;
+}
+
+.VPNavBar .VPNavBarHamburger {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+}
+
+.VPNavBar .VPNavBarHamburger:not(.active) :is(.top, .middle, .bottom) {
+  transform: none;
+}
+
+@media (max-width: 767px) {
+  .VPNavBar .DocSearch-Button .DocSearch-Search-Icon {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (min-width: 768px) {
+  .VPNavBar .DocSearch-Button {
+    width: 224px;
+    height: 38px;
+    background: transparent;
+    border-color: var(--field-text-2);
+  }
+
+  .VPNavBar .DocSearch-Button:hover {
+    color: var(--field-button-text);
+    background: var(--field-button-bg);
+    border-color: var(--field-button-bg);
+  }
+
+  .DocSearch-Button .DocSearch-Button-Placeholder {
+    margin-top: 0;
+    font-size: 14px;
+  }
+
+  .DocSearch-Button .DocSearch-Button-Keys {
+    margin: 0 -9px 0 auto;
+  }
+
+  /* VitePress puts these two in a menu below 1280 pixels, although there is room for them */
+  .VPNavBar :is(.VPNavBarAppearance, .VPNavBarSocialLinks) {
+    display: flex;
+    align-items: center;
+  }
+
+  /* 28 pixels to either side of the switch, with the padding of its neighbors */
+  .VPNavBar .VPNavBarAppearance {
+    margin: 0 20px 0 16px;
+  }
+
+  /* VitePress's lines between them */
+  .VPNavBar .VPNavBarMenu ~ :is(.VPNavBarAppearance, .VPNavBarSocialLinks)::before {
+    display: none;
+  }
+
+  .VPNavBar .VPNavBarExtra {
+    display: none;
+  }
+}
+
+.VPNav .VPSwitch {
+  width: 42px;
+  height: 24px;
+  border-radius: 8px;
+}
+
+.VPSwitch .check {
+  top: 2px;
+  left: 2px;
+  background: var(--field-button-bg);
+  border-radius: 5px;
+}
+
+.VPSwitch .icon {
+  border-radius: 5px;
+}
+
+.VPSwitch .icon [class^='vpi-'],
+.dark .VPSwitch .icon [class^='vpi-'] {
+  color: var(--field-button-text);
+}
+
+/* What the menu button opens on a phone */
+
+.VPNavScreen {
+  --vp-c-divider: var(--field-rule);
+  --vp-c-bg-soft: transparent;
+}
+
+.VPNavScreen .VPNavScreenMenuLink {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.VPNavScreen .VPNavScreenAppearance {
+  padding: 12px 0;
+}
+
+.VPNavScreenAppearance .text {
+  font-size: 16px;
+}
+
+.VPNavScreen .VPSocialLink {
+  width: 44px;
+  height: 44px;
+}
+
+/* What a thumb can hit is larger than the switch */
+.VPNavScreen .VPSwitch::after {
+  position: absolute;
+  inset: -11px -2px;
+  content: '';
+}
+
+/* The bar under the navigation on small screens */
+
+.VPLocalNav .menu,
+.VPLocalNav .VPLocalNavOutlineDropdown button {
+  font-size: 14px;
+}
+
+@media (max-width: 959px) {
+  .VPLocalNav .menu {
+    min-height: 44px;
+  }
+
+  .VPLocalNav .VPLocalNavOutlineDropdown {
+    padding-top: 2px;
+    padding-bottom: 1px;
+  }
+
+  .VPLocalNav .VPLocalNavOutlineDropdown :is(button, .outline-link) {
+    line-height: 44px;
+  }
+}
+
+/* The sidebar */
+
+.VPSidebar {
+  --vp-c-brand-1: var(--vp-c-text-1);
+  border-right: 1px solid var(--vp-c-divider);
+}
+
+/* The drawer takes the focus when it opens, and stands at the edge of the window */
+.VPSidebar:focus-visible {
+  outline-offset: -2px;
+}
+
+.VPSidebar .group + .group {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.VPSidebar .VPSidebarItem.level-1 > .item {
+  width: auto;
+  margin: 0 -12px;
+}
+
+.VPSidebarItem.level-1 > .item > .link {
+  padding: 0 12px;
+  border-radius: 8px;
+}
+
+.VPSidebarItem.level-1 > .item > .link:hover {
+  background: var(--vp-c-bg-soft);
+}
+
+.VPSidebar .VPSidebarItem.level-1 .text {
+  font-weight: 400;
+}
+
+.VPSidebarItem.level-1.is-active > .item > .link {
+  --vp-c-brand-1: var(--sidebar-current-text);
+  --selection-bg: var(--sidebar-current-text);
+  --selection-text: var(--sidebar-current-bg);
+  background: var(--sidebar-current-bg);
+}
+
+.VPSidebar .VPSidebarItem.level-1.is-active .text {
+  font-weight: 600;
+}
+
+@media (max-width: 959px) {
+  .VPSidebar .VPSidebarItem.level-1 .text {
+    line-height: 36px;
+  }
+}
+
+@media (min-width: 960px) {
+  .VPSidebar .nav {
+    padding-top: 14px;
+  }
+}
+
+/* The outline. VitePress places its marker for lines of 32 pixels */
+
+.VPDocAsideOutline .outline-title {
+  font-weight: 700;
+}
+
+.VPDocAsideOutline .outline-link.active {
+  font-weight: 600;
+}
+
+.VPDocAsideOutline .outline-marker {
+  left: -2px;
+  width: 3px;
+}
+
+/* Its only use is a gradient over the end of a long outline */
+.VPDoc .aside-curtain {
+  display: none;
+}
+
+/* Text */
+
+.vp-doc {
+  font-size: 16px;
+  line-height: 28px;
+}
+
+.vp-doc p,
+.vp-doc blockquote > p {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.vp-doc :is(h1, h2, h3, h4, h5, h6, strong) {
+  font-weight: 700;
+}
+
+.vp-doc h1 {
+  font-size: 32px;
+  line-height: 1.15;
+}
+
+.vp-doc h2 {
+  letter-spacing: -0.015em;
 }
 
 .vp-doc a {
   text-underline-offset: 3px;
 }
 
-:focus-visible {
-  outline: 2px solid var(--vp-c-brand-1);
+/* The browser gives the numbers of a list figures of one width, which moves the dot away */
+.vp-doc li::marker {
+  font-variant-numeric: normal;
+}
+
+@media (min-width: 960px) {
+  .vp-doc {
+    font-size: 17px;
+    line-height: 29px;
+  }
+
+  .vp-doc h1 {
+    font-size: 40px;
+  }
+}
+
+/* Code */
+
+/* Keeps the lines of a paragraph the same distance apart */
+.vp-doc :not(pre) > code {
+  line-height: 1;
+}
+
+.vp-doc [class*='language-'] code {
+  font-size: 14px;
+}
+
+.vp-doc [class*='language-'] > span.lang {
+  font-family: var(--vp-font-family-mono);
+}
+
+/* The block clips what is outside of it, so the ring of its code is inside */
+.vp-doc [class*='language-'] pre:focus-visible {
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.vp-doc [class*='language-'] > button.copy {
+  border-radius: 8px;
+}
+
+.vp-doc [class*='language-'] > button.copy:is(.copied, .copied:hover) {
+  border-radius: 0 8px 8px 0;
+}
+
+.vp-doc [class*='language-'] > button.copy:is(.copied, .copied:hover)::before {
+  border-radius: 8px 0 0 8px;
+}
+
+/* Code tabs: a header bar, a gap and a body, as in the mark */
+
+.vp-code-group .tabs {
+  gap: 4px;
+  margin-bottom: 6px;
+  padding: 6px;
+}
+
+.vp-code-group .tabs label {
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  font-family: var(--vp-font-family-mono);
+  font-size: 13px;
+  line-height: 44px;
+}
+
+.vp-code-group .tabs label::after {
+  display: none;
+}
+
+.vp-code-group .tabs input:checked + label {
+  --selection-bg: var(--ink);
+  --selection-text: var(--lime);
+  background: var(--lime);
+}
+
+.vp-code-group .tabs input:focus-visible + label {
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+  .vp-code-group .tabs {
+    border-radius: 8px 8px 2px 2px;
+  }
+
+  /* VitePress makes these corners square with !important */
+  .vp-code-group div[class*='language-'] {
+    border-top-left-radius: 2px !important;
+    border-top-right-radius: 2px !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .vp-code-group .tabs label {
+    line-height: 32px;
+  }
+}
+
+/* Blocks: the same bar, gap and body */
+
+.vp-doc .custom-block {
+  position: relative;
+  margin: 35px 0 24px;
+  padding: 14px 20px 8px;
+  color: var(--vp-c-text-1);
+  background: var(--vp-custom-block-tip-bg);
+  border: 0;
+  border-radius: 2px 2px 8px 8px;
+  line-height: 25px;
+}
+
+.vp-doc .custom-block::before {
+  position: absolute;
+  top: -11px;
+  right: 0;
+  left: 0;
+  height: 7px;
+  background: var(--block-tip);
+  border-radius: 8px 8px 1px 1px;
+  content: '';
+}
+
+.vp-doc .custom-block:is(.info, .note)::before {
+  background: var(--block-info);
+}
+
+.vp-doc .custom-block.important::before {
+  background: var(--block-important);
+}
+
+.vp-doc .custom-block.warning::before {
+  background: var(--block-warning);
+}
+
+.vp-doc .custom-block:is(.danger, .caution)::before {
+  background: var(--block-danger);
+}
+
+.vp-doc .custom-block.details::before {
+  background: var(--block-details);
+}
+
+.vp-doc .custom-block p {
+  line-height: inherit;
+}
+
+.vp-doc .custom-block .custom-block-title {
+  font-weight: 700;
+}
+
+.vp-doc .custom-block .custom-block-title + p {
+  margin-top: 4px;
+}
+
+.vp-doc .custom-block a {
+  color: var(--vp-c-brand-1);
+  font-weight: 500;
+  text-underline-offset: 3px;
+}
+
+.vp-doc .custom-block a:hover {
+  color: var(--vp-c-brand-2);
+  opacity: 1;
+}
+
+.vp-doc .custom-block :not(pre) > code {
+  color: inherit;
+  background: var(--vp-custom-block-tip-code-bg);
+}
+
+.vp-doc .custom-block div[class*='language-'] {
+  background: var(--vp-custom-block-tip-code-bg);
+}
+
+/* Tables */
+
+.vp-doc table {
+  margin: 24px 0;
+  line-height: 24px;
+}
+
+.vp-doc tr,
+.vp-doc tr:nth-child(2n) {
+  background: none;
+  border-top: 0;
+}
+
+.vp-doc th,
+.vp-doc td {
+  padding: 10px 20px 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--vp-c-divider);
+  font-size: 15px;
+  vertical-align: top;
+}
+
+.vp-doc th {
+  color: var(--vp-c-text-1);
+  background: none;
+  border-bottom: 2px solid var(--vp-c-text-1);
+  font-weight: 700;
+}
+
+.vp-doc :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.vp-doc :is(th, td) code {
+  font-size: 13px;
+}
+
+/* On a phone a table goes on to the edge of the window, as code does, and its last column stays wide
+   enough to read */
+@media (max-width: 639px) {
+  .vp-doc table {
+    margin-right: -24px;
+  }
+
+  .vp-doc :is(th, td) {
+    padding-right: 12px;
+  }
+
+  .vp-doc :is(th, td):last-child {
+    min-width: 12rem;
+    padding-right: 24px;
+  }
+}
+
+/* The end of a page */
+
+.VPDocFooter .edit-link-button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.VPDocFooter .pager-link {
+  border-color: var(--vp-c-border);
+}
+
+.VPDocFooter .pager-link:hover {
+  --vp-c-text-2: var(--ink);
+  --vp-c-brand-1: var(--ink);
+  --selection-bg: var(--ink);
+  --selection-text: var(--lime);
+  background: var(--lime);
+  border-color: var(--lime);
+}
+
+.VPDocFooter .pager-link .title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.VPFooter .container a {
+  color: var(--vp-c-brand-1);
+  text-underline-offset: 3px;
+}
+
+/* The page for a wrong address */
+
+.NotFound .code {
+  font-weight: 700;
+}
+
+.NotFound .title {
+  letter-spacing: -0.015em;
+}
+
+.NotFound .link {
+  padding: 9px 18px;
+  color: var(--vp-button-brand-text);
+  background: var(--vp-button-brand-bg);
+  border-color: var(--vp-button-brand-border);
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.NotFound .link:hover {
+  color: var(--vp-button-brand-hover-text);
+  background: var(--vp-button-brand-hover-bg);
+  border-color: var(--vp-button-brand-hover-border);
+}
+
+.NotFound .link:active {
+  color: var(--vp-button-brand-active-text);
+  background: var(--vp-button-brand-active-bg);
+  border-color: var(--vp-button-brand-active-border);
+}
+
+/* The search dialog. Its own styles load when it opens, after these, so these have to weigh more */
+
+body .VPLocalSearchBox .shell {
+  border-radius: 8px;
+}
+
+body .VPLocalSearchBox .search-bar {
+  border-color: var(--vp-c-border);
+  border-radius: 8px;
+}
+
+body .VPLocalSearchBox .search-input {
+  font-family: inherit;
+}
+
+body .VPLocalSearchBox .search-bar button {
+  border-radius: 8px;
+  outline-offset: -2px;
+}
+
+/* The browser's own, beside the button of VitePress that does the same */
+.VPLocalSearchBox .search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+body .VPLocalSearchBox .result {
+  border-radius: 8px;
+}
+
+body .VPLocalSearchBox .excerpt {
+  opacity: 1;
+}
+
+body .VPLocalSearchBox :is(.excerpt-gradient-top, .excerpt-gradient-bottom) {
+  display: none;
+}
+
+body .VPLocalSearchBox .search-keyboard-shortcuts {
+  color: var(--vp-c-text-2);
+  opacity: 1;
+}
+
+body .VPLocalSearchBox .search-keyboard-shortcuts kbd {
+  background: var(--vp-c-gray-soft);
+  border: 0;
+  box-shadow: none;
+}
+
+@media (max-width: 767px) {
+  body .VPLocalSearchBox .shell {
+    border-radius: 0;
+  }
+
+  body .VPLocalSearchBox .search-bar button {
+    padding: 13px;
+  }
 }

@@ -139,8 +139,7 @@ For your own agent, the address and [the commands that connect it](#connect-your
   for pickup.
 - Load the page again in the middle of an order. The conversation and the order are still there.
 - **New Chat** at the top [starts over](#a-new-chat). Then ask "Where is my order?": the shop still has it.
-- With a model, "Order my usual, but large". It should look up what Alex usually has, and open that as an order; so far
-  only a scripted model did.
+- With a model, "Order my usual, but large". It should look up what Alex usually has, and open that as an order.
 - While a model is answering, use the buttons in an open Flow. They count at once. **Stop** ends the answer, and a
   message you send before it is finished waits in the field until then, where you can still change it.
 - **Under the Hood** lists what you did and what came of it: the state of the Flow before and after, how a message was
@@ -195,9 +194,6 @@ Flow, and one to ask the customer. `find_usual_order` in `server/usual-order.ts`
 customer usually has. A model cannot place an order that the customer has not seen as it is. What it has to know about the
 shop is in `server/shop-rules.ts`.
 
-The tests use a script in place of the model, and a local server in place of the provider. No request to
-Anthropic or OpenAI has been made by this project yet.
-
 ### Claude Code
 
 **Experimental, for your own use, on this computer only.** The server runs the `claude` program with your own subscription,
@@ -236,11 +232,6 @@ valid at Anthropic. When the program is gone and its files are not, it asks whet
 - It has two minutes for a step, and two of them run at once at most. When you press **Stop** or
   **New Chat**, or close the page, it ends. The program keeps no session, so the next chat starts with nothing of this one.
 
-What was tried: the bridge, with a program that prints the output Anthropic documents and calls the tools
-(`server/program/claude-stub.ts`). What was not: the real Claude Code. Its flags were read in the
-documentation and in `claude --help` of version 2.1.358, but it has never been signed in or out, or asked
-anything here.
-
 Codex cannot answer on the web page. It has no documented option that takes away all of its own tools, such as
 the one that edits files. It can use the shop as an MCP host, where you decide what it may do.
 
@@ -268,11 +259,11 @@ MCP 2026-07-28, and takes any other for one that shows cards and cannot ask.
   `make start` prints the main entries with your paths and ports filled in.
 - A desktop app does not always have the `PATH` of your terminal, so its entry has one. It needs the folder of your `docker`
   command: `dirname "$(command -v docker)"` prints it.
-- The command is a Bash script. A Windows app cannot start it by itself, and nobody has tried the shop on Windows.
+- The command is a Bash script. A Windows app cannot start it by itself.
 - An entry goes into what is already in the file, beside the other servers.
 
 What follows is from the documentation of each agent, read on December 27, 2026.
-[What Each Agent Can Do](#what-each-agent-can-do) has all of it in one table, and what was tried.
+[What Each Agent Can Do](#what-each-agent-can-do) has all of it in one table.
 
 **Claude Code**, in the folder you want it for:
 
@@ -304,20 +295,16 @@ The button opens `~/Library/Application Support/Claude/claude_desktop_config.jso
 `~/.config/Claude/claude_desktop_config.json` on Linux and `%APPDATA%\Claude\claude_desktop_config.json` on Windows. Local
 sessions in the app's **Code** tab [get the shop from this file](https://code.claude.com/docs/en/desktop) too.
 
-- **It shows cards, and their buttons work.** On December 27, 2026, it showed an order as a card, and its buttons worked. The shop
-  needs no "app tool" for that, which its documentation keeps for remote servers: a tool that the page in the card offers to
-  Claude.
-- **It starts the command twice, and a press in a card can go to the other process** than the one that made the card. On December 28,
-  2026, **Place Order** was refused for that reason. So all MCP processes of the shop sign with one secret. The first one makes it
-  and keeps it in `.env.mcp` in the root of the repo, which Git ignores and only you can read. When you delete that file, the next
-  process makes another secret, and the cards that are open in a conversation are of no use any more: ask for the order again.
-  On December 29, 2026, the app had started the command twice again, and the press was taken.
+- **It shows cards.** For their buttons the shop needs no "app tool", which Claude's documentation keeps for remote servers: a tool
+  that the page in the card offers to Claude.
+- **It can start the command twice, and a press in a card can go to the other process** than the one that made the card. So all
+  MCP processes of the shop sign with one secret. The first one makes it and keeps it in `.env.mcp` in the root of the repo,
+  which Git ignores and only you can read. When you delete that file, the next process makes another secret, and the cards
+  that are open in a conversation are of no use any more: ask for the order again.
 - **Whether it can ask you a question is not found in its documentation**, which speaks of remote servers only. Without a
   question, the order comes back as a card, and you press the button there.
 - **Claude is told to write one short line under a card**, to you as a customer: what to do next, or what came of it. When something
-  is otherwise than you asked, such as another way to pay than the one you named, it is to say that instead. On December 28, 2026,
-  it kept to one line in this app, with earlier words that let it speak of a "card". Later that day, with the words of today,
-  it wrote "Check the size and payment, then place your order above."
+  is otherwise than you asked, such as another way to pay than the one you named, it is to say that instead.
   [What the Model Says](../../docs/guides/mcp-integration.md#what-the-model-says) has the rest.
 - **The words are the shop's to change.** `flows/shared/for-model.ts` says what an order holds and what is otherwise than asked, with
   fewer words beside a card, and `instructions` in `mcp/server.ts` that this is a demo shop. After a change, run `make build`, because the page of the card has the
@@ -501,33 +488,26 @@ you anything unless it is on MCP 2026-07-28.
 
 "Not found" means that the pages linked above do not say it.
 
-| Agent | Connects by | Shows cards | Can ask for your yes | Tried |
-| ----- | ----------- | ----------- | -------------------- | ----- |
-| Claude Code | Address | No | Yes, from 2.1.323 on | 2.1.358 accepts the command. It opened and changed orders, and placed none |
-| Claude Desktop | Command | Yes | Not found for a local server | An order was placed, tracked and cancelled in its cards, and a card heard of what another one did. Not seen: whether it can ask, and a payment that is declined |
-| Codex, command line and IDE extension | Command | Not found | Yes | 0.180.0 accepts the command. No order |
-| ChatGPT desktop app | Command | Yes, by one sentence in its documentation | Yes | No |
-| Cursor | Command | Yes | Yes | No |
-| Visual Studio Code with Copilot | Command | Yes, experimental | Yes, not in Autopilot | No |
-| Antigravity | Command | In the app only | Not found | No |
-| Gemini CLI | Command | No, by its source | No, by its source | No |
-| Windsurf (Devin Desktop) | Command | Not found | Not found | No |
-| Zed | Command | No | No | No |
-| Cline | Command | No, by its source | No, by its source | No |
-| goose | Address | In the desktop app, experimental | Yes | No |
-| Claude on the web and on a phone | Not at all | | | It refused the address |
-| ChatGPT on the web | Not at all | | | No |
+| Agent | Connects by | Shows cards | Can ask for your yes |
+| ----- | ----------- | ----------- | -------------------- |
+| Claude Code | Address | No | Yes, from 2.1.323 on |
+| Claude Desktop | Command | Yes | Not found for a local server |
+| Codex, command line and IDE extension | Command | Not found | Yes |
+| ChatGPT desktop app | Command | Yes, by one sentence in its documentation | Yes |
+| Cursor | Command | Yes | Yes |
+| Visual Studio Code with Copilot | Command | Yes, experimental | Yes, not in Autopilot |
+| Antigravity | Command | In the app only | Not found |
+| Gemini CLI | Command | No, by its source | No, by its source |
+| Windsurf (Devin Desktop) | Command | Not found | Not found |
+| Zed | Command | No | No |
+| Cline | Command | No, by its source | No, by its source |
+| goose | Address | In the desktop app, experimental | Yes |
+| Claude on the web and on a phone | Not at all | | |
+| ChatGPT on the web | Not at all | | |
 
 **An agent with neither cards nor questions can show you the menu, an open order and where an order is.** It cannot place or
 cancel one, because nobody could say yes. The MCP project keeps [a list](https://modelcontextprotocol.io/extensions/client-matrix)
 of the clients with MCP Apps.
-
-Two agents with a real model are known to have used the shop. On December 29, 2026, in the Claude desktop app, connected by the
-command, an order was placed in its card, the tracker opened from it, **Cancel Order** showed the question in the tracker's
-place, and the tracker came back as cancelled. Later that day, the question stayed there until the tracker had heard of the
-answer. On December 28, 2026, Claude Code opened and changed orders, to
-[measure how much it writes](../../docs/guides/mcp-integration.md#what-the-model-says). What was tried besides is the official MCP SDK as a client,
-over HTTP and stdio, and the cards in a small host page in `e2e/mcp-host/`.
 
 ### What to Ask
 

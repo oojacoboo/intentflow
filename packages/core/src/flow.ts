@@ -48,7 +48,7 @@ export interface FlowAbout<
   event?(parameters: { props: Props; context: Context }): InternalEvent | undefined
 }
 
-/** The screen that answers an intent: what a caller may supply, what the component renders from, and the machine */
+/** The steps that get an intent done: what a caller may supply, what the component renders from, and their machine */
 export interface FlowDefinition<
   IntentId extends string = string,
   Schema extends ObjectSchema = ObjectSchema,

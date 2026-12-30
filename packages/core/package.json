@@ -1,7 +1,7 @@
 {
   "name": "@intentflow/core",
   "version": "0.1.0",
-  "description": "Definitions of Flows, the screens that answer an intent, with the runtime that holds and runs them, the matchers and A2UI",
+  "description": "Definitions of Flows, the steps and screens that get an intent done, with the runtime that holds and runs them, the matchers and A2UI",
   "keywords": [
     "agent",
     "ai",

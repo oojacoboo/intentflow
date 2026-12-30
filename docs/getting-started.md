@@ -124,8 +124,8 @@ It answers with `{"orderId":"1001"}`, and with the same number when you send it 
 
 ## 3. Define the Flow
 
-A Flow is the screen that answers an intent, here `order.place`: what can be read from the request, what the screen
-shows, and a state machine that says what can happen next. Save this as `flows/order.ts`:
+A Flow is what a person goes through to get an intent done, here `order.place`: what can be read from the request, what
+the screens show, and a state machine that says which step comes next. Save this as `flows/order.ts`:
 
 ```ts [flows/order.ts]
 import { defineFlow, type EventUnion } from '@intentflow/core'
@@ -473,8 +473,6 @@ endpoint is open to anybody who finds it, and each request costs you money, so g
 [Agents](guides/agents.md) has the rest, [AI Orchestration](guides/ai-orchestration.md) says when a matcher does better,
 and [Deployment](guides/deployment.md#the-endpoint) what to set.
 
-The tests use mocked models and prepared provider responses. This has not been run against a live model yet.
-
 ## 8. Add an MCP Server
 
 People who already have an agent, such as Claude Code, can order from there. An MCP server is one more client of your
@@ -520,4 +518,5 @@ Integration](guides/mcp-integration.md) shows how a host can draw your React com
 - **Modals, sheets and a theme.** `@intentflow/ui` has them. See [Rendering](concepts/rendering.md).
 
 Next, read [Intents](concepts/intents.md) and [Flows](concepts/flows.md) for the two definitions you wrote here, or
-follow [Building Flows](guides/building-flows.md) to write a larger Flow.
+follow [Building Flows](guides/building-flows.md) to write a larger Flow. When it is time to ship,
+[Where Your Flows Can Run](targets/README.md) has a page for each target: web apps, MCP hosts, Siri and Android.

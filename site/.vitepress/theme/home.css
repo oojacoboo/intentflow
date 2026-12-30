@@ -13,363 +13,791 @@
   line-height: 1.6;
 }
 
-.website h1,
-.website h2 {
-  letter-spacing: -0.02em;
+.website :is(h1, h2, h3) {
+  font-weight: 700;
+  letter-spacing: -0.015em;
   text-wrap: balance;
 }
 
 .website h2 {
-  font-size: 1.375rem;
-  font-weight: 650;
-  line-height: 1.3;
+  font-size: 30px;
+  line-height: 1.15;
 }
 
-.website section > p a,
-.website .reasons a,
-.website .code-text a,
-.website .status-line a {
+.website :is(.film-text, .targets-text, .code-text, .reasons, .listing) a {
   color: var(--vp-c-brand-1);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-/* What it is, beside one exchange */
+.website :is(.film-text, .targets-text, .code-text, .reasons, .listing) a:hover {
+  color: var(--vp-c-brand-2);
+}
+
+/* The first screen. In light mode the field goes on from the navigation: behind all of it from
+   960 pixels, and behind the introduction alone below that */
 
 .website .hero {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 48px;
-  padding: 48px 0 64px;
+  padding-bottom: 56px;
+}
+
+.website .introduction {
+  padding: 40px 0 48px;
+  color: var(--field-text-1);
+}
+
+.website :is(.introduction, .try) {
+  --focus-ring: var(--field-button-bg);
+  --selection-bg: var(--field-button-bg);
+  --selection-text: var(--field-button-text);
+}
+
+/* The shadow takes the field to the edges of the window, and unlike a wider box it cannot be scrolled to */
+@media (max-width: 959px) {
+  .website .introduction {
+    background: var(--field-bg);
+    box-shadow: 0 0 0 100vmax var(--field-bg);
+    clip-path: inset(0 -100vmax);
+  }
+}
+
+@media (min-width: 960px) {
+  .website .hero {
+    --selection-bg: var(--field-button-bg);
+    --selection-text: var(--field-button-text);
+    background: var(--field-bg);
+    box-shadow: 0 0 0 100vmax var(--field-bg);
+    clip-path: inset(0 -100vmax);
+  }
 }
 
 .website .hero h1 {
-  font-size: clamp(2.25rem, 1.5rem + 3vw, 3.5rem);
-  font-weight: 700;
-  line-height: 1.08;
+  font-size: 38px;
+  line-height: 1.04;
   letter-spacing: -0.03em;
 }
 
 .website .lede {
-  max-width: 36rem;
+  max-width: 35rem;
   margin-top: 24px;
-  color: var(--vp-c-text-2);
-  font-size: 1.125rem;
+  font-size: 18px;
+  line-height: 1.55;
 }
 
 .website .actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
   margin-top: 32px;
 }
 
 .website .action {
   display: inline-flex;
   align-items: center;
-  min-height: 44px;
-  padding: 0 20px;
-  border: 1px solid var(--vp-c-border);
-  border-radius: 10px;
+  min-height: 46px;
+  padding: 0 16px;
+  border: 1.5px solid var(--field-text-1);
+  border-radius: 8px;
   font-weight: 600;
   transition:
+    color 0.15s,
     background-color 0.15s,
     border-color 0.15s;
 }
 
-.website .action:hover {
-  border-color: var(--vp-c-brand-1);
-}
-
+.website .action:hover,
 .website .action-primary {
-  color: #fff;
-  background: var(--vp-c-brand-3);
-  border-color: var(--vp-c-brand-3);
+  --selection-bg: var(--field-button-text);
+  --selection-text: var(--field-button-bg);
+  color: var(--field-button-text);
+  background: var(--field-button-bg);
+  border-color: var(--field-button-bg);
 }
 
 .website .action-primary:hover {
-  background: var(--vp-c-brand-2);
-  border-color: var(--vp-c-brand-2);
+  background: var(--ink-light);
+  border-color: var(--ink-light);
 }
 
 .dark .website .action-primary:hover {
   background: var(--vp-button-brand-hover-bg);
-  border-color: var(--vp-button-brand-hover-bg);
+  border-color: var(--vp-button-brand-hover-border);
 }
 
 .website .status-line {
-  margin-top: 20px;
-  color: var(--vp-c-text-2);
-  font-size: 0.9375rem;
+  max-width: 35rem;
+  margin-top: 12px;
+  color: var(--field-text-2);
+  font-size: 15px;
+  line-height: 1.55;
 }
 
-/* The exchange: three stations on a line, as in the mark */
+.website .actions + .status-line {
+  margin-top: 28px;
+}
+
+.website .status-line a {
+  color: var(--field-text-1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.website .status-line a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.website :is(.status-line, .try p) code {
+  font-size: 0.93em;
+  white-space: nowrap;
+}
+
+.website .status-line code {
+  color: var(--field-text-1);
+}
+
+/* Keeps the actions in pairs on a phone of 360 pixels */
+@media (max-width: 374px) {
+  .website .action {
+    padding: 0 12px;
+  }
+}
+
+/* Four do not fit in one row there, or barely, and in pairs none stands alone */
+@media (min-width: 960px) and (max-width: 1215px) {
+  .website .actions {
+    max-width: 29rem;
+  }
+}
+
+/* The exchange: the words are a small card with the tail of the mark, and the screen that answers them
+   is the mark itself */
 
 .website .exchange {
-  max-width: 32rem;
+  --card-bg: var(--ink);
+  --card-text: var(--pale);
+  --card-header-bg: var(--ink);
+  --card-header-text: var(--pale);
+  --card-button-bg: var(--lime);
+  --card-button-text: var(--ink);
+  --bubble-bg: var(--ink);
+  --bubble-text: var(--pale);
+  /* From public/mark-on-lime.svg, whose units --unit gives a size */
+  --tail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='36 46 24 15'%3E%3Cpath d='M60 46C60 54 53 59 42 60.6C37.4 61.35 35.1 56.5 38.4 53.3C41.7 50.1 43.5 49.5 43.5 46Z'/%3E%3C/svg%3E");
+  max-width: 520px;
   margin: 0;
+  color: var(--field-text-1);
 }
 
-.website .station {
+.dark .website .exchange {
+  --card-bg: var(--lime);
+  --card-text: var(--ink);
+  --card-header-bg: var(--leaf);
+  --card-header-text: var(--ink);
+  --card-button-bg: var(--ink);
+  --card-button-text: var(--lime);
+  --bubble-bg: var(--ink-soft);
+}
+
+/* It stands on white there, not on the field */
+@media (max-width: 959px) {
+  html:not(.dark) .website .exchange {
+    --card-header-bg: var(--green);
+    --card-header-text: var(--vp-c-white);
+    --field-text-2: var(--vp-c-text-2);
+    --field-rule: var(--vp-c-divider);
+  }
+}
+
+.website .step {
+  margin-bottom: 10px;
+  color: var(--field-text-2);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.website :is(.bubble, .screen-body) {
   position: relative;
-  padding: 0 0 28px 36px;
 }
 
-.website .station::before {
+.website :is(.bubble, .screen-title, .screen-body) {
+  --selection-bg: var(--card-button-bg);
+  --selection-text: var(--card-button-text);
+}
+
+/* Half a pixel higher than the edge, so that no line shows between the two */
+.website :is(.bubble, .screen-body)::after {
   position: absolute;
-  top: 5px;
-  left: 0;
-  width: 14px;
-  height: 14px;
-  border: 3px solid var(--vp-c-brand-1);
-  border-radius: 50%;
+  top: calc(100% - 0.5px);
+  right: 0;
+  width: calc(24 * var(--unit));
+  height: calc(15 * var(--unit));
+  background: inherit;
+  -webkit-mask: var(--tail) 0 0 / 100% 100% no-repeat;
+  mask: var(--tail) 0 0 / 100% 100% no-repeat;
   content: '';
-}
-
-.website .station:not(:last-child)::after {
-  position: absolute;
-  top: 19px;
-  bottom: -5px;
-  left: 5.5px;
-  width: 3px;
-  background: var(--vp-c-brand-1);
-  content: '';
-}
-
-.website .station:last-child {
-  padding-bottom: 0;
-}
-
-.website .station-active::before {
-  background: var(--vp-c-brand-1);
-}
-
-.website .station-name {
-  margin: 0 0 10px;
-  color: var(--vp-c-text-2);
-  font-size: 0.9375rem;
 }
 
 .website .bubble {
+  --unit: 1.3px;
   width: fit-content;
-  padding: 9px 16px;
-  color: #fff;
-  background: var(--vp-c-brand-3);
-  border-radius: 18px 18px 18px 5px;
+  margin-bottom: 40px;
+  padding: 11px 18px;
+  color: var(--bubble-text);
+  background: var(--bubble-bg);
+  border-radius: 12px 12px 0 12px;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
 }
 
 .website .filled {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 20px;
+  margin: 0 0 28px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.website .filled :is(dt, dd) {
   margin: 0;
-  padding: 14px 18px;
-  background: var(--vp-c-bg-alt);
-  border-radius: 10px;
-  font-size: 0.875rem;
+  padding: 7px 0;
+  border-top: 1px solid var(--field-rule);
 }
 
 .website .filled dt {
-  color: var(--vp-c-text-2);
+  padding-right: 24px;
+  color: var(--field-text-2);
 }
 
 .website .filled dd {
-  margin: 0;
   font-family: var(--vp-font-family-mono);
-  font-size: 0.8125rem;
-  line-height: 1.7;
+  font-size: 13.5px;
+  font-weight: 500;
 }
 
 .website .screen {
-  padding: 20px;
-  background: var(--vp-c-bg-elv);
-  border: 1px solid var(--vp-c-border);
-  border-radius: 14px;
+  --unit: 3.5px;
 }
 
 .website .screen-title {
-  font-size: 1.125rem;
-  font-weight: 650;
+  padding: 12px 24px;
+  color: var(--card-header-text);
+  background: var(--card-header-bg);
+  border-radius: 22px 22px 4px 4px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.website .screen-body {
+  margin-top: 10px;
+  padding: 22px 24px 24px;
+  color: var(--card-text);
+  background: var(--card-bg);
+  border-radius: 4px 4px 0 22px;
 }
 
 .website .screen-row {
   display: flex;
+  gap: 16px;
   justify-content: space-between;
-  margin: 10px 0 16px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
 }
 
 .website .screen-button {
-  display: inline-block;
-  padding: 8px 18px;
-  color: #fff;
-  background: var(--vp-c-brand-3);
+  --selection-bg: var(--card-bg);
+  --selection-text: var(--card-text);
+  display: block;
+  width: 43%;
+  min-width: fit-content;
+  margin: 20px 0 0 auto;
+  padding: 12px 16px;
+  color: var(--card-button-text);
+  background: var(--card-button-bg);
   border-radius: 8px;
-  font-weight: 600;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
 }
 
+/* Beside the tail */
 .website .states {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 5px;
   align-items: center;
-  margin: 20px 0 0;
-  padding: 14px 0 0;
-  color: var(--vp-c-text-3);
-  border-top: 1px solid var(--vp-c-divider);
+  min-height: calc(15 * var(--unit));
+  margin: 0;
+  padding: 12px calc(24 * var(--unit) + 4px) 0 0;
+  color: var(--field-text-2);
   font-family: var(--vp-font-family-mono);
-  font-size: 0.75rem;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
   list-style: none;
 }
 
 .website .states li {
   display: flex;
-  gap: 8px;
+  gap: 5px;
   align-items: center;
 }
 
 .website .states li + li::before {
-  width: 16px;
-  height: 1px;
+  width: 6px;
+  height: 2px;
   background: currentcolor;
   content: '';
 }
 
-.website .state-current {
-  padding: 1px 8px;
-  color: var(--vp-c-brand-1);
-  background: var(--vp-c-brand-soft);
-  border-radius: 999px;
+.website .states .state-current {
+  color: var(--field-text-1);
   font-weight: 700;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 5px;
 }
 
-/* The code */
+/* Keeps the three on one line */
+@media (max-width: 374px) {
+  .website .screen {
+    --unit: 2.8px;
+  }
+}
 
-.website .code {
+@media (max-width: 359px) {
+  .website .states {
+    font-size: 11.5px;
+  }
+
+  .website :is(.states, .states li) {
+    gap: 3px;
+  }
+}
+
+/* The film, the targets and the code, each with its text */
+
+.website :is(.film, .targets, .code) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px 56px;
+  gap: 32px 64px;
   padding: 64px 0;
-  border-top: 1px solid var(--vp-c-divider);
 }
 
-.website .code-text p {
+/* The space above the next one is enough between two of them */
+.website :is(.film, .targets) {
+  padding-bottom: 0;
+}
+
+.website :is(.film, .targets) h2 {
+  scroll-margin-top: calc(var(--vp-nav-height) + 40px);
+}
+
+/* The lime of the film, until its poster is there */
+.website .film video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: var(--lime);
+  border-radius: 8px;
+}
+
+/* On a screen of another shape the bars beside the film are dark */
+.website .film video:fullscreen {
+  background: var(--ink);
+  border-radius: 0;
+}
+
+.website :is(.film-text, .targets-text, .code-text, .example-text, .docs-text) p:not(.actions) {
   max-width: 36rem;
-  margin-top: 16px;
+  margin-top: 18px;
   color: var(--vp-c-text-2);
 }
 
 .website .code-text strong {
   color: var(--vp-c-text-1);
+  font-weight: 700;
 }
 
-.website .vp-doc div[class*='language-'],
-.website .vp-code-group {
-  margin: 0;
+/* Where a Flow can open: a card for each place, and all of it leads to the page of that place */
+
+.website .places {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
 }
 
-.website .vp-code-group .tabs {
+.website .place {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 24px 20px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}
+
+.website .place:hover {
+  border-color: var(--vp-c-text-1);
+}
+
+.website .place-kind {
+  color: var(--vp-c-brand-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.website .place h3 {
+  margin-top: 4px;
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.website .place h3 a::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  content: '';
+}
+
+.website .place > p:not(.place-kind) {
+  margin: 10px 0 20px;
+  color: var(--vp-c-text-2);
+}
+
+/* At the foot of the card, so that the rows of two cards side by side line up */
+.website .place dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: auto 0 0;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+.website .place :is(dt, dd) {
   margin: 0;
-  border-radius: 8px 8px 0 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--vp-c-divider);
+}
+
+.website .place dt {
+  padding-right: 20px;
+  color: var(--vp-c-text-2);
+}
+
+/* The code stands on ink in light mode too, in the colors of dark mode */
+
+.website .vp-doc {
+  --focus-ring: var(--lime);
+  --selection-bg: var(--lime);
+  --selection-text: var(--ink);
+  --vp-code-tab-text-color: var(--vp-c-white);
+  --vp-code-tab-hover-text-color: var(--lime);
+}
+
+html:not(.dark) .website .vp-doc {
+  --vp-code-tab-bg: var(--green);
+  --vp-code-block-bg: var(--ink);
+  --vp-code-block-color: var(--pale);
+  --vp-code-lang-color: var(--pale-3);
+  --vp-code-copy-code-bg: var(--ink-raised);
+  --vp-code-copy-code-border-color: var(--ink-border);
+  --vp-code-copy-code-hover-bg: var(--ink-soft);
+  --vp-code-copy-code-hover-border-color: var(--pale);
+  --vp-code-copy-code-active-text: var(--pale);
+}
+
+html:not(.dark) .website .vp-code {
+  color-scheme: dark;
+}
+
+html:not(.dark) .website .vp-code span {
+  color: var(--shiki-dark, inherit);
+}
+
+/* On a phone VitePress takes code to the edges of the window */
+.website .vp-doc :is(.vp-code-group, div[class*='language-']) {
+  margin: 0;
 }
 
 .website .vp-doc div[class*='language-'] {
   border-radius: 8px;
 }
 
-.website .vp-code-group div[class*='language-'] {
-  border-radius: 0 0 8px 8px;
+.website .vp-code-group .tabs {
+  margin: 0 0 6px;
+  border-radius: 8px 8px 2px 2px;
 }
 
-.website .code .vp-doc pre {
-  max-height: 34rem;
+.website .vp-code-group .blocks {
+  overflow: hidden;
+  border-radius: 2px 2px 8px 8px;
+}
+
+/* Ends in the middle of a line, which shows that there is more */
+.website .code pre {
+  max-height: 35rem;
   overflow: auto;
 }
 
 /* What sets it apart */
 
 .website .reasons {
+  padding-bottom: 72px;
+}
+
+.website .reasons > div {
   display: grid;
-  gap: 40px;
-  padding: 64px 0;
+  gap: 8px 64px;
+  padding: 28px 0;
   border-top: 1px solid var(--vp-c-divider);
+}
+
+.website .reasons > div:first-child {
+  border-top: 2px solid var(--vp-c-text-1);
+}
+
+.website .reasons h2 {
+  font-size: 22px;
+  line-height: 1.25;
 }
 
 .website .reasons p {
-  max-width: 36rem;
-  margin-top: 12px;
+  max-width: 42rem;
   color: var(--vp-c-text-2);
 }
 
-/* How far it is */
+/* A list of names, each with what it is. On a phone the name stands over it */
 
-.website .status {
+.website .listing {
+  margin: 0;
+}
+
+.website .listing dt {
+  padding-top: 14px;
+  border-top: 1px solid var(--vp-c-divider);
+  font-weight: 700;
+}
+
+.website .listing dt:first-child {
+  border-top: 2px solid var(--vp-c-text-1);
+}
+
+.website .listing dd {
+  margin: 0;
+  padding: 2px 0 14px;
+  color: var(--vp-c-text-2);
+}
+
+.website .listing code {
+  font-size: 0.93em;
+  font-weight: 500;
+}
+
+/* The example: what it is, how to run it, and what to do in it */
+
+.website :is(.example, .docs) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 32px 56px;
-  padding: 64px 0 0;
-  border-top: 1px solid var(--vp-c-divider);
+  gap: 32px 64px;
 }
 
-.website .status h2 {
-  scroll-margin-top: calc(var(--vp-nav-height) + 24px);
+.website :is(.example, .docs) :is(h2, h3) {
+  scroll-margin-top: calc(var(--vp-nav-height) + 40px);
 }
 
-.website .status p {
-  max-width: 36rem;
+.website .try {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px 64px;
+  align-items: center;
+  padding: 28px 24px;
+  color: var(--field-text-1);
+  background: var(--field-bg);
+  border-radius: 8px;
+}
+
+.dark .website .try {
+  background: var(--vp-c-bg-elv);
+}
+
+.website .try h3 {
+  font-size: 24px;
+  line-height: 1.2;
+}
+
+.website .try p {
+  max-width: 42rem;
   margin-top: 12px;
-  color: var(--vp-c-text-2);
 }
 
-.website .status p + h3 {
+.website .try p code {
+  font-weight: 500;
+}
+
+/* The address of the repo ends before the copy button */
+.website .try pre code {
+  font-size: 13px;
+}
+
+.website .things {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px 64px;
+}
+
+.website .things h3 {
+  font-size: 18px;
+}
+
+.website .things ul {
+  margin: 12px 0 0;
+  padding: 0;
+  color: var(--vp-c-text-2);
+  list-style: none;
+}
+
+.website .things li {
+  position: relative;
+  padding: 5px 0 5px 24px;
+}
+
+.website .things li::before {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  width: 11px;
+  height: 11px;
+  background: var(--vp-c-brand-1);
+  border-radius: 3px;
+  content: '';
+}
+
+/* Where to read on, as the last thing on the page */
+
+.website .docs {
+  padding-top: 72px;
+}
+
+.website .docs-text .actions {
   margin-top: 28px;
-}
-
-.website .status p code {
-  font-size: 0.875em;
-}
-
-.website .status h3 {
-  font-weight: 650;
-}
-
-.website .status ul {
-  margin: 8px 0 0;
-  padding-left: 1.125rem;
-  color: var(--vp-c-text-2);
-  list-style: disc;
-}
-
-.website .status li + li {
-  margin-top: 6px;
 }
 
 @media (min-width: 640px) {
   .website {
     padding: 0 32px;
   }
+
+  .website .places {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .website .listing {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .website .listing :is(dt, dd) {
+    padding: 14px 0;
+    border-top: 1px solid var(--vp-c-divider);
+  }
+
+  .website .listing dt {
+    padding-right: 32px;
+  }
+
+  .website .listing :is(dt:first-child, dt:first-child + dd) {
+    border-top: 2px solid var(--vp-c-text-1);
+  }
+}
+
+@media (min-width: 768px) {
+  .website .hero h1 {
+    font-size: 56px;
+  }
+}
+
+/* Between the two, the figure is in a column no wider than on a phone */
+@media (min-width: 768px) and (max-width: 959px), (min-width: 1100px) {
+  .website .screen {
+    --unit: 4.4px;
+  }
+
+  .website :is(.states, .states li) {
+    gap: 10px;
+  }
+
+  .website .states li + li::before {
+    width: 16px;
+  }
 }
 
 @media (min-width: 960px) {
   .website .hero {
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 72px;
+    grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+    gap: 80px;
     align-items: center;
-    padding: 72px 0 88px;
+    /* With the navigation, a window of 800 pixels */
+    min-height: calc(800px - var(--vp-nav-height));
+    padding: 32px 0 56px;
+  }
+
+  .website .introduction {
+    padding: 0;
+  }
+
+  .website .hero h1 {
+    font-size: clamp(48px, 5vw, 64px);
+  }
+
+  .website :is(.film, .targets, .code) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr);
+    padding-top: 96px;
   }
 
   .website .code {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    padding: 80px 0;
+    padding-bottom: 96px;
   }
 
   .website .reasons {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 56px;
-    padding: 80px 0;
+    padding-bottom: 96px;
   }
 
-  .website .status {
+  .website .reasons > div {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr);
+  }
+
+  .website :is(.example, .docs) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.9fr);
+  }
+
+  .website :is(.try, .things) {
+    grid-column: 1 / -1;
+  }
+
+  .website .things {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-top: 80px;
+    margin-top: 16px;
+  }
+
+  .website .try {
+    padding: 40px;
+  }
+
+  .website .docs {
+    padding-top: 96px;
+  }
+}
+
+/* Below this a line of the commands is longer than half of the panel */
+@media (min-width: 1200px) {
+  .website .try {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

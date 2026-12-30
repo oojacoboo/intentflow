@@ -20,6 +20,8 @@
     "@ai-sdk/anthropic": "catalog:",
     "@ai-sdk/mcp": "catalog:",
     "@ai-sdk/openai": "catalog:",
+    "@fontsource-variable/schibsted-grotesk": "catalog:",
+    "@fontsource-variable/spline-sans-mono": "catalog:",
     "@hono/node-server": "catalog:",
     "@intentflow/core": "workspace:*",
     "@intentflow/mcp": "workspace:*",

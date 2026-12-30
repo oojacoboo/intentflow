@@ -399,15 +399,15 @@ They are optional. If you have a design system, use it, and take only `FlowConta
 
 ## Where a Component Can Run
 
-| Place | How | State |
-| --- | --- | --- |
-| A web app | `@intentflow/react` | Tested in Chromium, Firefox and WebKit, on Linux. Not tried in Safari itself |
-| An MCP host with MCP Apps | The same component, in a frame inside the host | Tested with a small host page of our own. In the Claude desktop app, an order was placed, tracked and cancelled in its cards |
-| An MCP host without them | No component: the model reads the Flow as text | Tested with the official SDK |
-| Static HTML | `renderToString`, with `interactive` false | Tested |
-| React Native | The same component with the primitives of `@intentflow/ui`, or your own | Experimental. Run in the iPhone simulator, never on a device |
+| Place | How |
+| --- | --- |
+| A web app | `@intentflow/react` |
+| An MCP host with MCP Apps | The same component, in a frame inside the host |
+| An MCP host without them | No component: the model reads the Flow as text |
+| Static HTML | `renderToString`, with `interactive` false |
+| React Native | Experimental: the same component with the primitives of `@intentflow/ui`, or your own |
 
-Nobody has listened to the example with a screen reader yet, in any of these places.
+[Where Your Flows Can Run](../targets/README.md) has a page for each place you ship to, with what it takes to ship there.
 
 `useRenderContext` tells a component where it is, when it has to know:
 

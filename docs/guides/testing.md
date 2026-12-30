@@ -337,9 +337,8 @@ test('the model opens an order and says so', async () => {
 The example does this for the whole app: `server/scripted-model.ts` answers a few sentences by a script, and the browser
 tests run against a server that has it as its model.
 
-This is also all that IntentFlow itself was tested with: mock models and prepared provider
-responses, never a live model. A script shows that your rules hold. It says nothing about how well a real
-model chooses, so try your own prompts against the model you choose before you rely on it.
+A script shows that your rules hold. It says nothing about how well a real model chooses, so try your own prompts
+against the model you choose before you rely on it.
 
 ## Components
 
@@ -511,8 +510,7 @@ What is worth copying from
 - Some tests send requests to the shop's API directly, past the page, and expect a refusal.
 - The MCP view runs in a small host page of its own, `e2e/mcp-host/`.
 
-It runs in Chromium, and with `browser=` in Firefox and in WebKit, which is Safari's engine. Some of the tests run in
-the size of a phone too. All of that is on Linux: Safari itself, on a Mac or a phone, has not been tested.
+It runs in Chromium, and with `browser=` in Firefox and in WebKit, which is Safari's engine.
 
 ## Running the Tests of This Repo
 

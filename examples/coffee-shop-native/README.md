@@ -7,9 +7,6 @@ The Flows live in the app. It opens them, keeps them and works out what each pre
 only the shop knows: to place an order, to look one up and to cancel one. A model, when there is one, is asked over the
 shop's `/agent`, and what it calls runs in the app too.
 
-It has run in the iPhone simulator with keywords, and never on a device.
-[What Was Not Run on a Device](#what-was-not-run-on-a-device) says what that leaves open.
-
 ## Run It
 
 You need [Docker and `make`](../../README.md#try-it-here), and a Mac with Xcode for the iPhone simulator. Metro, which bundles
@@ -71,7 +68,8 @@ The shop keeps its orders: "Where is my order?" finds the one from before. An an
 order that is being placed is placed all the same, and is found once its payment has gone through. What the device was still
 writing, or the server still answers, does not bring the old conversation back. A model hears nothing of it.
 
-While there is nothing to leave, the button is dashed and does nothing.
+While there is nothing to leave, the button is dashed and does nothing. Expo Go's own round button floats over the right end
+of **New Chat** until you drag it away.
 
 ### Another Address for the Server
 
@@ -110,7 +108,8 @@ A newer order collapses the one before it to a strip, and "make it large" moves 
 so what was chosen in them is kept.
 
 **Track Order** collapses the order that it is about. A cancelled order says so on its card and its strip, and after "cancel
-my order" the tracker comes to the end of the feed once the question has closed, as on the web page.
+my order" the tracker comes to the end of the feed once the question has closed, as on the web page. The tracker asks the shop
+again when the app comes back to the front.
 
 The design is the one of the web page, [printed and written over by hand](../coffee-shop/README.md#the-design). Its colors
 and the strokes of its marks are copies, which a test compares with those of the web page. The fonts come from npm and are
@@ -129,7 +128,7 @@ look needs more than a primitive draws.
 - A sign-in. The server signs everybody in as Alex, as on the web.
 - A dark look. The shop has none on the web either.
 
-## What Is Tested
+## Run Its Tests
 
 ```sh
 make test package=coffee-shop-native    # the app in Node, against the shop's real server
@@ -137,52 +136,10 @@ make build                              # builds the packages, then Metro bundle
 ```
 
 The tests run React Native's own JavaScript in Node, with stand-ins for what is native: `expo/fetch`, `expo-crypto`, the safe
-area, the storage and the drawings. The Flows run in the app, and the shop's real API answers in the same process. A prompt
-opens the order, sizes, extras and quantities change, the menu adds an item from its sheet, a card is declined, an order is
-paid, tracked, kept and cancelled, and a request fails and is tried again. A second order collapses the first, a payment that
-is declined behind a strip is read out, and the app starts again with what it kept. **New Chat** is pressed with an order open,
-tracked and being placed, behind a sheet and a modal, during an answer and while the storage is slow, and nothing of the old
-conversation comes back. A scripted model answers over the shop's
-`/agent`. The tests also check what a screen reader is told. `index.ts`, which installs the random values before all else, is
-not run.
+area, the storage and the drawings. The Flows run in the app, and the shop's real API answers in the same process.
 
 The tests run in Node, which has functions that a phone does not have. One test reads the source of the app and fails for a
 call of `toSorted`, `Array.fromAsync` or `crypto.randomUUID`.
 
 The bundle is made from an empty cache, with the packages as they are published. It fails when something in it needs
 `react-dom` or a module of Node, or has Zod or RxJS in it twice.
-
-### What Was Not Run on a Device
-
-This version ran in the iPhone simulator on December 26 and 27, 2026, in Expo Go and with keywords. The Flows ran on Hermes,
-the engine of the app. This was done there:
-
-- **An order in words.** "A latte with honey" opened the order with the extra. "Make it large" changed it with the extras
-  open, and the sheet added a second item.
-- **A payment.** The order was placed with a card, and the receipt named the card. A new order turned the receipt into a
-  strip.
-- **A question.** A message with something the shop does not sell got a question, and the pressed answer changed the order.
-- **The tracker.** **Track Order** opened it for the placed order, and the order above it became the strip that says
-  "Was Placed", in view below the masthead.
-- **A cancellation.** **Cancel Order** on the tracker, with its modal, left "Cancelled" and the sentence about the money in
-  view, and the strip of the order said "Was Cancelled". A cancellation in words ended with the cancelled tracker as the last
-  entry.
-- **What is kept.** Expo Go was closed and opened again, also with a new container for Metro. The conversation and the open
-  order came back from AsyncStorage.
-- **New Chat.** With a conversation that AsyncStorage had kept, the button left the start with its suggestions, and stood
-  dashed afterwards. "Where Is My Order?" in the new chat opened the tracker of an order that was placed before it. Expo Go
-  was closed and opened again, and the start was still there. Expo Go's own round button floats over the right end of
-  **New Chat** until you drag it away.
-
-This was not tried with this version:
-
-- **New Chat in larger text.** How it stands below the name then was measured in a browser with the app's fonts, not in the
-  app.
-- **A cancelled order's card, opened from its strip.** Only the tests did.
-- **A declined card.** An earlier version, whose Flows ran on the server, did that in the simulator on December 25, 2026.
-- **A payment that was interrupted.** Only the tests bring one back from the storage.
-- **A model.** Its answer streams through the `fetch` of Expo, and a redirect has to come back unfollowed.
-- **The tracker after a pause.** It asks again when iOS says that the app is in front.
-
-No version was tried with the keyboard on the screen, VoiceOver, the largest text, Reduce Motion or a rotated screen, on
-Android, or on a real phone.

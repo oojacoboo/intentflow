@@ -3,7 +3,7 @@
 Five packages, all version 0.1.0, ES modules only, with their own types. They use your copies of `xstate`
 (5.33 or later), `zod` (4.5 or later) and `react` (19), as peer dependencies, and need Node 22.12 or later where they run in
 Node. `make test-packages` runs the packed packages twice: with current versions on Node 26, and with the lowest
-version of each peer on Node 22.12. React Native is not among them.
+version of each peer on Node 22.12.
 
 | Package | Runs | What it is for |
 |---|---|---|

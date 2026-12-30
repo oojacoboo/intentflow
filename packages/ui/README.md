@@ -253,6 +253,8 @@ export function App() {
 ```
 
 The README of `@intentflow/react` has the client for a native app.
+The [coffee shop in React Native](https://github.com/oojacoboo/intentflow/blob/main/examples/coffee-shop-native/README.md)
+uses the overlays, `OverlayHost`, the theme and `Link`, and `Card`, `Text`, `YStack`, `Button` and `Spinner` in its fallbacks.
 
 ### OverlayHost
 
@@ -296,21 +298,6 @@ dependency of this package:
   label or its text is announced. Text that a component inside it renders is not found; give such an alert an
   `accessibilityLabel`. The label of an overlay is announced when it opens.
 - `Table` gives its columns equal widths. `Link` opens its address with `Linking`, so it has to be a full one.
-
-### What Was Run
-
-In the container, with React Native 0.88.2 and React 19.3.1: the type checks, the build, and a Vitest suite
-on React Native's own JavaScript with the native side replaced (`vitest-native`, set to iOS). The suite
-covers each primitive, the theme, the overlays, and one component that is also tested on the web.
-
-The [coffee shop in React Native](https://github.com/oojacoboo/intentflow/blob/main/examples/coffee-shop-native/README.md)
-uses the overlays, `OverlayHost`, the theme and `Link`, and `Card`, `Text`, `YStack`, `Button` and `Spinner` in its fallbacks.
-Its tests run them the same way, and Metro bundles it for iOS and Android.
-
-The coffee shop's sheet ran in the iPhone simulator on December 26, 2026, and its modal ran there the day before, with an
-earlier version. This entry has not run on a device, in an emulator, or on Android. The keyboard, VoiceOver and TalkBack
-are therefore untested, and so are layout, fonts and the safe area outside that simulator: what this page says about them
-comes from React Native's source and from tests of what is handed to the native side.
 
 ### Known Gaps
 

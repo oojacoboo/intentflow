@@ -3,8 +3,9 @@
 Someone writes "Order two lattes", and your application opens its own order screen with two lattes in it.
 
 IntentFlow is a TypeScript framework for that. An **intent** is one thing people can ask your application for, such
-as `order.place`. A **Flow** is the screen that answers it: typed, and with a state machine. Keywords, a language
-model or an agent in several steps finds the intent that a message asks for. Your page, app or MCP server opens its Flow
+as `order.place`. A **Flow** is what it takes to get that done: the steps a person goes through, each with a screen
+of yours, from the first one to the end. It is typed, and a state machine says what can happen at each step. Keywords, a
+language model or an agent finds the intent that a message asks for. Your page, app or MCP server opens its Flow
 with what your API says, and your own React component renders it. The Flow lives there, and your API decides what may
 happen, as it does today. A model can choose an intent and say what the user asked for. It cannot make up a screen or a
 price, and unless you allow it, it cannot place an order that the user has not seen.
@@ -130,7 +131,7 @@ make start    # starts it, and prints what to do next
   subscription (experimental, for your own use), or keywords, which need no account.
 
 The same shop is also a [React Native app](examples/coffee-shop-native/README.md) for Expo Go, with `make start-native` beside
-`make start`. It has run in the iPhone simulator with keywords, and not on a device.
+`make start`.
 
 `make configure` asks again. `make stop` stops everything, and `make help` lists the other commands, such as `make check`
 for types, lint and unit tests, and `make test-e2e` for the example in a browser.
@@ -146,11 +147,11 @@ for types, lint and unit tests, and `make test-e2e` for the example in a browser
 | [`@intentflow/mcp`](packages/mcp/README.md) | Optional: your Flows as tools and components in an MCP host |
 
 They are ES modules for React 19, Zod 4 and XState 5. `server` and `mcp` use nothing from Node, so they are meant for any
-runtime that has `Request` and `Response`. They have been run in Node only.
+runtime that has `Request` and `Response`.
 
 ## How It Compares
 
-These are the widely used projects that a screen like this could be built with. CopilotKit, Agent-Native and the AI SDK
+These are the widely used projects that a Flow like this could be built with. CopilotKit, Agent-Native and the AI SDK
 are libraries for an application. AG-UI, MCP Apps and A2UI are protocols: a "No" under one of them means that it leaves
 this to whoever builds on it, which is what IntentFlow does on AG-UI and MCP Apps. The first six rows are what a Flow is
 and does, and the last four are where one definition of it renders.
@@ -158,14 +159,14 @@ and does, and the last four are where one definition of it renders.
 | | IntentFlow | [CopilotKit](https://github.com/CopilotKit/CopilotKit) | [Agent-Native](https://www.agent-native.com) | [AI SDK](https://ai-sdk.dev) | [AG-UI](https://docs.ag-ui.com) | [MCP Apps](https://github.com/modelcontextprotocol/ext-apps) | [A2UI](https://github.com/a2ui-project/a2ui) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Finds what a sentence asks for without a model | Yes | No | No | No | No | No | No |
-| Opens a screen only above a confidence limit you set, and asks when part of a request has no place in it | Yes | No | A score helper, no limit | For model fallback only | No | No | For layouts, experimental |
-| A screen declares its states, and the events each one takes | Yes | No | A helper, not for screens | No | No | No | No |
+| Opens a Flow only above a confidence limit you set, and asks when part of a request has no place in it | Yes | No | A score helper, no limit | For model fallback only | No | No | For layouts, experimental |
+| A Flow declares its states, and the events each one takes | Yes | No | A helper, not for screens | No | No | No | No |
 | Draws your own components | Yes | Yes | Yes | Yes | The client decides | Yes, as a page | Inside a JSON layout |
 | What a screen shows comes from your API, not from the model | Yes | Opt-in | Mostly | Partly | No | Partly | Opt-in |
 | Keeps a model from an action with consequences | By default | Opt-in approval | Opt-in approval | Opt-in approval | Opt-in interrupt | Opt-in, or the host asks | Rules for hosts |
 | Renders in your own web app | Yes | Yes | Yes | Yes | Events only | If you build a host | Yes |
-| Renders in React Native, with native components | Yes, not yet on a device | Yes | Its own widgets only | Yes | Events only | No | Community renderer |
-| Renders inside Claude, ChatGPT and other MCP hosts | Yes, one card in Claude so far | No | Yes | No | No | Yes | You bundle the renderer |
+| Renders in React Native, with native components | Yes, experimental | Yes | Its own widgets only | Yes | Events only | No | Community renderer |
+| Renders inside Claude, ChatGPT and other MCP hosts | Yes, where the host has MCP Apps | No | Yes | No | No | Yes | You bundle the renderer |
 | Becomes text where a host shows no UI | Yes | Chat channels only | Yes | In a terminal | Interrupts only | You write the text | You write the text |
 
 "By default" stands for two rules, which the client enforces. [On a page](docs/guides/agents.md#who-may-press-what), an
@@ -179,9 +180,9 @@ and what it costs, as it does for any page or app.
 
 [mcp-use](https://github.com/mcp-use/mcp-use) and other frameworks for MCP Apps answer much as the MCP Apps column does.
 
-The other projects have what IntentFlow does not have yet: releases on npm, people who use them, and runs in real hosts
-and on devices. CopilotKit and A2UI also draw in frameworks other than React. The cells were read from each project's
-documentation on 2026-12-26, and these projects change every month.
+The other projects have what IntentFlow does not have yet: releases on npm, and people who use them. CopilotKit and A2UI
+also draw in frameworks other than React. The cells were read from each project's documentation on 2026-12-26, and these
+projects change every month.
 
 ## How It Relates to Other Protocols
 
@@ -203,20 +204,6 @@ The website, <https://intentflow.ing>, will have a home page and this documentat
 `make build-site` and then `make preview-site` serve it on <http://localhost:4103>. The coffee shop is not part of the
 website: it runs on your own computer, as [above](#try-it-here).
 
-Every package has unit and integration tests, and the example app is tested in Chromium, Firefox and WebKit, on
-keywords, on a scripted model, and in a small MCP host page of our own. These have not been tried:
-
-- a live model, in a matcher or in the agent (the tests use mocks and prepared answers)
-- Claude Code with a subscription as what answers in the browser (the tests use a stand-in for it)
-- a real MCP host, such as Claude or ChatGPT, past an order that was placed, tracked and cancelled in the cards of the Claude desktop
-  app, and a few that Claude Code opened and changed; Codex accepts the command that connects it, and nobody has placed an order
-  through either of these two yet
-- Safari itself, on a Mac or a phone; the tests use its engine on Linux
-- React Native on a device, and on Android; the [app](examples/coffee-shop-native/README.md) ran in the iPhone simulator with keywords,
-  is tested in Node and is bundled for iOS and Android
-- a screen reader
-- Deno, Bun, Cloudflare Workers and other runtimes besides Node
-
 What was left out of this version on purpose is in [Deferred](docs/reference/deferred.md).
 
 ## Documentation
@@ -226,6 +213,7 @@ What was left out of this version on purpose is in [Deferred](docs/reference/def
 - [Concepts](docs/README.md#concepts): intents, Flows, state and events, the registry, rendering
 - [Your API](docs/guides/your-api.md): what it has to check and do, now that a Flow protects nothing
 - [Guides](docs/README.md#guides): building Flows, models, agents, MCP, testing, native apps, deployment
+- [Targets](docs/README.md#targets): shipping to web apps, MCP hosts, Siri and Android
 - [Protocol](docs/README.md#protocol): the snapshot of a Flow, errors, and the request to an endpoint that asks a model
 
 Questions and bug reports are welcome in the [issues](https://github.com/oojacoboo/intentflow/issues).

@@ -8,7 +8,7 @@ this endpoint over [AG-UI](https://docs.ag-ui.com), and the endpoint asks the mo
 does not need this package.
 
 It uses nothing from Node, so it is meant for any runtime that has `Request` and `Response`: Node, Bun, Deno and
-edge workers. It has been run in Node only.
+edge workers.
 
 | Entry | What it has |
 |---|---|
@@ -67,8 +67,7 @@ Give it a model of the AI SDK, such as `anthropic('claude-opus-5-6')` from `@ai-
 with what your runtime has: `export default { fetch: endpoint }` on Bun, Deno and Cloudflare Workers, `export const
 POST = endpoint` in a Next.js route, `app.post('/agent', (c) => endpoint(c.req.raw))` in Hono.
 
-In the page, `agUiAgent({ url: '/agent' })` from `@intentflow/react` asks it. The tests use the mock models of the
-AI SDK. It has not been run against a provider yet.
+In the page, `agUiAgent({ url: '/agent' })` from `@intentflow/react` asks it.
 
 ## What Happens to a Message
 

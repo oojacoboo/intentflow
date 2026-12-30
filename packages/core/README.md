@@ -20,8 +20,8 @@ npm install @intentflow/core xstate zod
 
 ## Defining a Flow
 
-A Flow is the screen that answers an intent: the entities a caller may supply, the props its component
-renders from, and a state machine that starts with those props as its input. `intentId` names the
+A Flow is what a person goes through to get an intent done: the entities a caller may supply, the props its
+component renders from, and a state machine with a state for each step, which starts with those props as its input. `intentId` names the
 intent, the thing someone asks for, such as `order.place`. This one is in `place-order-flow.ts`:
 
 ```ts [place-order-flow.ts]

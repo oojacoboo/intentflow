@@ -2,7 +2,7 @@
 layout: home
 title: 'IntentFlow: Your App’s Own Screens, Opened by Asking'
 titleTemplate: false
-description: A framework that finds the intent a message asks for and opens its Flow, a screen of your own application that runs in your page and calls your API.
+description: 'A framework that finds the intent a message asks for and opens its Flow: the steps that get it done, on screens of your own application that run in your page and call your API.'
 pageClass: home-page
 markdownStyles: false
 ---
@@ -10,24 +10,26 @@ markdownStyles: false
 <div class="website">
 
 <section class="hero">
-<div>
+<div class="introduction">
 
 <h1>Your App’s Own Screens, Opened by Asking</h1>
 
 <p class="lede">
 An intent is one thing people can ask your application for. IntentFlow finds the one a message asks for
-and opens its Flow: a typed screen with a state machine, which runs in your page and calls your API.
-Your own components render it, so a model can choose a screen but never write one.
+and opens its Flow: the steps that get it done, each a screen of your own, typed and held together by a state
+machine. It runs in your page and calls your API. Your own components render it, so a model can choose a Flow but
+never write a screen.
 </p>
 
 <p class="actions">
 <a class="action action-primary" href="#try-it">Run the Example</a>
+<a class="action" href="#film">Watch the Film</a>
 <a class="action" href="/docs/">Read the Docs</a>
 <a class="action" href="https://github.com/oojacoboo/intentflow">GitHub</a>
 </p>
 
 <p class="status-line">
-Version 0.1, for TypeScript and React. <a href="#status">What is tested, and what is not yet</a>
+Version 0.1, for TypeScript and React. Its API can still change, and the packages are not on npm yet.
 </p>
 
 <p class="status-line">
@@ -38,32 +40,116 @@ The example is a coffee shop that you order from in your own words. It runs on y
 </div>
 
 <figure class="exchange" role="img" aria-label="Someone writes: I would like two lattes. IntentFlow finds the intent order.place in the page and opens its Flow with a latte, a quantity of 2 and a total of 9 dollars, by the prices of the API. The application's own order component shows it, with a Place Order button, in the state review.">
-<div class="station">
-<p class="station-name">Someone writes</p>
+<p class="step">Someone writes</p>
 <p class="bubble">I would like two lattes</p>
-</div>
-<div class="station">
-<p class="station-name">The page finds the intent, your API fills its Flow</p>
+<p class="step">The page finds the intent, your API fills its Flow</p>
 <dl class="filled">
 <dt>Intent</dt><dd>order.place</dd>
 <dt>Asked for</dt><dd>drink: latte, quantity: 2</dd>
 <dt>Filled in</dt><dd>drink: Latte, total: 9.00</dd>
 </dl>
-</div>
-<div class="station station-active">
-<p class="station-name">Your component renders it</p>
+<p class="step">Your component renders it</p>
 <div class="screen">
 <p class="screen-title">Your Order</p>
+<div class="screen-body">
 <p class="screen-row"><span>2 × Latte</span><span>$9.00</span></p>
 <span class="screen-button">Place Order</span>
+</div>
 <ol class="states">
 <li class="state-current">review</li>
 <li>processing</li>
 <li>confirmed</li>
 </ol>
 </div>
-</div>
 </figure>
+</section>
+
+<section class="film">
+<div class="film-text">
+
+<h2 id="film">Their Words. Your Screens.</h2>
+
+<p id="film-description">
+A minute with the coffee shop of the example. One order is said to Siri, then tracked and cancelled in ChatGPT.
+Another is typed into a web app and changed by asking, with keywords and no model. Each time, the shop’s own
+screen&nbsp;opens.
+</p>
+
+</div>
+<video controls playsinline preload="none" poster="/promo-poster.webp" width="1920" height="1080" aria-label="The IntentFlow Film" aria-describedby="film-description">
+<source src="/promo.mp4" type="video/mp4">
+<a href="/promo.mp4">Watch the Film</a>
+</video>
+</section>
+
+<section class="targets">
+<div class="targets-text">
+
+<h2 id="targets">One Flow, Wherever They Ask</h2>
+
+<p>
+You define a Flow once: what it needs, its steps, and its calls to your API. What changes from place to place is who
+hears the request and who draws the screens.
+</p>
+<p>
+A web page and an MCP host are what IntentFlow is built for. On a phone it runs in React Native, which is experimental,
+and the code for the assistant is yours to write.
+</p>
+<p>
+<a href="/docs/targets/">Compare the targets</a>
+</p>
+
+</div>
+<div class="places">
+<article class="place">
+<p class="place-kind">React</p>
+<h3><a href="/docs/targets/web-apps">Web Apps</a></h3>
+<p>
+A chat, a search box or a plain button opens the Flow where your users already are. Keywords find the intent in the
+page, or a model does, behind one route of your server.
+</p>
+<dl>
+<dt>You write</dt><dd>The Flow, and its React components</dd>
+<dt>You ship</dt><dd>Static files, beside your API</dd>
+</dl>
+</article>
+<article class="place">
+<p class="place-kind">MCP Apps</p>
+<h3><a href="/docs/targets/mcp-hosts">MCP Hosts</a></h3>
+<p>
+Claude, ChatGPT, Gemini, Grok and others. The host’s own model picks the Flow as a tool, and your components show as
+cards in the conversation. A host without cards gets the Flow as text.
+</p>
+<dl>
+<dt>You write</dt><dd>One MCP server and one bundled page, for every host</dd>
+<dt>You ship</dt><dd>A public address with a sign&#8209;in, and a listing with each vendor</dd>
+</dl>
+</article>
+<article class="place">
+<p class="place-kind">App Intents</p>
+<h3><a href="/docs/targets/siri-and-app-intents">Siri</a></h3>
+<p>
+Somebody says a phrase with your app’s name, and the app opens on the Flow, through an App Intent of yours. The order
+is theirs to place.
+</p>
+<dl>
+<dt>You write</dt><dd>The intent in Swift, in a React Native app</dd>
+<dt>You ship</dt><dd>A build for the App Store</dd>
+</dl>
+</article>
+<article class="place">
+<p class="place-kind">AppFunctions</p>
+<h3><a href="/docs/targets/android">Android</a></h3>
+<p>
+Gemini calls a function of your app through AppFunctions, and the app opens on the Flow. A phone with ChatGPT or Claude
+is an MCP host, and needs no code for Android.
+</p>
+<dl>
+<dt>You write</dt><dd>The function in Kotlin, in a React Native app</dd>
+<dt>You ship</dt><dd>A release on Google Play, inside Google’s preview</dd>
+</dl>
+</article>
+</div>
 </section>
 
 <section class="code">
@@ -72,8 +158,8 @@ The example is a coffee shop that you order from in your own words. It runs on y
 <h2>Define, Connect, Render</h2>
 
 <p>
-<strong>The Flow</strong> is the screen that answers an intent. It says what can be read from the request,
-what the screen shows, and which events are possible in each state.
+<strong>The Flow</strong> is what a person goes through to get an intent done. It says what can be read from the
+request, what the screens show, and which events are possible at each step.
 </p>
 <p>
 <strong>The client</strong> knows how people ask for the Flow, in examples and keywords, and what to call: your
@@ -244,8 +330,9 @@ had in front of them, whatever the model was told: the page refuses.
 <div>
 <h2>One Definition, Several Places</h2>
 <p>
-The same Flow and the same components run on the web and inside MCP hosts that support MCP Apps. React
-Native is experimental, and nobody has run it on a device yet.
+The definition, the calls to your API and the rule about who may place an order are the same in a page, a card and
+an app. A web page and a card in an MCP host share the components too.
+<a href="#targets">See where a Flow can open</a>.
 </p>
 </div>
 <div>
@@ -258,17 +345,44 @@ answer. MCP Apps bring Flows into a chat host, and an optional adapter offers th
 </div>
 </section>
 
-<section class="status">
-<div>
-<h2 id="status">Status</h2>
+<section class="example">
+<div class="example-text">
+
+<h2 id="example">The Example Is a Coffee Shop</h2>
+
 <p>
-This is version 0.1, and its API can still change. The packages are not on npm yet.
+Friendly Face takes orders in a chat. You write what you want, and the shop answers with working screens: a menu,
+an order with payment, a tracker, and a question before it cancels.
 </p>
+<p>
+The shop itself is an API. It knows what things cost, who ordered what, and whether an order can still be cancelled.
+The Flows run in what the customer has in front of them, and call that API like any other client: a web page, a
+React Native app, or an agent you already use, through MCP.
+</p>
+
+</div>
+<dl class="listing">
+<dt><code>menu.browse</code></dt>
+<dd>The menu. Choose an item, then set its size, extras and quantity.</dd>
+<dt><code>order.place</code></dt>
+<dd>An order with payment. Change it by asking or with its buttons, add items from the menu, pay, and get a receipt.</dd>
+<dt><code>order.track</code></dt>
+<dd>A tracker that follows the order until it is ready for pickup, and leads to cancelling it.</dd>
+<dt><code>order.cancel</code></dt>
+<dd>Asks before it cancels an order, and says why when it is too late.</dd>
+</dl>
+<div class="try">
+<div>
 <h3 id="try-it">Try It on Your Computer</h3>
 <p>
-You need Docker (Engine 25 and Compose 2.24, or later) and Make, and nothing else. <code>make init</code> asks where you want the example: in an agent you
-have, such as Claude Code or Codex, or in the browser, with your own model or with keywords. <code>make start</code>
-then prints how to connect the agent, or the link to open.
+You need Docker (Engine 25 and Compose 2.24, or later) and Make, and nothing else. <code>make init</code> builds the
+image, installs the dependencies and asks where you want the shop: in an agent you have, such as Claude Code or Codex,
+or in the browser, with your own model or with keywords, which need no account. <code>make start</code> then prints how
+to connect the agent, or the link to open.
+</p>
+<p>
+<code>make configure</code> asks the same questions again when you want another answer, and <code>make stop</code>
+stops the shop.
 </p>
 </div>
 <div class="vp-doc">
@@ -281,26 +395,60 @@ make start
 ```
 
 </div>
+</div>
+<div class="things">
 <div>
-<h3>Tested</h3>
+<h3>Things to Say</h3>
 <ul>
-<li>Every package, with unit and integration tests</li>
-<li>The example in Chromium, Firefox and WebKit, on keywords and with a scripted model</li>
-<li>The MCP server, with the official SDK and a small host page of our own</li>
+<li>“Two small cappuccinos, please”, then “make it large”, then “confirm”</li>
+<li>“A large latte, two croissants and a frappe”. There is no frappe, so the shop asks before it opens anything</li>
+<li>“Add a mocha” or “take off the croissants” while the order is open</li>
+<li>“Cancel my order” once it is placed</li>
 </ul>
 </div>
 <div>
-<h3>Not Tested Yet</h3>
+<h3>Things to Do</h3>
 <ul>
-<li>A live model, in a matcher or in the agent; the tests use prepared answers</li>
-<li>Claude Code with a subscription behind the example’s web page; the tests use a stand-in</li>
-<li>A real MCP host, such as Claude or ChatGPT, past one card in the Claude desktop app and a few orders in Claude Code</li>
-<li>The endpoint and the MCP server on a runtime other than Node, such as Bun or Deno</li>
-<li>Safari on a Mac or a phone; the tests use its engine on Linux</li>
-<li>React Native on a device</li>
-<li>A screen reader</li>
+<li>Pay with the Mastercard. It is always declined, so you can see a payment fail and try another way</li>
+<li>Load the page again in the middle of an order. The conversation and the order are still there</li>
+<li>Open Under the Hood. It lists what you did and what came of it: the state of the Flow before and after, and each request with its answer</li>
 </ul>
 </div>
+</div>
+</section>
+
+<section class="docs">
+<div class="docs-text">
+
+<h2 id="docs">Read the Docs</h2>
+
+<p>
+This page is the short version. The documentation goes from an empty folder to a Flow in your own app, and on to
+language models, agents, MCP hosts and tests.
+</p>
+
+<p class="actions">
+<a class="action action-primary" href="/docs/getting-started">Get Started</a>
+<a class="action" href="/docs/">All the Docs</a>
+</p>
+
+</div>
+<dl class="listing">
+<dt><a href="/docs/getting-started">Getting Started</a></dt>
+<dd>From an empty folder to a Flow in your own app</dd>
+<dt><a href="/docs/concepts/flows">Flows</a></dt>
+<dd>What a definition holds, and the life of a Flow</dd>
+<dt><a href="/docs/guides/building-flows">Building Flows</a></dt>
+<dd>A complete Flow, step by step</dd>
+<dt><a href="/docs/guides/your-api">Your API</a></dt>
+<dd>What it has to check, because a Flow protects nothing</dd>
+<dt><a href="/docs/guides/agents">Agents</a></dt>
+<dd>A model that takes several steps, and what it may do</dd>
+<dt><a href="/docs/guides/mcp-integration">MCP Integration</a></dt>
+<dd>Your Flows as tools and components for an MCP host</dd>
+<dt><a href="/docs/targets/">Targets</a></dt>
+<dd>Web apps, MCP hosts, Siri and Android, and what it takes to ship to each</dd>
+</dl>
 </section>
 
 </div>

@@ -17,10 +17,11 @@ const order: Record<string, string[]> = {
     'react-native-and-native-apps',
     'deployment',
   ],
+  targets: ['web-apps', 'mcp-hosts', 'siri-and-app-intents', 'android'],
   protocol: ['overview', 'transport', 'errors'],
   reference: ['packages', 'deferred'],
 }
-const folders = ['concepts', 'guides', 'protocol', 'reference']
+const folders = ['concepts', 'guides', 'targets', 'protocol', 'reference']
 
 /** One group for the pages directly in the folder, and one for each folder in it */
 export function docsSidebar(docs: string): DefaultTheme.SidebarItem[] {
